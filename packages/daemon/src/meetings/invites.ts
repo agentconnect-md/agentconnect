@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { meetUrl, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from '../store/meeting-invites.js'
-import type { MeetingSeries } from '../store/meeting-series.js'
+import type { MeetingSeries, MeetingSeriesEntry } from '../store/meeting-series.js'
 import { readMeetingInvite, type InviteReading, type MeetingInvite } from './ics.js'
 import { readableRecurrence } from './recurrence.js'
 import {
@@ -113,7 +113,10 @@ export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): 
   ].join('\n')
 }
 
-const theirs = ({ conversation, sessionKey }: InviteMail | MeetingInviteRow) => ({ conversation, sessionKey })
+const theirs = ({ conversation, sessionKey }: InviteMail | MeetingInviteRow | MeetingSeriesEntry) => ({
+  conversation,
+  sessionKey
+})
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -155,10 +158,17 @@ export class MeetingInviteScheduler {
   ): Promise<'consumed' | 'ordinary'> {
     const { agentId } = mail
     const [uid, method] = read.kind === 'series' ? [read.uid, read.method] : [read.invite.uid, read.invite.method]
-    const receive = async () =>
-      read.kind === 'series' ? await this.receiveSeries(mail, read) : await this.receiveSingle(mail, read.invite)
-    if (method !== 'REQUEST' && method !== 'CANCEL') return await receive()
     const entries = await this.deps.series().entries(agentId, uid)
+    const receive = async (gone = new Set<string>()) =>
+      read.kind === 'series'
+        ? await this.receiveSeries(mail, read, gone)
+        : await this.receiveSingle(
+            mail,
+            read.invite,
+            gone,
+            entries.find((entry) => entry.event.occurrence === null)
+          )
+    if (method !== 'REQUEST' && method !== 'CANCEL') return await receive()
     const rows = (await this.deps.invites().ofAgent(agentId)).filter(
       (row) => row.uid === uid || occurrenceOf(uid, row.uid) !== undefined
     )
@@ -172,12 +182,14 @@ export class MeetingInviteScheduler {
         return read.kind === 'series' && read.events.some((event) => event.code) ? 'consumed' : 'ordinary'
       return await receive()
     }
+    // Asked before anything is written, so a mail that is deferred finds everything as it was.
+    const gone = method === 'REQUEST' ? await this.gone(mail, [...entries, ...rows]) : undefined
     // A member's mail takes the place of what somebody else sent, whatever its sequence.
     const others = entries.filter((entry) => !entry.requester)
     const otherRows = rows.filter((row) => !row.requester && !row.meetingId)
     for (const entry of others) await this.deps.series().delete(entry)
     for (const row of otherRows) await this.deps.invites().delete(agentId, row.uid)
-    const handled = await receive()
+    const handled = await receive(gone)
     return method === 'CANCEL' && others.length + otherRows.length > 0 ? 'consumed' : handled
   }
 
@@ -188,16 +200,24 @@ export class MeetingInviteScheduler {
     return await run
   }
 
-  // Who invited the agent first, unless they are no member now: then the member whose invitation this is takes their place. An unanswered question defers the mail.
-  private async standing<T extends { requester: ReadAsker | null }>(
-    { agentId, requester }: InviteMail,
-    first: T | undefined
-  ): Promise<T | undefined> {
-    if (!first?.requester || !requester || first.requester.userId === requester.userId) return first
-    return (await this.deps.isMember(agentId, first.requester)) ? first : undefined
+  // The people a stored invite is for who are no member now: a member's invitation takes their place. An unanswered question defers the mail.
+  private async gone(mail: InviteMail, stored: readonly { requester: ReadAsker | null }[]): Promise<Set<string>> {
+    const others = new Map(
+      stored.flatMap(({ requester }) =>
+        requester && requester.userId !== mail.requester?.userId ? [[requester.userId, requester] as const] : []
+      )
+    )
+    const gone = new Set<string>()
+    for (const [userId, requester] of others) if (!(await this.deps.isMember(mail.agentId, requester))) gone.add(userId)
+    return gone
   }
 
-  private async receiveSingle(mail: InviteMail, invite: MeetingInvite): Promise<'consumed' | 'ordinary'> {
+  private async receiveSingle(
+    mail: InviteMail,
+    invite: MeetingInvite,
+    gone: ReadonlySet<string>,
+    series: MeetingSeriesEntry | undefined
+  ): Promise<'consumed' | 'ordinary'> {
     const { agentId } = mail
     const invites = this.deps.invites()
     const ofSeries = await this.seriesBecomesSingle(mail, invite)
@@ -224,8 +244,9 @@ export class MeetingInviteScheduler {
       stored.code === invite.code &&
       stored.startAt === invite.start &&
       stored.endAt === invite.end
-    // A meeting that runs stays the person's it was joined for.
-    const first = joined ? stored : await this.standing(mail, stored)
+    // An event that was a series stays its inviter's, and a meeting that runs the person's it was joined for.
+    const inviter = stored?.requester ? stored : series
+    const first = joined ? stored : gone.has(inviter?.requester?.userId ?? '') ? undefined : inviter
     const row: MeetingInviteRow = {
       agentId,
       uid: invite.uid,
@@ -289,7 +310,8 @@ export class MeetingInviteScheduler {
   /** A mail about a series, or about occurrences of one: keep what it says, then bring the occurrences due now in line with it. */
   private async receiveSeries(
     mail: InviteMail,
-    read: Pick<Extract<InviteReading, { kind: 'series' }>, 'method' | 'uid' | 'events'>
+    read: Pick<Extract<InviteReading, { kind: 'series' }>, 'method' | 'uid' | 'events'>,
+    gone: ReadonlySet<string> = new Set()
   ): Promise<'consumed' | 'ordinary'> {
     const { agentId } = mail
     const { method, uid, events } = read
@@ -320,7 +342,7 @@ export class MeetingInviteScheduler {
         agentId,
         uid,
         event,
-        ...inviterOf(event.cancelled ? prior : await this.standing(mail, prior), {
+        ...inviterOf(gone.has(prior?.requester?.userId ?? '') ? undefined : prior, {
           requester,
           requesterName,
           conversation,

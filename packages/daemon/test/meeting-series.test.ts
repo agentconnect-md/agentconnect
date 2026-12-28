@@ -758,6 +758,30 @@ describe('the checks of every occurrence', () => {
     expect(h.notices).toEqual([])
   })
 
+  it.each([
+    ['starts to repeat', request({ rule: null }), request({ sequence: 1 })],
+    ['no longer repeats', request(), request({ rule: null, sequence: 1 })]
+  ])('keep who invited first when a mail about an event that %s was deferred', async (_what, first, then) => {
+    let answers = true
+    const h = await harness({
+      isMember: () => {
+        if (!answers) throw new Error('the member question could not be asked')
+        return true
+      }
+    })
+    const alices = mail(first)
+    await h.scheduler.receive(alices)
+    const kept = async () => [await h.rows(), await h.store.meetingSeries.entries(AGENT, UID)]
+    const before = await kept()
+    answers = false
+    await expect(h.receive(then, { requester: BOB })).rejects.toThrow('could not be asked')
+    expect(await kept()).toEqual(before)
+    answers = true
+    await h.receive(then, { requester: BOB })
+    await h.runTo(FIRST)
+    expect(h.joins.map((join) => join.requester)).toEqual([ALICE])
+  })
+
   it('refuse every occurrence with a notice of its own for any other reason', async () => {
     const h = await harness({ join: () => ({ kind: 'refused', message: 'the organization is out of credits.' }) })
     await h.receive(request())
