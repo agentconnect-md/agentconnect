@@ -48,6 +48,7 @@ import {
   type SessionActivity,
   type AgentActivity,
   type AgentSkillStatus,
+  type WebchatVoiceUsageReport,
   type SessionPurged,
   type IntegrationChannels,
   type IntegrationRevoked,
@@ -185,6 +186,7 @@ import {
   type FrameFragment,
   MAX_ASSEMBLED_FRAME_BYTES,
   AGENT_SKILL_STATUS_V1_FEATURE,
+  WEBCHAT_VOICE_USAGE_V1_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   SESSION_METADATA_ACK_FEATURE,
   SESSION_ADMIT_FEATURE,
@@ -1129,6 +1131,14 @@ export class CpClient {
     if (this.state !== 'READY' && this.state !== 'DRAINING') return
     if (!this.supportsServerFeature(AGENT_SKILL_STATUS_V1_FEATURE)) return
     this.transport?.send(encode(this.scopedFrame('agent/skill-status', status)))
+  }
+
+  /** D→C `usage/webchat-voice` EVT (webchat-voice-input.md §5.2), only to a CP that adds it; the answer says whether it left, so the caller keeps what did not. */
+  emitWebchatVoiceUsage(report: WebchatVoiceUsageReport): 'sent' | 'unavailable' | 'unsupported' {
+    if ((this.state !== 'READY' && this.state !== 'DRAINING') || !this.transport) return 'unavailable'
+    if (!this.supportsServerFeature(WEBCHAT_VOICE_USAGE_V1_FEATURE)) return 'unsupported'
+    this.transport.send(encode(this.scopedFrame('usage/webchat-voice', report)))
+    return 'sent'
   }
 
   /** Signal a durable transcript mutation without putting message content on the control WS. */

@@ -751,6 +751,19 @@ and operator control of deployment secrets.
   subscriber of the conversation or a connection that did not ask, a daemon placing text by naming an id, a
   clip over 160 KiB reaching a daemon, a call served past its budget on one daemon, and audio or text kept or
   logged at any hop. The request carries no prompt, so no word of a conversation goes to the provider.
+- **A daemon counting voice input against an organization it does not serve** (`webchat-voice-input.md` §5.2):
+  a daemon adds up, for each agent and UTC day, the dictation calls it served and the seconds billed, and sends
+  the additions to the Control Plane as `usage/webchat-voice`, which the usage route and the console's Usage
+  page show. A self-hosted daemon runs on a machine its organization operates, so the report is its word. It
+  names one agent, a day and two numbers under a report id, and the schema refuses an organization, a
+  conversation, a user or any other field. The Control Plane adds it only when that agent is placed on the
+  daemon that sent it, under the same mutation lease and placement check as `usage/report`, writes the row for
+  the organization of its own record of the agent, and adds a report id once. A daemon can therefore overstate
+  only the count of an organization whose agents it serves; that is stated, not a finding, and the figure is a
+  view of use and bills nothing. In scope: a report counted for an agent placed on another daemon or belonging
+  to another organization, an organization taken from the frame or the envelope instead of the agent's record,
+  a report id added twice, a report carrying audio, text, a user or a conversation, and the route serving
+  another organization's count or serving it to someone who is not a member.
 
 ## AHP boundaries to audit before public rollout
 

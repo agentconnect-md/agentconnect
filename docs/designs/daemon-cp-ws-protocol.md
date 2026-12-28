@@ -640,6 +640,15 @@ output. A Source not listed installed. The daemon sends it only to a CP that
 advertises `agent-skill-status-v1`; see
 [source-cache.md](source-cache.md#11-non-github-sources).
 
+`usage/webchat-voice` (D→C, EVT) reports one agent's webchat voice input for one
+UTC day: the calls served and the seconds billed since the daemon's last report,
+under a report id. It names no organization, conversation or user. The CP adds
+it only when the agent is placed on the reporting daemon, under the
+organization of its own record of the agent, and adds a report id once. The
+daemon sends it about once a minute and when it stops, only to a CP that
+advertises `webchat-voice-usage-v1`, and keeps what a dropped link did not
+take; see [webchat-voice-input.md](webchat-voice-input.md#52-budgets-and-the-count-of-use).
+
 ### 7.5 Local autonomy and degraded operation
 
 On WS drop the daemon enters **DEGRADED** (local autonomy, D1):

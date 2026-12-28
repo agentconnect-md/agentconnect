@@ -1,5 +1,6 @@
 // The daemon's side of webchat voice input (webchat-voice-input.md §5, §5.2): one call in flight for a caller, a budget of billed seconds, and exactly one answer.
 import {
+  WEBCHAT_VOICE_REASONS,
   WEBCHAT_VOICE_TEXT_MAX,
   type ProviderCredential,
   type WebchatVoiceClip,
@@ -7,6 +8,7 @@ import {
   type WebchatVoiceReason
 } from '@agentconnect.md/protocol'
 import { TranscriptionError, type Transcription } from './transcription.js'
+import type { WebchatVoiceMetrics } from './webchat-voice-metrics.js'
 
 /** How long one call may take from its admission, the credential request included; inside the relay's 30 seconds from the ack (§4.2). */
 export const WEBCHAT_VOICE_TIMEOUT_MS = 25_000
@@ -79,6 +81,9 @@ export interface WebchatVoiceDeps {
   now(): number
   log: { info(message: string): void }
   timeoutMs?: number
+  /** One call counted against the budgets, for the count of use an owner sees (§5.2). */
+  counted?(agentId: string, billedSeconds: number): void
+  metrics?: WebchatVoiceMetrics
 }
 
 export class WebchatVoice {
@@ -107,6 +112,10 @@ export class WebchatVoice {
         this.deps.log.info(
           `webchat voice: ${call.conversationId} ${call.clip.mimeType} ${bytes} bytes → ${outcome.ok ? 'ok' : outcome.reason}${cause} in ${this.deps.now() - started} ms`
         )
+        // The wire's reason is an open string; the metric's attribute stays one of the defined ones.
+        this.deps.metrics?.answered(
+          outcome.ok ? 'ok' : (WEBCHAT_VOICE_REASONS.find((reason) => reason === outcome.reason) ?? 'failed')
+        )
         answer(outcome)
       })
       .catch((error) => this.deps.log.info(`webchat voice: ${call.conversationId} answer not sent (${causeOf(error)})`))
@@ -131,6 +140,8 @@ export class WebchatVoice {
       const at = this.deps.now()
       this.budget.add(userKey, seconds, at)
       this.budget.add(orgKey, seconds, at)
+      this.deps.metrics?.billed(seconds)
+      this.deps.counted?.(call.agentId, seconds)
     }
     let result: Transcription
     try {

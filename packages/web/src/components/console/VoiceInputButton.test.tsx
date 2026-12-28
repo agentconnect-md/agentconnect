@@ -1,0 +1,240 @@
+// @vitest-environment happy-dom
+import { act, createRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { VoiceInput, type VoiceEnv, type VoiceRecorder } from '@/lib/use-voice-input'
+import type { VoiceClip, VoiceOutcome } from '@/lib/webchat-voice'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+const mocks = vi.hoisted(() => ({
+  daemonFeatures: [] as string[],
+  relayFeatures: undefined as string[] | undefined,
+  keys: undefined as unknown,
+  swrKeys: [] as unknown[],
+  transcribe: vi.fn()
+}))
+
+vi.mock('swr', () => ({
+  default: (key: unknown) => {
+    mocks.swrKeys.push(key)
+    return { data: key ? mocks.keys : undefined }
+  }
+}))
+vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'o1' } }) }))
+vi.mock('@/components/console/PlaygroundProvider', () => ({
+  usePlayground: () => ({ getPgRelayFeatures: () => mocks.relayFeatures, pgTranscribe: mocks.transcribe })
+}))
+
+const { VoiceInputButton, VoiceInputMessage } = await import('./VoiceInputButton')
+
+class FakeRecorder implements VoiceRecorder {
+  mimeType = 'audio/webm;codecs=opus'
+  ondataavailable: ((event: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  start(): void {}
+  stop(): void {
+    queueMicrotask(() => {
+      this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])]) })
+      this.onstop?.()
+    })
+  }
+}
+
+const track = { stop: vi.fn() }
+const noticeSeen = { value: true }
+const env: VoiceEnv = {
+  getStream: async () => ({ getTracks: () => [track] }),
+  recorder: () => new FakeRecorder(),
+  // Always above the threshold, so the segment in progress holds speech.
+  meter: () => ({ attach: () => undefined, level: () => 1, close: () => undefined }),
+  onHidden: () => () => undefined,
+  noticeSeen: () => noticeSeen.value,
+  markNoticeSeen: () => (noticeSeen.value = true)
+}
+
+const VOICE = 'webchat-voice-v1'
+const OPENAI = [{ provider: 'openai', configured: true }]
+const browser = { isSecureContext: true, MediaRecorder: { isTypeSupported: () => true } }
+
+let host: HTMLDivElement
+let root: Root
+let voice: VoiceInput
+let box: HTMLTextAreaElement
+// An unavailable answer is remembered for its conversation as long as the page lives, so each test takes its own.
+let session = 's0'
+const boxRef = createRef<HTMLTextAreaElement | null>()
+const setDraft = vi.fn((text: string) => {
+  box.value = text
+})
+
+const settle = (ms = 60) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))))
+const button = () => host.querySelector<HTMLButtonElement>('button[data-voice-input]')
+const message = () => host.querySelector('[data-voice-message]')!
+const byText = (text: string) =>
+  [...host.querySelectorAll('button')].find((candidate) => candidate.textContent === text)
+
+async function render(scope = 'draft-1') {
+  await act(async () =>
+    root.render(
+      <>
+        <VoiceInputMessage voice={voice} />
+        <VoiceInputButton
+          voice={voice}
+          sessionId={session}
+          daemonFeatures={mocks.daemonFeatures}
+          scope={scope}
+          textareaRef={boxRef}
+          setDraft={setDraft}
+        />
+      </>
+    )
+  )
+}
+
+/** A recording with speech in it, stopped: one clip is on its way. */
+async function dictate(answer: VoiceOutcome | Promise<VoiceOutcome>) {
+  mocks.transcribe.mockReturnValue(answer)
+  await render()
+  await act(async () => button()!.click())
+  await settle()
+  await act(async () => button()!.click())
+  await settle()
+}
+
+beforeEach(() => {
+  mocks.daemonFeatures = [VOICE]
+  mocks.relayFeatures = [VOICE]
+  mocks.keys = OPENAI
+  mocks.swrKeys = []
+  noticeSeen.value = true
+  session = `s${Number(session.slice(1)) + 1}`
+  Object.assign(globalThis, browser)
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => undefined } })
+  voice = new VoiceInput(env)
+  host = document.createElement('div')
+  box = document.createElement('textarea')
+  document.body.append(host, box)
+  boxRef.current = box
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  box.remove()
+  vi.clearAllMocks()
+})
+
+describe('where the microphone shows', () => {
+  it('shows one toggle with a fixed name when everything allows it', async () => {
+    await render()
+    expect(button()?.getAttribute('aria-label')).toBe('Voice input')
+    expect(button()?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it.each([
+    ['the daemon does not serve voice input', () => (mocks.daemonFeatures = [])],
+    ['the relay does not offer it', () => (mocks.relayFeatures = [])],
+    ['the conversation has no ready webchat socket', () => (mocks.relayFeatures = undefined)],
+    ['the organization has no openai key', () => (mocks.keys = [{ provider: 'openai', configured: false }])],
+    ['the page is not a secure context', () => Object.assign(globalThis, { isSecureContext: false })]
+  ])('is absent when %s', async (_name, change) => {
+    change()
+    await render()
+    expect(button()).toBeNull()
+  })
+
+  it('asks for the provider keys only where the daemon and the relay serve voice input', async () => {
+    mocks.daemonFeatures = []
+    await render()
+    expect(mocks.swrKeys.every((key) => key === null)).toBe(true)
+  })
+})
+
+describe('a recording', () => {
+  it('shows the notice before the first one and records once it is accepted', async () => {
+    noticeSeen.value = false
+    await render()
+    await act(async () => button()!.click())
+    expect(message().textContent).toContain('AgentConnect does not keep it')
+    expect(button()?.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => byText('Start recording')!.click())
+    await settle()
+    expect(button()?.getAttribute('aria-pressed')).toBe('true')
+    expect(button()?.getAttribute('aria-label')).toBe('Voice input')
+    expect(host.querySelector('[role="status"].sr-only')?.textContent).toBe('Recording.')
+    expect(host.textContent).toContain('0:00')
+  })
+
+  it('inserts the phrase at the caret through the draft setter and returns focus on Stop', async () => {
+    box.value = 'ship it'
+    box.setSelectionRange(7, 7)
+    await dictate({ ok: true, text: 'on Friday' })
+    expect(mocks.transcribe).toHaveBeenCalledWith(session, expect.objectContaining({ mimeType: 'audio/webm' }))
+    expect((mocks.transcribe.mock.calls[0]![1] as VoiceClip).data).toBe(btoa('\u0001\u0002\u0003'))
+    expect(setDraft).toHaveBeenCalledWith('ship it on Friday')
+    expect(document.activeElement).toBe(box)
+    expect(button()?.getAttribute('aria-pressed')).toBe('false')
+    expect(track.stop).toHaveBeenCalled()
+  })
+
+  it('discards what is not text yet on Escape', async () => {
+    let answer!: (outcome: VoiceOutcome) => void
+    await dictate(new Promise((resolve) => (answer = resolve)))
+    expect(button()?.getAttribute('data-voice-input')).toBe('finishing')
+    expect(button()?.disabled).toBe(true)
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    expect(button()?.getAttribute('data-voice-input')).toBe('idle')
+    await act(async () => answer({ ok: true, text: 'late' }))
+    await settle()
+    expect(setDraft).not.toHaveBeenCalled()
+  })
+
+  it('offers Retry for a failed phrase and sends it again', async () => {
+    await dictate({ ok: false, reason: 'failed' })
+    expect(message().textContent).toContain('Transcription failed')
+    mocks.transcribe.mockReturnValue({ ok: true, text: 'second try' })
+    await act(async () => byText('Retry')!.click())
+    await settle()
+    expect(mocks.transcribe).toHaveBeenCalledTimes(2)
+    expect(setDraft).toHaveBeenCalledWith('second try')
+    expect(byText('Retry')).toBeUndefined()
+  })
+
+  it('says the limit lifts within the hour and offers no Retry', async () => {
+    await dictate({ ok: false, reason: 'limited' })
+    expect(message().textContent).toContain('lifts within the hour')
+    expect(byText('Retry')).toBeUndefined()
+    expect(button()).not.toBeNull()
+  })
+
+  it('says why and goes away when the answer is unavailable', async () => {
+    await dictate({ ok: false, reason: 'unavailable' })
+    expect(message().textContent).toContain('isn’t available for this organization')
+    expect(button()).toBeNull()
+    // Another conversation's button is not touched.
+    session = 'elsewhere'
+    await render()
+    expect(button()).not.toBeNull()
+  })
+
+  it('withdraws Retry when the draft it was dictated into is replaced', async () => {
+    await dictate({ ok: false, reason: 'failed' })
+    expect(byText('Retry')).toBeDefined()
+    await render('draft-2')
+    expect(byText('Retry')).toBeUndefined()
+    expect(voice.getSnapshot()).toMatchObject({ state: 'idle', pending: 0 })
+  })
+
+  it('releases the microphone when the composer goes away mid-recording', async () => {
+    await render()
+    await act(async () => button()!.click())
+    await settle()
+    expect(voice.getSnapshot().state).toBe('recording')
+    track.stop.mockClear()
+    act(() => root.unmount())
+    expect(track.stop).toHaveBeenCalled()
+    root = createRoot(host)
+  })
+})

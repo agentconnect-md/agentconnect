@@ -227,6 +227,46 @@ describe('webchat voice — what the budgets must not let through', () => {
   })
 })
 
+describe('webchat voice — the count of use (§5.2)', () => {
+  it('counts a call for its agent where the budgets count it: billed seconds, or the estimate', async () => {
+    const counted = vi.fn()
+    const served = setup({ counted })
+    await served.ask()
+    await served.ask({ agentId: OTHER_AGENT, userId: 'user-2' })
+    expect(counted.mock.calls).toEqual([
+      [AGENT, 10],
+      [OTHER_AGENT, 10]
+    ])
+
+    counted.mockClear()
+    const unmetered = setup({ counted, transcribe: async () => ({ text: 'hello' }) })
+    await unmetered.ask({ clip: clip(20_000) })
+    const faulted = setup({ counted, transcribe: async () => Promise.reject(new Error('aborted')) })
+    await faulted.ask({ clip: clip(20_000) })
+    expect(counted.mock.calls).toEqual([
+      [AGENT, 10],
+      [AGENT, 10]
+    ])
+  })
+
+  it('counts nothing for a call that reached no provider or that the provider refused outright', async () => {
+    const counted = vi.fn()
+    await setup({ counted, credentials: async () => null }).ask()
+    await setup({ counted, config: { enabled: true, userSecondsPerHour: 0, orgSecondsPerHour: 100 } }).ask()
+    await setup({ counted, transcribe: async () => Promise.reject(new TranscriptionError('refused', 'x')) }).ask()
+    expect(counted).not.toHaveBeenCalled()
+  })
+
+  it("tells the operator's metrics each outcome and the seconds counted, and nothing of who asked", async () => {
+    const metrics = { answered: vi.fn(), billed: vi.fn() }
+    const { ask } = setup({ metrics, config: { enabled: true, userSecondsPerHour: 10, orgSecondsPerHour: 100 } })
+    await ask()
+    await ask()
+    expect(metrics.answered.mock.calls).toEqual([['ok'], ['limited']])
+    expect(metrics.billed.mock.calls).toEqual([[10]])
+  })
+})
+
 describe('webchat voice — what the log says of a failure', () => {
   it("names the provider's status, a timeout and a fault by its code, and still no content", async () => {
     const coded = Object.assign(new Error('the frame that failed: secret text'), {

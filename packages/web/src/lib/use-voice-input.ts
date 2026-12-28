@@ -1,0 +1,455 @@
+'use client'
+
+// Voice input's recorder: capture, the cut at pauses, the ordered queue and what a failed segment leaves (webchat-voice-input.md §6.2).
+
+import { useState, useSyncExternalStore } from 'react'
+import {
+  WEBCHAT_VOICE_MAX_BYTES,
+  voiceRecorderType,
+  type VoiceClip,
+  type VoiceMimeType,
+  type VoiceOutcome,
+  type VoiceReason
+} from './webchat-voice'
+
+export const VOICE_PAUSE_MS = 600
+export const VOICE_SEGMENT_MIN_MS = 1_500
+export const VOICE_SEGMENT_MAX_MS = 15_000
+export const VOICE_RECORDING_MAX_MS = 5 * 60_000
+export const VOICE_QUEUE_MAX = 8
+// The waveform's RMS at and above which the speaker is speaking; the measured runs used this value (§10.5).
+export const VOICE_LEVEL_THRESHOLD = 0.01
+const TICK_MS = 20
+const TIMESLICE_MS = 250
+// A forced cut leaves this much of the byte budget for the chunk still to come.
+export const VOICE_CUT_BYTES = WEBCHAT_VOICE_MAX_BYTES - 16 * 1024
+const NOTICE_KEY = 'ac.voice-notice'
+
+export type VoiceState = 'idle' | 'requesting' | 'recording' | 'finishing' | 'error'
+export type VoiceError = 'denied' | 'no-microphone' | VoiceReason
+/** Why a recording ended by itself, or what it left out. */
+export type VoiceNote = 'limit' | 'behind' | 'too-long' | 'hidden'
+
+export interface VoiceSnapshot {
+  state: VoiceState
+  error?: VoiceError
+  note?: VoiceNote
+  /** A failed segment and the ones behind it are held, and Retry sends them. */
+  retry: boolean
+  /** The notice before this browser's first recording is showing. */
+  confirming: boolean
+  /** Segments cut and not text yet. */
+  pending: number
+  startedAt?: number
+}
+
+const IDLE: VoiceSnapshot = { state: 'idle', retry: false, confirming: false, pending: 0 }
+const FAILED: VoiceOutcome = { ok: false, reason: 'failed' }
+
+export interface VoiceStream {
+  getTracks(): Array<{ stop(): void }>
+}
+export interface VoiceRecorder {
+  mimeType: string
+  ondataavailable: ((event: { data: Blob }) => void) | null
+  onstop: (() => void) | null
+  start(timeslice: number): void
+  stop(): void
+}
+export interface VoiceMeter {
+  attach(stream: VoiceStream): void
+  level(): number
+  close(): void
+}
+/** What the recorder takes from the browser, replaced in tests. */
+export interface VoiceEnv {
+  getStream(): Promise<VoiceStream>
+  recorder(stream: VoiceStream): VoiceRecorder
+  meter(): VoiceMeter
+  onHidden(listener: () => void): () => void
+  noticeSeen(): boolean
+  markNoticeSeen(): void
+}
+/** What a composer gives the recorder: where a clip goes and where its text lands. */
+export interface VoiceBinding {
+  transcribe(clip: VoiceClip): Promise<VoiceOutcome>
+  insert(text: string): void
+  onUnavailable?(): void
+}
+
+interface Segment {
+  recorder: VoiceRecorder
+  chunks: Blob[]
+  bytes: number
+  startedAt: number
+  lastLoud: number
+  spoke: boolean
+}
+interface Live {
+  stream: VoiceStream
+  meter: VoiceMeter
+  timer: ReturnType<typeof setInterval>
+  unhide: () => void
+  startedAt: number
+  segment?: Segment
+}
+
+function browserMeter(): VoiceMeter {
+  let context: AudioContext | undefined
+  try {
+    context = new AudioContext()
+  } catch {
+    context = undefined
+  }
+  let analyser: AnalyserNode | undefined
+  let samples: Float32Array<ArrayBuffer> | undefined
+  return {
+    attach(stream) {
+      if (!context) return
+      void context.resume().catch(() => undefined)
+      analyser = context.createAnalyser()
+      analyser.fftSize = 1024
+      context.createMediaStreamSource(stream as MediaStream).connect(analyser)
+      samples = new Float32Array(analyser.fftSize)
+    },
+    level() {
+      // ponytail: with no running audio context every moment reads as speech, so segments end at the time limit alone.
+      if (!context || context.state !== 'running' || !analyser || !samples) return 1
+      analyser.getFloatTimeDomainData(samples)
+      let sum = 0
+      for (const sample of samples) sum += sample * sample
+      return Math.sqrt(sum / samples.length)
+    },
+    close() {
+      void context?.close().catch(() => undefined)
+    }
+  }
+}
+
+const browserEnv: VoiceEnv = {
+  getStream: () =>
+    navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+    }),
+  recorder: (stream) =>
+    new MediaRecorder(stream as MediaStream, {
+      mimeType: voiceRecorderType(globalThis),
+      audioBitsPerSecond: 16_000
+    }) as unknown as VoiceRecorder,
+  meter: browserMeter,
+  onHidden(listener) {
+    const onChange = (): void => {
+      if (document.hidden) listener()
+    }
+    document.addEventListener('visibilitychange', onChange)
+    return () => document.removeEventListener('visibilitychange', onChange)
+  },
+  noticeSeen() {
+    try {
+      return localStorage.getItem(NOTICE_KEY) === '1'
+    } catch {
+      return false
+    }
+  },
+  markNoticeSeen() {
+    try {
+      localStorage.setItem(NOTICE_KEY, '1')
+    } catch {
+      // A browser that refuses storage shows the notice again next time.
+    }
+  }
+}
+
+async function clipOf(blob: Blob): Promise<VoiceClip> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return { mimeType: blob.type.split(';')[0] as VoiceMimeType, data: btoa(binary) }
+}
+
+// One recording runs at a time on a page, whichever composer started it.
+let recording: VoiceInput | null = null
+
+export class VoiceInput {
+  private snapshot: VoiceSnapshot = IDLE
+  private readonly listeners = new Set<() => void>()
+  private binding: VoiceBinding | undefined
+  private live: Live | undefined
+  private queue: Array<Promise<Blob>> = []
+  private sending = false
+  // The one call at the provider; the next waits for it even after its audio was discarded.
+  private flight: Promise<unknown> = Promise.resolve()
+  // Raised whenever held audio is dropped, so an answer that comes later is ignored.
+  private generation = 0
+  private attempt = 0
+
+  constructor(private readonly env: VoiceEnv = browserEnv) {}
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+  readonly getSnapshot = (): VoiceSnapshot => this.snapshot
+  /** The composer does not submit while this is true. */
+  readonly isOpen = (): boolean => this.snapshot.state === 'recording' || this.snapshot.state === 'finishing'
+
+  bind(binding: VoiceBinding | undefined): void {
+    this.binding = binding
+  }
+
+  /** Begin a recording, or show the notice first in a browser that has not recorded yet. */
+  start(): void {
+    if (this.snapshot.state === 'requesting' || this.isOpen()) return
+    if (!this.env.noticeSeen()) return this.set({ confirming: true })
+    this.begin()
+  }
+
+  confirm(): void {
+    if (!this.snapshot.confirming) return
+    this.env.markNoticeSeen()
+    this.begin()
+  }
+
+  dismiss(): void {
+    if (this.snapshot.confirming) this.set({ confirming: false })
+  }
+
+  /** End the recording and let what is queued become text. */
+  stop(): void {
+    this.end()
+  }
+
+  /** End the recording and discard everything that is not text yet. */
+  cancel(): void {
+    if (this.snapshot.state !== 'requesting' && !this.isOpen()) return
+    this.attempt++
+    this.discard()
+    this.set({ state: 'idle', startedAt: undefined, pending: 0 })
+  }
+
+  retry(): void {
+    if (!this.snapshot.retry) return
+    this.set({ state: 'finishing', error: undefined, retry: false })
+    void this.pump()
+  }
+
+  /** The draft was sent: Retry and its audio belong to that draft and go with it. */
+  withdraw(): void {
+    if (this.snapshot.state === 'requesting' || this.isOpen()) return
+    if (this.snapshot === IDLE) return
+    this.generation++
+    this.queue = []
+    this.set(IDLE)
+  }
+
+  /** The conversation or thread changed, or the composer went away. */
+  reset(): void {
+    this.attempt++
+    this.discard()
+    this.set(IDLE)
+  }
+
+  private set(patch: Partial<VoiceSnapshot>): void {
+    this.snapshot = patch === IDLE ? IDLE : { ...this.snapshot, ...patch }
+    for (const listener of this.listeners) listener()
+  }
+
+  private begin(): void {
+    if (recording && recording !== this) recording.end()
+    recording = this
+    // A new recording withdraws Retry and releases its audio.
+    this.generation++
+    this.queue = []
+    // Made inside the click, where a browser lets an audio context start.
+    const meter = this.env.meter()
+    const attempt = ++this.attempt
+    this.snapshot = IDLE
+    this.set({ state: 'requesting' })
+    this.env.getStream().then(
+      (stream) => {
+        if (attempt !== this.attempt) {
+          meter.close()
+          for (const track of stream.getTracks()) track.stop()
+          return
+        }
+        meter.attach(stream)
+        const now = Date.now()
+        this.live = {
+          stream,
+          meter,
+          timer: setInterval(() => this.tick(), TICK_MS),
+          unhide: this.env.onHidden(() => this.end('hidden')),
+          startedAt: now
+        }
+        try {
+          this.openSegment()
+        } catch {
+          this.release()
+          return this.set({ state: 'error', error: 'no-microphone' })
+        }
+        this.set({ state: 'recording', startedAt: now })
+      },
+      (error: unknown) => {
+        meter.close()
+        if (attempt !== this.attempt) return
+        const name = (error as { name?: unknown } | null)?.name
+        const denied = name === 'NotAllowedError' || name === 'SecurityError'
+        this.set({ state: 'error', error: denied ? 'denied' : 'no-microphone' })
+      }
+    )
+  }
+
+  private openSegment(): void {
+    const live = this.live
+    if (!live) return
+    const recorder = this.env.recorder(live.stream)
+    const now = Date.now()
+    const segment: Segment = { recorder, chunks: [], bytes: 0, startedAt: now, lastLoud: now, spoke: false }
+    recorder.ondataavailable = (event) => {
+      if (!event.data.size) return
+      segment.chunks.push(event.data)
+      segment.bytes += event.data.size
+      if (live.segment === segment && segment.bytes >= VOICE_CUT_BYTES) this.cut()
+    }
+    live.segment = segment
+    recorder.start(TIMESLICE_MS)
+  }
+
+  /** Stop the segment in progress; a kept one that held speech joins the queue in the order it was cut. */
+  private closeSegment(keep: boolean): void {
+    const segment = this.live?.segment
+    if (!this.live || !segment) return
+    this.live.segment = undefined
+    const type = segment.recorder.mimeType.split(';')[0]
+    const cut = new Promise<Blob>((resolve) => {
+      segment.recorder.onstop = () => resolve(new Blob(segment.chunks, { type }))
+    })
+    segment.recorder.stop()
+    // A segment in which the level never reached the threshold is silence and is not sent.
+    if (!keep || !segment.spoke) return
+    this.queue.push(cut)
+    this.set({ pending: this.queue.length })
+    void this.pump()
+  }
+
+  private cut(): void {
+    this.closeSegment(true)
+    // More than the limit waiting unsent means transcription is not keeping up.
+    if (this.queue.length - (this.sending ? 1 : 0) > VOICE_QUEUE_MAX) return this.end('behind')
+    this.openSegment()
+  }
+
+  private tick(): void {
+    const live = this.live
+    const segment = live?.segment
+    if (!live || !segment) return
+    const now = Date.now()
+    if (live.meter.level() >= VOICE_LEVEL_THRESHOLD) {
+      segment.spoke = true
+      segment.lastLoud = now
+    }
+    if (now - live.startedAt >= VOICE_RECORDING_MAX_MS) return this.end('limit')
+    const length = now - segment.startedAt
+    const paused = length >= VOICE_SEGMENT_MIN_MS && now - segment.lastLoud >= VOICE_PAUSE_MS
+    if (paused || length >= VOICE_SEGMENT_MAX_MS) this.cut()
+  }
+
+  private end(note?: VoiceNote): void {
+    if (this.snapshot.state === 'requesting') {
+      this.attempt++
+      return this.set({ state: 'idle' })
+    }
+    if (this.snapshot.state !== 'recording') return
+    this.closeSegment(true)
+    this.release()
+    this.set({
+      state: this.queue.length ? 'finishing' : 'idle',
+      startedAt: undefined,
+      ...(note ? { note } : {})
+    })
+  }
+
+  /** Every way out of a recording stops the tracks, so the browser's indicator never outlives it. */
+  private release(): void {
+    const live = this.live
+    if (!live) return
+    this.live = undefined
+    clearInterval(live.timer)
+    live.unhide()
+    live.meter.close()
+    for (const track of live.stream.getTracks()) track.stop()
+    if (recording === this) recording = null
+  }
+
+  private discard(): void {
+    this.closeSegment(false)
+    this.release()
+    this.generation++
+    this.queue = []
+  }
+
+  private shift(): void {
+    this.queue.shift()
+    this.set({ pending: this.queue.length })
+  }
+
+  private async pump(): Promise<void> {
+    if (this.sending) return
+    this.sending = true
+    try {
+      while (this.queue.length) {
+        const generation = this.generation
+        const blob = await this.queue[0]!
+        if (generation !== this.generation) continue
+        if (!blob.size) {
+          this.shift()
+          continue
+        }
+        // A page the browser suspended can hand over one chunk far past its timeslice; the relay would refuse it.
+        if (blob.size > WEBCHAT_VOICE_MAX_BYTES) {
+          this.shift()
+          this.set({ note: 'too-long' })
+          continue
+        }
+        const clip = await clipOf(blob)
+        if (generation !== this.generation) continue
+        const call = this.flight.then(() => this.binding?.transcribe(clip) ?? FAILED)
+        this.flight = call.catch(() => undefined)
+        const outcome = await call.catch(() => FAILED)
+        if (generation !== this.generation) continue
+        if (!outcome.ok) return this.fail(outcome.reason)
+        this.shift()
+        this.binding?.insert(outcome.text)
+      }
+    } finally {
+      this.sending = false
+    }
+    if (this.snapshot.state === 'finishing') this.set({ state: 'idle' })
+  }
+
+  private fail(reason: VoiceReason): void {
+    if (reason === 'failed') {
+      // The failed segment and the queue stay for Retry, and the segment in progress joins them.
+      this.closeSegment(true)
+      this.release()
+      return this.set({ state: 'error', error: 'failed', retry: true, startedAt: undefined })
+    }
+    this.discard()
+    if (reason === 'unavailable') this.binding?.onUnavailable?.()
+    this.set({ state: 'error', error: reason, retry: false, startedAt: undefined, pending: 0 })
+  }
+}
+
+/** One recorder for a composer, made once and touching no browser API until it starts. */
+export function useVoiceInput(): VoiceInput {
+  return useState(() => new VoiceInput())[0]
+}
+
+export function useVoiceSnapshot(voice: VoiceInput): VoiceSnapshot {
+  return useSyncExternalStore(voice.subscribe, voice.getSnapshot, () => IDLE)
+}
+
+/** Whether Send and Enter are held: a recording is open or its last phrases are still arriving. */
+export function useVoiceOpen(voice: VoiceInput): boolean {
+  return useSyncExternalStore(voice.subscribe, voice.isOpen, () => false)
+}

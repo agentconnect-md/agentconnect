@@ -728,6 +728,30 @@ export default function UsageView() {
             </div>
           ))}
       </div>
+      {/* Voice input (webchat-voice-input.md §5.2): two organization-wide numbers, shown once anything was dictated. */}
+      {data?.voiceInput && data.voiceInput.calls > 0 && (
+        <section className="mt-[18px] max-desktop:mx-4" data-voice-input-usage>
+          <h2 className="mb-2 flex items-baseline gap-2 font-sans text-[14px] font-semibold leading-normal">
+            {t('voiceInput.title')}
+            <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+              {t('voiceInput.note')}
+            </span>
+          </h2>
+          <div className="grid grid-cols-2 gap-[10px] desktop:grid-cols-4 desktop:gap-[14px]">
+            <div className="card stat">
+              <div className="statlbl">{t('voiceInput.minutes')}</div>
+              <div className="statval">
+                {format.number(data.voiceInput.billedSeconds / 60, {
+                  maximumFractionDigits: data.voiceInput.billedSeconds < 6_000 ? 1 : 0
+                })}
+              </div>
+              <div className="mt-1 font-sans text-[12px] font-medium leading-normal text-(--text-tertiary)">
+                {t('voiceInput.clips', { count: data.voiceInput.calls })}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
       <ComputerUsageSection range={range} />
     </div>
   )

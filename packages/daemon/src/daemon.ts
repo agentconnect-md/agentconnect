@@ -1553,6 +1553,8 @@ import { MeetingNotes } from './meetings/notes.js'
 import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
 import { meetingTranscriptionModel, transcribeChunk, transcribeClip } from './speech/transcription.js'
 import { WebchatVoice, webchatVoiceConfig } from './speech/webchat-voice.js'
+import { defaultWebchatVoiceMetrics } from './speech/webchat-voice-metrics.js'
+import { WebchatVoiceUsage } from './speech/webchat-voice-usage.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
 import { judgesUnnamed } from './meetings/call-models.js'
@@ -3015,6 +3017,16 @@ export class Daemon {
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
   })
   private readonly meetingTranscriptionModel = meetingTranscriptionModel()
+  /** The count of voice input an owner sees (§5.2): additions by agent and UTC day, reported about once a minute and at stop. */
+  private readonly webchatVoiceUsage = new WebchatVoiceUsage({
+    clock: {
+      now: () => this.clock.now(),
+      setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+      clearTimeout: (handle) => this.clock.clearTimeout(handle)
+    },
+    send: (report) => this.cpClient?.emitWebchatVoiceUsage?.(report) ?? 'unavailable',
+    log: { info: (m) => this.log.info(m) }
+  })
   /** Webchat voice input (webchat-voice-input.md §5), absent while the operator's switch is off: the daemon then neither advertises nor admits the op. */
   private readonly webchatVoice = ((config) =>
     config.enabled
@@ -3029,7 +3041,9 @@ export class Daemon {
             transcribeClip({ credentials, model: this.meetingTranscriptionModel, audio, mime, signal }),
           orgOf: (agentId) => this.orgForAgent(agentId),
           now: () => this.clock.now(),
-          log: { info: (m) => this.log.info(m) }
+          log: { info: (m) => this.log.info(m) },
+          counted: (agentId, seconds) => this.webchatVoiceUsage.add(agentId, seconds),
+          metrics: defaultWebchatVoiceMetrics
         })
       : undefined)(webchatVoiceConfig())
   /** A meeting's notes (meeting-notetaker.md §6): one run once its transcript is complete, and the link to its conversation. */
@@ -39171,6 +39185,8 @@ export class Daemon {
     // A grant can land right up to the socket close; its release must be settled before that.
     if (this.shutdownDutyDrain) await this.dutyCoordinator.settleLateGrants(shutdownDrain)
     this.shutdownDutyDrain = undefined
+    // The last count of voice input leaves while the CP transport is still up.
+    this.webchatVoiceUsage.stop()
     await Promise.resolve(this.cpClient?.stop()).catch((e) => errors.push(e))
     await Promise.resolve(this.sessionMetadataOutbox.inFlightDrain()).catch((e) => errors.push(e))
     await Promise.resolve(this.cronReportOutbox.inFlightDrain()).catch((e) => errors.push(e))

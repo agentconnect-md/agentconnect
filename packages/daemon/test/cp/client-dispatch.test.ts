@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   buildEnvelope,
   AGENT_SKILL_STATUS_V1_FEATURE,
+  WEBCHAT_VOICE_USAGE_V1_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   DECISION_PROVIDER_PROFILES,
   DECISION_RAW_JSON_MAX_CHARS,
@@ -406,6 +407,31 @@ describe('CpClient dispatch', () => {
     const legacy = await readyClient({}, [])
     legacy.client.emitAgentSkillStatus(status)
     expect(legacy.t.sent).toHaveLength(0)
+  })
+
+  it('sends usage/webchat-voice only to a CP that adds it, and says whether it left', async () => {
+    const report = {
+      reportId: '99999999-9999-4999-8999-999999999999',
+      agentId: CRON_AGENT_ID,
+      day: '2026-07-27',
+      calls: 2,
+      billedSeconds: 14.5
+    }
+    const current = await readyClient({}, [WEBCHAT_VOICE_USAGE_V1_FEATURE])
+    expect(current.client.emitWebchatVoiceUsage(report)).toBe('sent')
+    const sent = JSON.parse(current.t.sent[0]!)
+    expect(sent).toMatchObject({ type: 'usage/webchat-voice', payload: report })
+    // The report names an agent and never an organization.
+    expect(Object.keys(sent.payload).sort()).toEqual(['agentId', 'billedSeconds', 'calls', 'day', 'reportId'])
+
+    const legacy = await readyClient({}, [])
+    expect(legacy.client.emitWebchatVoiceUsage(report)).toBe('unsupported')
+    expect(legacy.t.sent).toHaveLength(0)
+
+    // A dropped link takes nothing: the caller keeps the report and sends it later.
+    current.t.simulateClose(1006, 'gone')
+    expect(current.client.emitWebchatVoiceUsage(report)).toBe('unavailable')
+    expect(current.t.sent).toHaveLength(1)
   })
 
   it('stamps agent-scoped outbound frames with orgId in frame organization mode', async () => {

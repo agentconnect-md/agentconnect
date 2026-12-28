@@ -697,6 +697,25 @@ a turn that predicts nothing clears the previous one rather than leaving it in
 place. Like the reply it follows, it stays on the data plane: the Control Plane
 neither receives nor stores it.
 
+## Voice input writes a draft, never a message
+
+The microphone in a console composer dictates into the draft. What the person said
+appears there as text, a phrase at a time, and they read it, correct it and send it
+as they would anything they typed:
+
+- **Voice input never sends a message by itself.** Stopping a recording leaves the
+  text in the composer. Send and Enter wait while a recording is open or its last
+  phrases are still arriving, so a message cannot leave without its ending; Esc
+  discards what has not become text yet and returns Send at once.
+- **AgentConnect never keeps the audio.** It goes from the browser to the
+  transcription provider the organization configured and is written nowhere on the
+  way: no disk, object store, transcript or log. What the provider retains is the
+  provider's policy. The composer says so once, before a browser's first recording.
+
+A sent message does not record that it was dictated. The microphone is absent
+where voice input cannot work: the organization has no transcription provider,
+the agent's daemon does not serve it, or the browser cannot record.
+
 ## Finding your place in a long transcript
 
 The console's transcript marks what is new and lets a reader move through it:

@@ -13,6 +13,8 @@ import { usePgDraft, usePgDraftHasText, usePlayground } from '@/components/conso
 import { taskStateKey, taskTone, useTaskStops } from '@/components/console/task-list'
 import { StateIcon } from '@/components/console/StateIcon'
 import { SendButton } from '@/components/console/SendButton'
+import { VoiceInputButton, VoiceInputMessage } from '@/components/console/VoiceInputButton'
+import { useVoiceInput, useVoiceOpen } from '@/lib/use-voice-input'
 import { QueuedTurns } from '@/components/console/QueuedTurns'
 import { taskStopKey } from '@/components/console/follow-up'
 import { exchangePromptMs, toggleWorkPanel, workPanelOpen } from '@/components/console/session-work'
@@ -762,13 +764,16 @@ export function ThreadPanel({
           dock={
             MOCK_MODE || !holderId ? null : <RunningCommandsDock agentId={agentId} sessionId={id} turnActive={busy} />
           }
+          {...(queueSessionId
+            ? { voice: { sessionId: queueSessionId, daemonFeatures: runtimeContext?.owningDaemon?.caps.features } }
+            : {})}
         />
       ) : null}
     </div>
   )
 }
 
-function ThreadComposer({
+export function ThreadComposer({
   sessionId,
   canReply,
   checking,
@@ -786,7 +791,8 @@ function ThreadComposer({
   attach,
   dock,
   queue,
-  draftStorageId
+  draftStorageId,
+  voice
 }: {
   /** Whose draft the box edits. */
   sessionId: string
@@ -815,10 +821,16 @@ function ThreadComposer({
   dock: ReactNode
   /** The replies sent here that wait for a turn to end, over the box as on the conversation's composer. */
   queue: ReactNode
+  /** Whose socket and daemon take a dictated clip; absent where the thread has no session to send on. */
+  voice?: { sessionId: string; daemonFeatures: readonly string[] | undefined }
 }) {
   const t = useTranslations('Sessions.detail')
+  const tv = useTranslations('Sessions.voice')
   const draft = usePgDraft(sessionId)
   const hasText = usePgDraftHasText(sessionId)
+  const recorder = useVoiceInput()
+  // A reply does not leave while its last dictated phrase is still on its way (webchat-voice-input.md §6.2).
+  const held = useVoiceOpen(recorder)
   const { getPgImage, setPgImage, getPgFiles, setPgFiles } = usePlayground()
   // Kept in this tab's storage as the conversation's draft is, so a reload keeps a half-written or handed-back reply.
   usePersistedDraft(draftStorageId, draft, setDraft)
@@ -878,7 +890,12 @@ function ThreadComposer({
   const fileDrop = useFileDrop((selected) => void pick(selected))
   // No reply box where this reader may not continue the task; its background commands still show.
   if (!canReply && !checking) return dock ? <div className="flex-none px-3 pb-3 empty:hidden">{dock}</div> : null
-  const canSend = canReply && (hasText || hasAttachment) && !uploading && !preparing
+  const canSend = canReply && (hasText || hasAttachment) && !uploading && !preparing && !held
+  // Audio held for Retry belongs to the draft that just left.
+  const submit = (): void => {
+    onSend()
+    recorder.withdraw()
+  }
   const dropEnabled = !!attach && canReply
   return (
     // On desktop the bottom inset is the conversation composer's (`.content`'s 26px + its footer's 4px), so the two boxes line up.
@@ -920,7 +937,7 @@ function ThreadComposer({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !isImeKey(e)) {
               e.preventDefault()
-              if (canSend) onSend()
+              if (canSend) submit()
             }
           }}
           className="max-h-[160px] min-h-[54px] min-w-0 resize-none border-0 bg-transparent px-4 pt-[13px] pb-[6px] font-sans text-[14px] font-normal leading-[1.4] text-(--text-primary) outline-none placeholder:text-(--text-tertiary)"
@@ -933,6 +950,7 @@ function ThreadComposer({
             {attachError}
           </div>
         ) : null}
+        <VoiceInputMessage voice={recorder} />
         {/* The conversation composer's toolbar: attach and the runtime on the left, stop or send at the right. */}
         <div className="flex min-h-[39px] items-center gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
           {attach ? (
@@ -960,11 +978,27 @@ function ThreadComposer({
           {runtime}
           <span className="flex-1" />
           {context}
+          {voice ? (
+            <VoiceInputButton
+              voice={recorder}
+              sessionId={voice.sessionId}
+              daemonFeatures={voice.daemonFeatures}
+              scope={draftStorageId}
+              textareaRef={boxRef}
+              setDraft={setDraft}
+              disabled={!canReply}
+            />
+          ) : null}
           {/* As the conversation's composer: stop while the task runs and nothing is drafted, send otherwise. */}
           {onStop && !hasText && !hasAttachment ? (
             <SendButton stop label={stopLabel} disabled={stopping} onClick={onStop} />
           ) : (
-            <SendButton label={sendLabel} disabled={!canSend} onClick={onSend} />
+            <SendButton
+              label={sendLabel}
+              disabled={!canSend}
+              onClick={submit}
+              {...(held ? { title: tv('sendHeld') } : {})}
+            />
           )}
         </div>
       </div>

@@ -3,6 +3,7 @@ import type { McpAppRpc, WebchatFileAttachment } from '@agentconnect.md/protocol
 import type { SessionMessageDto } from '@/lib/api'
 import type { LiveRetireRead } from '@/lib/session-transcript'
 import type { ComposerFile } from '@/lib/webchat-file'
+import type { VoiceClip, VoiceOutcome } from '@/lib/webchat-voice'
 import type { NewSessionVerdict } from '@/components/console/composer-control-commands'
 
 export interface PlaygroundData {
@@ -148,6 +149,8 @@ export interface PlaygroundData {
     rpc: McpAppRpc,
     conversationId?: string
   ) => Promise<{ ok: true; result: unknown } | { ok: false; error: string }>
+  /** Send one dictated clip on the conversation's open socket; resolves with its text or the reason it has none (webchat-voice-input.md §6.3). */
+  pgTranscribe: (id: string, clip: VoiceClip) => Promise<VoiceOutcome>
   /** Tell the daemon the reader closed an MCP App frame. */
   pgCloseApp: (id: string, agentId: string, appId: string, conversationId?: string) => void
   /** Answer a Fill card (computer-form-fill-and-vault.md §6); the values go only to the daemon, never kept here. */

@@ -1,0 +1,406 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  VOICE_CUT_BYTES,
+  VOICE_PAUSE_MS,
+  VOICE_QUEUE_MAX,
+  VOICE_RECORDING_MAX_MS,
+  VOICE_SEGMENT_MAX_MS,
+  VOICE_SEGMENT_MIN_MS,
+  VoiceInput,
+  type VoiceEnv,
+  type VoiceRecorder
+} from './use-voice-input'
+import { WEBCHAT_VOICE_MAX_BYTES, type VoiceClip, type VoiceOutcome } from './webchat-voice'
+
+// Each recorder ends its file with its own number, so a clip names the segment it was cut from.
+class FakeRecorder implements VoiceRecorder {
+  mimeType = 'audio/webm;codecs=opus'
+  ondataavailable: ((event: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  stopped = false
+  constructor(private readonly index: number) {}
+  start(): void {}
+  stop(): void {
+    this.stopped = true
+    queueMicrotask(() => {
+      this.feed(new Uint8Array([this.index]))
+      this.onstop?.()
+    })
+  }
+  feed(bytes: Uint8Array<ArrayBuffer>): void {
+    this.ondataavailable?.({ data: new Blob([bytes]) })
+  }
+}
+
+const segmentOf = (clip: VoiceClip): number => atob(clip.data).charCodeAt(atob(clip.data).length - 1)
+// The recorder's stop, the blob read and the promise chain behind them settle over a few real turns.
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function setup(options: { seen?: boolean; answer?: VoiceOutcome; stream?: () => Promise<never> } = {}) {
+  const recorders: FakeRecorder[] = []
+  const track = { stop: vi.fn() }
+  const meterClose = vi.fn()
+  const state = { level: 0, seen: options.seen ?? true, hidden: undefined as (() => void) | undefined }
+  const env: VoiceEnv = {
+    getStream: options.stream ?? (async () => ({ getTracks: () => [track] })),
+    recorder: () => {
+      const recorder = new FakeRecorder(recorders.length + 1)
+      recorders.push(recorder)
+      return recorder
+    },
+    meter: () => ({ attach: () => undefined, level: () => state.level, close: meterClose }),
+    onHidden: (listener) => {
+      state.hidden = listener
+      return () => (state.hidden = undefined)
+    },
+    noticeSeen: () => state.seen,
+    markNoticeSeen: () => (state.seen = true)
+  }
+  const calls: Array<{ clip: VoiceClip; answer: (outcome: VoiceOutcome) => void }> = []
+  const inserted: string[] = []
+  const onUnavailable = vi.fn()
+  const voice = new VoiceInput(env)
+  voice.bind({
+    transcribe: (clip) =>
+      options.answer
+        ? Promise.resolve(options.answer)
+        : new Promise((resolve) => calls.push({ clip, answer: resolve })),
+    insert: (text) => inserted.push(text),
+    onUnavailable
+  })
+  const pass = async (ms: number, level: number): Promise<void> => {
+    state.level = level
+    vi.advanceTimersByTime(ms)
+    await flush()
+  }
+  return {
+    voice,
+    env,
+    recorders,
+    track,
+    meterClose,
+    calls,
+    inserted,
+    onUnavailable,
+    state,
+    speak: (ms: number) => pass(ms, 0.05),
+    quiet: (ms: number) => pass(ms, 0),
+    /** One phrase and the pause that ends it. */
+    phrase: async () => {
+      await pass(VOICE_SEGMENT_MIN_MS, 0.05)
+      await pass(VOICE_PAUSE_MS, 0)
+    },
+    begin: async () => {
+      voice.start()
+      await flush()
+    }
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('cutting a recording into segments', () => {
+  it('cuts at a pause and sends the segment that ended there', async () => {
+    const t = setup()
+    await t.begin()
+    expect(t.voice.getSnapshot().state).toBe('recording')
+    await t.speak(2_000)
+    expect(t.recorders).toHaveLength(1)
+    await t.quiet(VOICE_PAUSE_MS)
+    expect(t.recorders).toHaveLength(2)
+    expect(t.recorders[0]!.stopped).toBe(true)
+    expect(t.calls).toHaveLength(1)
+    expect(t.calls[0]!.clip.mimeType).toBe('audio/webm')
+    expect(segmentOf(t.calls[0]!.clip)).toBe(1)
+  })
+
+  it('does not cut at a pause before the segment holds the minimum', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(500)
+    await t.quiet(VOICE_PAUSE_MS + 100)
+    expect(t.recorders).toHaveLength(1)
+    await t.quiet(VOICE_SEGMENT_MIN_MS - 500 - VOICE_PAUSE_MS - 100)
+    expect(t.recorders).toHaveLength(2)
+  })
+
+  it('cuts speech with no pause at the time limit', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(VOICE_SEGMENT_MAX_MS - 100)
+    expect(t.recorders).toHaveLength(1)
+    await t.speak(100)
+    expect(t.recorders).toHaveLength(2)
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('cuts when the bytes handed over reach the budget less its headroom', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    t.recorders[0]!.feed(new Uint8Array(VOICE_CUT_BYTES - 1))
+    expect(t.recorders).toHaveLength(1)
+    t.recorders[0]!.feed(new Uint8Array(1))
+    expect(t.recorders).toHaveLength(2)
+    await flush()
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('drops a segment in which nobody spoke', async () => {
+    const t = setup()
+    await t.begin()
+    await t.quiet(VOICE_SEGMENT_MIN_MS)
+    expect(t.recorders).toHaveLength(2)
+    expect(t.calls).toHaveLength(0)
+    expect(t.voice.getSnapshot().pending).toBe(0)
+  })
+
+  it('drops a segment over the byte budget alone and goes on with the one behind it', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    t.recorders[0]!.feed(new Uint8Array(WEBCHAT_VOICE_MAX_BYTES + 1))
+    await t.phrase()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'recording', note: 'too-long' })
+    expect(t.calls).toHaveLength(1)
+    expect(segmentOf(t.calls[0]!.clip)).toBe(2)
+  })
+})
+
+describe('the queue', () => {
+  it('sends one segment at a time and inserts the answers in the order they were cut', async () => {
+    const t = setup()
+    await t.begin()
+    await t.phrase()
+    await t.phrase()
+    expect(t.calls).toHaveLength(1)
+    expect(t.voice.getSnapshot().pending).toBe(2)
+    t.calls[0]!.answer({ ok: true, text: 'first' })
+    await flush()
+    expect(t.calls).toHaveLength(2)
+    expect(segmentOf(t.calls[1]!.clip)).toBe(2)
+    t.calls[1]!.answer({ ok: true, text: 'second' })
+    await flush()
+    expect(t.inserted).toEqual(['first', 'second'])
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'recording', pending: 0 })
+  })
+
+  it('stops the recording when more than the limit wait unsent', async () => {
+    const t = setup()
+    await t.begin()
+    for (let i = 0; i < VOICE_QUEUE_MAX + 1; i++) await t.phrase()
+    expect(t.voice.getSnapshot().state).toBe('recording')
+    await t.phrase()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', note: 'behind' })
+    expect(t.track.stop).toHaveBeenCalled()
+  })
+
+  it('stops by itself at the recording limit', async () => {
+    const t = setup({ answer: { ok: true, text: 'x' } })
+    await t.begin()
+    for (let at = 0; at < VOICE_RECORDING_MAX_MS; at += VOICE_SEGMENT_MAX_MS) await t.speak(VOICE_SEGMENT_MAX_MS)
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', note: 'limit' })
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.inserted.length).toBe(VOICE_RECORDING_MAX_MS / VOICE_SEGMENT_MAX_MS)
+  })
+})
+
+describe('ending a recording', () => {
+  it('Stop sends the segment in progress and waits for the queue', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    t.voice.stop()
+    await flush()
+    expect(t.voice.getSnapshot().state).toBe('finishing')
+    expect(t.voice.isOpen()).toBe(true)
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.meterClose).toHaveBeenCalled()
+    t.calls[0]!.answer({ ok: true, text: 'last words' })
+    await flush()
+    expect(t.inserted).toEqual(['last words'])
+    expect(t.voice.getSnapshot().state).toBe('idle')
+    expect(t.voice.isOpen()).toBe(false)
+  })
+
+  it('Esc drops the queue, ignores the late answer and holds the next recording behind it', async () => {
+    const t = setup()
+    await t.begin()
+    await t.phrase()
+    await t.phrase()
+    await t.speak(500)
+    t.voice.cancel()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', pending: 0 })
+    expect(t.voice.isOpen()).toBe(false)
+    expect(t.track.stop).toHaveBeenCalled()
+
+    await t.begin()
+    await t.phrase()
+    // The call already at the provider cannot be recalled, and the daemon serves one at a time.
+    expect(t.calls).toHaveLength(1)
+    t.calls[0]!.answer({ ok: true, text: 'discarded' })
+    await flush()
+    expect(t.inserted).toEqual([])
+    expect(t.calls).toHaveLength(2)
+    t.calls[1]!.answer({ ok: true, text: 'kept' })
+    await flush()
+    expect(t.inserted).toEqual(['kept'])
+  })
+
+  it('ends as Stop does when the page is hidden', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    t.state.hidden?.()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', note: 'hidden' })
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('releases the microphone when it arrives after the request was cancelled', async () => {
+    const t = setup()
+    t.voice.start()
+    t.voice.cancel()
+    await flush()
+    expect(t.voice.getSnapshot().state).toBe('idle')
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.recorders).toHaveLength(0)
+  })
+
+  it('lets one recording run on a page', async () => {
+    const first = setup()
+    const second = setup()
+    await first.begin()
+    await first.speak(1_000)
+    await second.begin()
+    expect(first.voice.getSnapshot().state).toBe('finishing')
+    expect(first.track.stop).toHaveBeenCalled()
+    expect(second.voice.getSnapshot().state).toBe('recording')
+    second.voice.reset()
+  })
+})
+
+describe('a segment that fails', () => {
+  async function failing() {
+    const t = setup()
+    await t.begin()
+    await t.phrase()
+    await t.phrase()
+    await t.speak(500)
+    t.calls[0]!.answer({ ok: false, reason: 'failed' })
+    await flush()
+    return t
+  }
+
+  it('stops the recording and keeps the failed segment, the queue and the segment in progress for Retry', async () => {
+    const t = await failing()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', error: 'failed', retry: true, pending: 3 })
+    expect(t.voice.isOpen()).toBe(false)
+    expect(t.track.stop).toHaveBeenCalled()
+
+    t.voice.retry()
+    await flush()
+    expect(t.voice.getSnapshot().state).toBe('finishing')
+    expect(t.calls.map((call) => segmentOf(call.clip))).toEqual([1, 1])
+    t.calls[1]!.answer({ ok: true, text: 'one' })
+    await flush()
+    t.calls[2]!.answer({ ok: true, text: 'two' })
+    await flush()
+    t.calls[3]!.answer({ ok: true, text: 'three' })
+    await flush()
+    expect(t.inserted).toEqual(['one', 'two', 'three'])
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', pending: 0 })
+  })
+
+  it('withdraws Retry and releases its audio when the draft is sent', async () => {
+    const t = await failing()
+    t.voice.withdraw()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', retry: false, pending: 0 })
+    t.voice.retry()
+    await flush()
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('withdraws Retry when the conversation or the thread changes', async () => {
+    const t = await failing()
+    t.voice.reset()
+    t.voice.retry()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', retry: false, pending: 0 })
+    expect(t.calls).toHaveLength(1)
+  })
+
+  it('withdraws Retry when a new recording starts', async () => {
+    const t = await failing()
+    await t.begin()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'recording', retry: false, pending: 0 })
+    await t.phrase()
+    expect(t.calls.map((call) => segmentOf(call.clip))).toEqual([1, 4])
+  })
+
+  it.each(['refused', 'limited', 'unavailable'] as const)(
+    'stops the recording with no Retry on %s and discards what was held',
+    async (reason) => {
+      const t = setup()
+      await t.begin()
+      await t.phrase()
+      await t.phrase()
+      t.calls[0]!.answer({ ok: false, reason })
+      await flush()
+      expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', error: reason, retry: false, pending: 0 })
+      expect(t.track.stop).toHaveBeenCalled()
+      expect(t.onUnavailable).toHaveBeenCalledTimes(reason === 'unavailable' ? 1 : 0)
+      t.voice.retry()
+      await flush()
+      expect(t.calls).toHaveLength(1)
+    }
+  )
+})
+
+describe('before a recording', () => {
+  it('shows the notice once in a browser that has not recorded, and records after it is accepted', async () => {
+    const t = setup({ seen: false })
+    const getStream = vi.spyOn(t.env, 'getStream')
+    t.voice.start()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', confirming: true })
+    expect(getStream).not.toHaveBeenCalled()
+    t.voice.confirm()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'recording', confirming: false })
+    t.voice.stop()
+    await flush()
+    await t.begin()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'recording', confirming: false })
+    t.voice.reset()
+  })
+
+  it('leaves the microphone alone when the notice is dismissed', async () => {
+    const t = setup({ seen: false })
+    const getStream = vi.spyOn(t.env, 'getStream')
+    t.voice.start()
+    t.voice.dismiss()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', confirming: false })
+    expect(getStream).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['NotAllowedError', 'denied'],
+    ['NotFoundError', 'no-microphone']
+  ] as const)('says why when the microphone answers %s', async (name, error) => {
+    const t = setup({ stream: () => Promise.reject(Object.assign(new Error(name), { name })) })
+    await t.begin()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', error, retry: false })
+    expect(t.meterClose).toHaveBeenCalled()
+  })
+})

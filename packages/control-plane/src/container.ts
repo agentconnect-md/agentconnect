@@ -180,6 +180,7 @@ import {
   PgArtifactShareRepo,
   PgComputerUsageRepo,
   PgAgentSkillSourceStatusRepo,
+  PgWebchatVoiceUsageRepo,
   PgOrganizationKnowledgeRepo,
   PgOrganizationRecordRepo,
   PgHandbookRepo,
@@ -778,6 +779,7 @@ export function buildContainer(
     artifactShare: new PgArtifactShareRepo(prisma),
     computerUsage: new PgComputerUsageRepo(prisma),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
+    webchatVoiceUsage: new PgWebchatVoiceUsageRepo(prisma),
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
     organizationRecord: new PgOrganizationRecordRepo(prisma),
     handbook: new PgHandbookRepo(prisma),
@@ -3272,6 +3274,7 @@ export function buildContainer(
       skillSource: repos.skillSource,
       computer: repos.computer,
       agentSkillSourceStatus: repos.agentSkillSourceStatus,
+      webchatVoiceUsage: repos.webchatVoiceUsage,
       organizationKnowledge: repos.organizationKnowledge,
       organizationRecord: repos.organizationRecord,
       handbook: repos.handbook,
@@ -4403,6 +4406,7 @@ export function buildContainer(
     agentMemoryTransaction,
     agentMemoryHistory: repos.agentMemoryHistory,
     agentSkillSourceStatus: repos.agentSkillSourceStatus,
+    webchatVoiceUsage: repos.webchatVoiceUsage,
     ...(github ? { github } : {}),
     ...(github || gitlabGitcred
       ? {

@@ -8,7 +8,8 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type ReactNode
+  type ReactNode,
+  type RefObject
 } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -198,6 +199,8 @@ import { StateIcon, sessionState } from '@/components/console/StateIcon'
 import { TaskBrief } from '@/components/console/TaskBrief'
 import { SessionKindIcon, sessionKindName } from '@/components/console/SessionKindTag'
 import { SendButton } from '@/components/console/SendButton'
+import { VoiceInputButton, VoiceInputMessage } from '@/components/console/VoiceInputButton'
+import { useVoiceInput, useVoiceOpen, type VoiceInput } from '@/lib/use-voice-input'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import { useMarkSessionsRead } from '@/lib/use-mark-sessions-read'
@@ -322,6 +325,7 @@ const TAIL_FALLBACK_MS = 15_000
 const WEBCHAT_ROOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function ComposerTextarea({
   sessionId,
+  textareaRef,
   suggestionThread,
   placeholder,
   onSend,
@@ -338,6 +342,8 @@ function ComposerTextarea({
   loadedRows
 }: {
   sessionId: string
+  /** The view's ref to the box, which voice input reads the caret from. */
+  textareaRef: RefObject<HTMLTextAreaElement | null>
   /** The thread whose predicted prompt this composer shows: a coordinator's task's on its own page, else none. */
   suggestionThread?: string
   placeholder: string
@@ -376,7 +382,6 @@ function ComposerTextarea({
   }, [getPgInput, sessionId, setPgInput])
   // A phone has no Tab to take the runtime's predicted prompt, so it keeps the plain placeholder.
   const suggestion = useIsMobile() ? undefined : getPgSuggestion(sessionId, suggestionThread)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const recall = useComposerHistory({
     history,
     value: draft,
@@ -545,10 +550,13 @@ function ComposerSendButton({
   imagePreparing,
   hasImage,
   mentionJoining,
+  voice,
   onSend,
   onStop
 }: {
   sessionId: string
+  /** Send waits while a recording is open or its last phrases are still arriving. */
+  voice: VoiceInput
   busy: boolean
   imagePreparing: boolean
   hasImage: boolean
@@ -559,7 +567,9 @@ function ComposerSendButton({
   onStop: () => void
 }) {
   const t = useTranslations('Sessions.detail')
+  const tv = useTranslations('Sessions.voice')
   const hasText = usePgDraftHasText(sessionId)
+  const held = useVoiceOpen(voice)
   // Stop only while the composer is empty; a drafted follow-up still sends (queued or steered) mid-turn.
   const stop = busy && !hasText && !hasImage
   return (
@@ -567,7 +577,8 @@ function ComposerSendButton({
       stop={stop}
       label={stop ? t('stopResponse') : t('sendMessage')}
       onClick={() => (stop ? onStop() : onSend())}
-      disabled={!stop && (imagePreparing || mentionJoining || (!hasText && !hasImage))}
+      disabled={!stop && (held || imagePreparing || mentionJoining || (!hasText && !hasImage))}
+      {...(held && !stop ? { title: tv('sendHeld') } : {})}
     />
   )
 }
@@ -1121,7 +1132,8 @@ export default function SessionDetailView() {
     pgNewSession,
     openPlayground,
     getPgRelayFeatures,
-    getPgTurnThread
+    getPgTurnThread,
+    setPgInput
   } = usePlayground()
   const { user: viewer, me } = useProfile()
   // The header's Share dialog: who can see the session, and its link.
@@ -1163,6 +1175,8 @@ export default function SessionDetailView() {
   const [mentionJoining, setMentionJoining] = useState(false)
   // The last `/` pick, if any — consumed (and cleared) by the next send; see onPgSend.
   const commandPickRef = useRef<{ agentId: string; name: string } | null>(null)
+  const voice = useVoiceInput()
+  const composerBoxRef = useRef<HTMLTextAreaElement | null>(null)
   const [runtimeSelections, setRuntimeSelections] = useState<
     Record<string, { runtime?: string; model?: string; effort?: string; permissionPreset?: string; fast?: boolean }>
   >({})
@@ -2910,6 +2924,8 @@ export default function SessionDetailView() {
   // Returns ACCEPTANCE: callers that arm follow-up state (the PR panel's Auto-fix wait) must know a
   // synchronous refusal — image preparing, mention joining, nothing to send — from an accepted send.
   const onPgSend = (text?: string): boolean => {
+    // A message does not leave while its last dictated phrase is still on its way (webchat-voice-input.md §6.2).
+    if (voice.isOpen()) return false
     if (imagePreparing || filesUploading || mentionJoining || (!attachmentsEnabled && pgImage !== undefined))
       return false
     setImageError(null)
@@ -2950,6 +2966,8 @@ export default function SessionDetailView() {
     // turn is still streaming, sends nothing, and yanking a reader out of
     // history for a no-op would break the very guarantee this makes.
     if (sent) stickToBottom()
+    // Audio held for Retry belongs to the draft that just left.
+    if (sent) voice.withdraw()
     return sent
   }
   // Originals upload straight to the object store when the composing agent's daemon supports transfers.
@@ -4826,6 +4844,7 @@ export default function SessionDetailView() {
                 )}
                 <ComposerTextarea
                   sessionId={session.id}
+                  textareaRef={composerBoxRef}
                   {...(taskSuggestionThread ? { suggestionThread: taskSuggestionThread } : {})}
                   placeholder={
                     (session.participants?.length ?? 0) > 1 && !pickRecipient
@@ -4847,6 +4866,7 @@ export default function SessionDetailView() {
                   loadEarlier={loadEarlierConversation}
                   loadedRows={visibleMsgs?.length ?? 0}
                 />
+                <VoiceInputMessage voice={voice} />
                 <div className="relative flex items-end gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
                   {attachmentsEnabled && (
                     <div className="flex-none self-start">
@@ -5043,8 +5063,17 @@ export default function SessionDetailView() {
                     )}
                   </div>
                   <ContextWindowIndicator used={u?.contextUsed} size={u?.contextSize} />
+                  <VoiceInputButton
+                    voice={voice}
+                    sessionId={session.id}
+                    daemonFeatures={ownerFeatures}
+                    scope={session.id}
+                    textareaRef={composerBoxRef}
+                    setDraft={(text) => setPgInput(session.id, text)}
+                  />
                   <ComposerSendButton
                     sessionId={session.id}
+                    voice={voice}
                     busy={pgBusy || isPgTurnUnstreamed(session.id)}
                     imagePreparing={imagePreparing || filesUploading}
                     hasImage={!!pgImage || pgFiles.some((f) => f.status === 'ready')}

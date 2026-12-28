@@ -336,6 +336,8 @@ export interface HttpDeps {
     computer: ComputerRepo
     /** Daemon-reported skill Source failure codes per agent (source-cache.md §11); absent ⇒ none are stored. */
     agentSkillSourceStatus?: import('../persistence/ports.js').AgentSkillSourceStatusRepo
+    /** Webchat voice input per organization and UTC day (webchat-voice-input.md §5.2); absent ⇒ the usage route reports none. */
+    webchatVoiceUsage?: Pick<import('../persistence/ports.js').WebchatVoiceUsageRepo, 'totals'>
     /** Accepted organization Knowledge, managed-skill revisions, and pending suggestion metadata. */
     organizationKnowledge?: OrganizationKnowledgeRepo
     /** The organization record's three entries, its research claim and People's opt-out (assistant-mode.md §5.16). */

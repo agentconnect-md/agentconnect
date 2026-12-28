@@ -169,6 +169,34 @@ describe('the transcribe op at the daemon', () => {
     })
   })
 
+  it('reports the count of a served call to the Control Plane when the daemon stops, as an agent, a day and two numbers', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, op, chat } = await start()
+    const emitWebchatVoiceUsage = vi.fn(() => 'sent' as const)
+    internal.cpClient = {
+      requestProviderCredentials: async () => ({ credentials: { apiKey: 'sk-test', endpoint: null, headers: {} } }),
+      emitWebchatVoiceUsage,
+      stop: async () => undefined
+    }
+    vi.stubGlobal('fetch', async () => Response.json({ text: 'hello', usage: { type: 'duration', seconds: 2 } }))
+    expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({ accepted: true })
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
+    // Nothing leaves before the minute is up; the stop sends what is held while the link is still there.
+    expect(emitWebchatVoiceUsage).not.toHaveBeenCalled()
+    await daemons.splice(0)[0]!.stop()
+    expect(emitWebchatVoiceUsage.mock.calls).toEqual([
+      [
+        {
+          reportId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          agentId,
+          day: new Date().toISOString().slice(0, 10),
+          calls: 1,
+          billedSeconds: 2
+        }
+      ]
+    ])
+  })
+
   it('answers a frame sent again from its ack memory: one accepted ack and one provider call', async () => {
     process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, chat } = await start()

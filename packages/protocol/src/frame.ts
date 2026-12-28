@@ -369,6 +369,7 @@ import {
   SessionActivity,
   SessionPurged,
   UsageReport,
+  WebchatVoiceUsageReport,
   FactsRuntimeProfile,
   DaemonRuntimes,
   ConfigPush,
@@ -626,6 +627,8 @@ export const FRAME_SCHEMAS = {
   'history-retention/confirm': HistoryRetentionConfirm,
   'history-retention/confirm/result': HistoryRetentionConfirmResult,
   'usage/report': UsageReport,
+  // One agent's webchat voice input for a UTC day, added once per report id (webchat-voice-input.md §5.2) — D→C EVT.
+  'usage/webchat-voice': WebchatVoiceUsageReport,
   'facts/runtime-profile': FactsRuntimeProfile,
   'facts/daemon-runtimes': DaemonRuntimes,
   // ── session read-back (console history pull) ──
@@ -1088,6 +1091,7 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('history-retention/confirm', FRAME_SCHEMAS['history-retention/confirm']),
   frame('history-retention/confirm/result', FRAME_SCHEMAS['history-retention/confirm/result']),
   frame('usage/report', FRAME_SCHEMAS['usage/report']),
+  frame('usage/webchat-voice', FRAME_SCHEMAS['usage/webchat-voice']),
   frame('facts/runtime-profile', FRAME_SCHEMAS['facts/runtime-profile']),
   frame('facts/daemon-runtimes', FRAME_SCHEMAS['facts/daemon-runtimes']),
   frame('session/list', FRAME_SCHEMAS['session/list']),
