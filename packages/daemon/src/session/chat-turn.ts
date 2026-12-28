@@ -7,7 +7,8 @@ import type {
   SessionImageAttachment,
   SharedImage,
   SharedImageDownload,
-  TaskLinkFacts
+  TaskLinkFacts,
+  WebchatVoiceOutcome
 } from '@agentconnect.md/protocol'
 import type { ComputerFillCard, ComputerFillCardOutcome } from '@agentconnect.md/protocol/computer-form-fill'
 import type { ToolEdit } from './tool-edits.js'
@@ -76,6 +77,7 @@ export type ChatEvent =
   | { kind: 'app_template'; appId: string; seq: number; chunk: string }
   | { kind: 'app_resolved'; appId: string; outcome: McpAppOutcome }
   | { kind: 'app_rpc_result'; appId: string; callId: string; outcome: McpAppRpcResult }
+  | { kind: 'transcribe_result'; callId: string; outcome: WebchatVoiceOutcome }
   | ({ kind: 'image'; postId: string; at: number; text: string; download?: SharedImageDownload } & SharedImage)
 
 export interface ChatRuntimeSettings {

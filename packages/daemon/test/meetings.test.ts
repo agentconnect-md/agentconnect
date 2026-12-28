@@ -17,7 +17,7 @@ import {
   type MeetingTranscriptionPort,
   type MeetingsDeps
 } from '../src/meetings/service.js'
-import { TranscriptionError } from '../src/meetings/transcription.js'
+import { TranscriptionError } from '../src/speech/transcription.js'
 import { MeetingSessionTools, sameAsker } from '../src/meetings/tools.js'
 import { notesCoordinate } from '../src/notes/coordinate.js'
 import { checkCoordinate, gettingToKnowCoordinate, researchCoordinate } from '../src/session/subsession-coordinate.js'

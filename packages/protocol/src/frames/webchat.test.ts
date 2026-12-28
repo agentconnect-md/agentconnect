@@ -9,7 +9,13 @@ import {
   WebchatOutput,
   WebchatStatus,
   CONTINUATION_THREADS_FEATURE,
-  WEBCHAT_THREADS_FEATURE
+  RelayWebchatOp,
+  WEBCHAT_THREADS_FEATURE,
+  WEBCHAT_VOICE_FEATURE,
+  WEBCHAT_VOICE_MAX_BYTES,
+  WEBCHAT_VOICE_REASONS,
+  WEBCHAT_VOICE_TEXT_MAX,
+  WebchatVoiceClip
 } from '../index.js'
 
 const CONV = '11111111-1111-4111-8111-111111111111'
@@ -418,5 +424,53 @@ describe('webchat threads (webchat-threads.md §8)', () => {
     expect(WEBCHAT_THREADS_FEATURE).toBe('webchat-threads-v1')
     expect(CONTINUATION_THREADS_FEATURE).toBe('continuation-threads-v1')
     expect(WebchatAck.parse({ accepted: false, turnId: TURN, reason: 'unknown_thread' }).reason).toBe('unknown_thread')
+  })
+})
+
+describe('webchat voice input (webchat-voice-input.md §4)', () => {
+  const CALL = '33333333-3333-4333-8333-333333333333'
+  const clip = (bytes: number) => ({ mimeType: 'audio/webm', data: Buffer.alloc(bytes, 1).toString('base64') })
+
+  it('names the feature and the four defined reasons', () => {
+    expect(WEBCHAT_VOICE_FEATURE).toBe('webchat-voice-v1')
+    expect(WEBCHAT_VOICE_REASONS).toEqual(['unavailable', 'refused', 'failed', 'limited'])
+  })
+
+  it('round-trips the op with the relay-stamped user', () => {
+    const op = { op: 'transcribe', callId: CALL, audio: clip(1200), user: 'Ada', userId: 'user-1' }
+    expect(RelayWebchatOp.parse(op)).toEqual(op)
+  })
+
+  it('refuses a callId that is not a UUID, since the answer rides it as a turn id', () => {
+    expect(RelayWebchatOp.safeParse({ op: 'transcribe', callId: 'c1', audio: clip(12) }).success).toBe(false)
+  })
+
+  it('bounds a clip at the byte budget, in canonical base64, to the listed containers', () => {
+    expect(WebchatVoiceClip.safeParse(clip(WEBCHAT_VOICE_MAX_BYTES)).success).toBe(true)
+    expect(WebchatVoiceClip.safeParse(clip(WEBCHAT_VOICE_MAX_BYTES + 1)).success).toBe(false)
+    expect(WebchatVoiceClip.safeParse({ mimeType: 'audio/webm', data: 'AAA' }).success).toBe(false)
+    expect(WebchatVoiceClip.safeParse({ mimeType: 'audio/webm', data: 'AA=A' }).success).toBe(false)
+    expect(WebchatVoiceClip.safeParse({ ...clip(12), mimeType: 'audio/wav' }).success).toBe(false)
+    for (const mimeType of ['audio/webm', 'audio/ogg', 'audio/mp4']) {
+      expect(WebchatVoiceClip.safeParse({ ...clip(12), mimeType }).success).toBe(true)
+    }
+  })
+
+  it('carries the answer on the callId as its turn id, with a reason left open for later ones', () => {
+    const out = (outcome: unknown) =>
+      WebchatOutput.safeParse({
+        conversationId: CONV,
+        turnId: CALL,
+        index: 0,
+        event: { kind: 'transcribe_result', callId: CALL, outcome }
+      }).success
+    expect(out({ ok: true, text: '' })).toBe(true)
+    expect(out({ ok: true, text: 'x'.repeat(WEBCHAT_VOICE_TEXT_MAX) })).toBe(true)
+    expect(out({ ok: true, text: 'x'.repeat(WEBCHAT_VOICE_TEXT_MAX + 1) })).toBe(false)
+    for (const reason of WEBCHAT_VOICE_REASONS) expect(out({ ok: false, reason })).toBe(true)
+    // A reason this build does not define still decodes, so a later one passes an older relay.
+    expect(out({ ok: false, reason: 'busy' })).toBe(true)
+    expect(out({ ok: false, reason: '' })).toBe(false)
+    expect(out({ ok: false, reason: 'x'.repeat(33) })).toBe(false)
   })
 })

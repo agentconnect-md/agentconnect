@@ -6,9 +6,10 @@ import {
   type RdMsgWebchat,
   type WebchatRemoteMcpEntitlement
 } from '@agentconnect.md/protocol'
-import { WireError, type ServerTransport } from '@agentconnect.md/connection'
+import { FakeClock, WireError, type ServerTransport } from '@agentconnect.md/connection'
 import { RelayBrowserConnection, parseBrowserFrame } from './relay-browser-connection.js'
 import type { RelayDaemonConnection } from './relay-daemon-connection.js'
+import { WebchatVoiceCalls } from './webchat-voice.js'
 import type { Logger } from './log.js'
 
 const CHAT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -84,6 +85,8 @@ function build(
         } as unknown as RelayDaemonConnection)
   const register = vi.fn()
   const unregister = vi.fn()
+  const clock = new FakeClock()
+  const voice = new WebchatVoiceCalls(clock)
   const transport = new FakeBrowserTransport()
   const conn = new RelayBrowserConnection(transport, {
     chatId: CHAT,
@@ -95,10 +98,11 @@ function build(
     daemonConnFor: () => daemon,
     register,
     unregister,
+    voice,
     log: over.log ?? silentLog
   })
   conn.start()
-  return { conn, transport, sendMsg, sent, register, unregister }
+  return { conn, transport, sendMsg, sent, register, unregister, voice, clock, daemon }
 }
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
@@ -450,6 +454,7 @@ describe('RelayBrowserConnection', () => {
         'webchat-new-session-v1',
         'continuation-threads-v1',
         'webchat-upload-previews-v1',
+        'webchat-voice-v1',
         'webchat-thread-scope-v1'
       ],
       participants: [{ agentId: AGENT, primary: true }]
@@ -1030,6 +1035,7 @@ describe('RelayBrowserConnection', () => {
       daemonConnFor: () => daemon,
       register: vi.fn(),
       unregister: vi.fn(),
+      voice: new WebchatVoiceCalls(new FakeClock()),
       log: silentLog
     }).start()
     transport.feed({ text: 'hi' })
@@ -1171,6 +1177,7 @@ describe('webchat rendezvous fallback (rollout replaced the recorded daemon)', (
       rendezvousDaemonConn: rendezvous,
       register: vi.fn(),
       unregister: vi.fn(),
+      voice: new WebchatVoiceCalls(new FakeClock()),
       log: silentLog
     }).start()
     return { transport, calls, rendezvous }
@@ -1255,5 +1262,233 @@ describe('webchat rendezvous fallback (rollout replaced the recorded daemon)', (
     transport.feed({ text: 'again' })
     await tick()
     expect(calls.map((c) => c.daemonId)).toEqual([DAEMON, DAEMON3, DAEMON3])
+  })
+})
+
+describe('voice input — the transcribe op (webchat-voice-input.md §4)', () => {
+  const CALL = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const VOICE = 'webchat-voice-v1'
+  const audio = { mimeType: 'audio/webm', data: Buffer.alloc(1_200, 1).toString('base64') }
+  const frame = (over: Record<string, unknown> = {}) => ({ type: 'transcribe', callId: CALL, audio, ...over })
+  /** Each answer the browser was sent, as the outcome under the ids it rode. */
+  const answered = (transport: FakeBrowserTransport) =>
+    transport.sent
+      .filter((f) => f.type === 'output')
+      .map((f) => f.output as { turnId: string; event: { callId: string; outcome: unknown } })
+      .map((o) => ({ turnId: o.turnId, callId: o.event.callId, outcome: o.event.outcome }))
+  const refusedWith = (reason: string) => [{ turnId: CALL, callId: CALL, outcome: { ok: false, reason } }]
+
+  it('parses the frame with the relay-stamped user and nothing the browser named for one', () => {
+    expect(parseBrowserFrame(frame({ user: 'someone else', userId: 'forged' }), USER, 'user-1')).toEqual({
+      op: { op: 'transcribe', callId: CALL, audio, user: USER, userId: 'user-1' }
+    })
+    expect(parseBrowserFrame(frame({ callId: 'c1' }), USER)).toBeNull()
+  })
+
+  it("forwards the clip to the primary agent's daemon under an id of the relay's own", async () => {
+    const { transport, sent, voice, daemon } = build()
+    transport.feed(frame())
+    await tick()
+    expect(sent).toHaveLength(1)
+    const payload = sent[0]!.payload as { op: string; callId: string; audio: unknown; user: string }
+    expect(sent[0]).toMatchObject({ source: 'webchat', agentId: AGENT, chatId: CHAT })
+    expect(payload).toMatchObject({ op: 'transcribe', audio, user: USER })
+    expect(payload.callId).not.toBe(CALL)
+    expect(answered(transport)).toEqual([])
+    // The daemon answers under the relay's id; the browser gets it back under its own.
+    voice.answer(
+      {
+        chatId: CHAT,
+        seq: 1,
+        event: {
+          kind: 'output',
+          output: {
+            conversationId: CHAT,
+            turnId: payload.callId,
+            index: 0,
+            event: { kind: 'transcribe_result', callId: payload.callId, outcome: { ok: true, text: 'hello' } }
+          }
+        }
+      },
+      daemon
+    )
+    expect(answered(transport)).toEqual([{ turnId: CALL, callId: CALL, outcome: { ok: true, text: 'hello' } }])
+  })
+
+  it('answers unavailable itself for a daemon that does not advertise the feature, and sends it nothing', async () => {
+    const { transport, sendMsg } = build({ supports: [] })
+    transport.feed(frame())
+    await tick()
+    expect(sendMsg).not.toHaveBeenCalled()
+    expect(answered(transport)).toEqual(refusedWith('unavailable'))
+  })
+
+  it('answers failed itself when the daemon is not connected', async () => {
+    const { transport } = build({ daemon: undefined })
+    transport.feed(frame())
+    await tick()
+    expect(answered(transport)).toEqual(refusedWith('failed'))
+    expect(transport.last('error')).toBeUndefined()
+  })
+
+  it("turns the daemon's refusal in its ack into failed, and one for an op it does not serve into unavailable", async () => {
+    const busy = build({ ack: { msgId: 'm', accepted: false, reason: 'busy' } })
+    busy.transport.feed(frame())
+    await tick()
+    expect(answered(busy.transport)).toEqual(refusedWith('failed'))
+    expect(busy.voice.size()).toBe(0)
+    const off = build({ ack: { msgId: 'm', accepted: false, reason: 'unsupported' } })
+    off.transport.feed(frame())
+    await tick()
+    expect(answered(off.transport)).toEqual(refusedWith('unavailable'))
+  })
+
+  it('answers failed when delivery fails, under the callId and never as a bare error', async () => {
+    const daemon = {
+      supports: () => true,
+      sendMsg: vi.fn(async () => {
+        throw new WireError('INTERNAL', 'connection closed', true)
+      })
+    } as unknown as RelayDaemonConnection
+    const { transport, voice } = build({ daemon })
+    transport.feed(frame())
+    await tick()
+    expect(answered(transport)).toEqual(refusedWith('failed'))
+    expect(transport.last('error')).toBeUndefined()
+    expect(voice.size()).toBe(0)
+  })
+
+  it('answers refused under the callId for a frame that fails the schema besides', async () => {
+    const tooLarge = { mimeType: 'audio/webm', data: Buffer.alloc(160 * 1024 + 1, 1).toString('base64') }
+    const bads = [
+      { audio: tooLarge },
+      { audio: { ...audio, mimeType: 'audio/wav' } },
+      { audio: { ...audio, data: 'AA=A' } }
+    ]
+    for (const bad of bads) {
+      const { transport, sendMsg } = build()
+      transport.feed(frame(bad))
+      await tick()
+      expect(sendMsg).not.toHaveBeenCalled()
+      expect(answered(transport)).toEqual(refusedWith('refused'))
+      expect(transport.last('error')).toBeUndefined()
+    }
+  })
+
+  it('still answers a bare error for a frame that names no call', async () => {
+    const { transport } = build()
+    transport.feed(frame({ callId: 'not-a-uuid' }))
+    await tick()
+    expect(answered(transport)).toEqual([])
+    expect(transport.last('error')).toEqual({ type: 'error', message: 'unrecognized frame' })
+  })
+
+  it('answers a second call failed without forwarding it while one waits', async () => {
+    const { transport, sendMsg } = build()
+    transport.feed(frame())
+    await tick()
+    const second = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    transport.feed(frame({ callId: second }))
+    await tick()
+    expect(sendMsg).toHaveBeenCalledTimes(1)
+    expect(answered(transport)).toEqual([{ turnId: second, callId: second, outcome: { ok: false, reason: 'failed' } }])
+  })
+
+  it('answers failed 30 seconds after the ack when no answer has come, and takes the next call', async () => {
+    const { transport, sendMsg, clock } = build()
+    transport.feed(frame())
+    await tick()
+    clock.advance(29_999)
+    expect(answered(transport)).toEqual([])
+    clock.advance(1)
+    expect(answered(transport)).toEqual(refusedWith('failed'))
+    transport.feed(frame())
+    await tick()
+    expect(sendMsg).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers failed when the daemon link closes while the call waits', async () => {
+    const { transport, voice, daemon } = build()
+    transport.feed(frame())
+    await tick()
+    voice.closeLink(daemon!)
+    expect(answered(transport)).toEqual(refusedWith('failed'))
+  })
+
+  it('forgets its waiting call when the browser leaves', async () => {
+    const { transport, voice } = build()
+    transport.feed(frame())
+    await tick()
+    expect(voice.size()).toBe(1)
+    transport.fireClose()
+    expect(voice.size()).toBe(0)
+  })
+
+  it('lists the feature in ready', () => {
+    const { transport } = build()
+    expect((transport.last('ready') as { features: string[] }).features).toContain(VOICE)
+  })
+})
+
+describe('voice input — an op sent on to the duty holder', () => {
+  const CALL = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const HOLDER = '88888888-8888-4888-8888-888888888888'
+  const audio = { mimeType: 'audio/webm', data: Buffer.alloc(1_200, 1).toString('base64') }
+
+  it('takes the answer from the link that took the op, and drops one from the link that passed it on', async () => {
+    const sent: Array<{ daemonId: string; callId: string }> = []
+    const link = (daemonId: string, ack: (msg: RdMsgWebchat) => RdAck) =>
+      ({
+        supports: () => true,
+        sendMsg: async (msg: RdMsgWebchat): Promise<RdAck> => {
+          sent.push({ daemonId, callId: (msg.payload as { callId: string }).callId })
+          return ack(msg)
+        }
+      }) as unknown as RelayDaemonConnection
+    const first = link(DAEMON, (m) => ({
+      msgId: m.msgId,
+      accepted: false,
+      reason: 'not_holder',
+      holderDaemonId: HOLDER
+    }))
+    const holder = link(HOLDER, (m) => ({ msgId: m.msgId, accepted: true }))
+    const voice = new WebchatVoiceCalls(new FakeClock())
+    const transport = new FakeBrowserTransport()
+    new RelayBrowserConnection(transport, {
+      chatId: CHAT,
+      agentId: AGENT,
+      participants: [{ agentId: AGENT, daemonId: DAEMON, primary: true }],
+      user: USER,
+      daemonConnFor: (id) => (id === DAEMON ? first : id === HOLDER ? holder : undefined),
+      register: vi.fn(),
+      unregister: vi.fn(),
+      voice,
+      log: silentLog
+    }).start()
+    transport.feed({ type: 'transcribe', callId: CALL, audio })
+    await tick()
+    // The same relay id goes to both members: the op is one call, sent on.
+    expect(sent.map((s) => s.daemonId)).toEqual([DAEMON, HOLDER])
+    expect(sent[0]!.callId).toBe(sent[1]!.callId)
+    const id = sent[1]!.callId
+    const answer = (text: string) => ({
+      chatId: CHAT,
+      seq: 1,
+      event: {
+        kind: 'output' as const,
+        output: {
+          conversationId: CHAT,
+          turnId: id,
+          index: 0,
+          event: { kind: 'transcribe_result' as const, callId: id, outcome: { ok: true as const, text } }
+        }
+      }
+    })
+    voice.answer(answer('from the wrong member'), first)
+    expect(transport.last('output')).toBeUndefined()
+    voice.answer(answer('from the holder'), holder)
+    expect(transport.last('output')).toMatchObject({
+      output: { turnId: CALL, event: { callId: CALL, outcome: { ok: true, text: 'from the holder' } } }
+    })
   })
 })

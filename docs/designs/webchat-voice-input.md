@@ -1,7 +1,8 @@
 # Voice Input in Webchat
 
-**Status:** Draft — not implemented. The design is agreed. §8 is the implementation plan;
-§9 records the decisions made and the questions still open.
+**Status:** Phase 1, the protocol, the relay and the daemon, is built and off by default
+(§5). Phases 2 and 3 are not. §8 is the implementation plan; §9 records the decisions made
+and the questions still open.
 
 Let a console user dictate a message instead of typing it. The browser records the speech
 in short segments cut at the speaker's pauses, the agent's daemon transcribes each with the
@@ -355,17 +356,18 @@ setting would only hide the button.
    whether a credential exists. The Control Plane serves `openai` to the daemon of any
    agent only because it is a Decision provider (`agentProviderKeys`); dictation depends on
    that rule, and D1 (b) would need a scope rule of its own.
-4. **Call `transcribeChunk`** with the clip, the model and an abort signal of the handler's
-   own: `WEBCHAT_VOICE_TIMEOUT_MS`, 25 seconds from admission, covering the credential
-   request of step 3 as well as the provider call. The request carries no prompt (§9, Q6).
+4. **Call `transcribeClip`**, the speech module's call that also returns what was billed,
+   with the clip, the model and an abort signal of the handler's own:
+   `WEBCHAT_VOICE_TIMEOUT_MS`, 25 seconds from admission, covering the credential request
+   of step 3 as well as the provider call. The request carries no prompt (§9, Q6).
    The relay op carries no signal, and
    `transcribeChunk`'s own 60-second limit suits a background meeting chunk, not a person
    waiting at a composer. The conversation's `close` op does not abort the call: the relay
    sends it when any browser leaves the conversation, another person's tab included, and
    names no connection. If the asker is the one who left, the relay drops the answer (§4.2).
-   `transcribeChunk` gains `audio/mp4` and the `.mp4` file name that goes with it; today it
-   names every non-WebM upload `.ogg`, and an OpenAI-compatible endpoint reads the format
-   from the name.
+   The module takes `audio/mp4` and gives it the `.mp4` file name that goes with it; it
+   named every non-WebM upload `.ogg` before, and an OpenAI-compatible endpoint reads the
+   format from the name.
 5. **Answer exactly once.** Nothing awaits the work after the ack, so the handler catches
    everything itself and always emits one `transcribe_result`. `TranscriptionError` kinds
    map onto three of the reasons (`refused` endpoint or key → `unavailable`, `chunk` →
@@ -488,7 +490,7 @@ So the daemon keeps a budget, and it counts what was used where an owner can see
 are conditions of phase 2 turning the default on (§8.3, §9 Q4 and Q5).
 
 **The unit is the second the provider bills.** A transcription answer reports them
-(§10.1), and `transcribeChunk` returns that figure beside the text. Where an endpoint
+(§10.1), and `transcribeClip` returns that figure beside the text. Where an endpoint
 reports none, the daemon counts the clip's bytes at the 16 kbit/s the console records at.
 That undercounts a client that encodes lower; reading the length from the container would
 close it, and is left until an endpoint without the figure is in use.
@@ -862,7 +864,7 @@ answered: the first release sends no glossary (§9).
 | 1    | `packages/protocol/src/frames/webchat.ts`                                                                                                                             | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                                                                                        | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts`, `relay-daemon-connection.ts`, `relay-daemon-server.ts`, `index.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, send the op under an id the relay mints, keep the entry of §4.2 for each waiting call, route a `transcribe_result` to that entry's connection only, in the router's `deliver`, with the browser's `callId` put back, and answer the cases of §4.2 itself, a failed delivery, the 30 seconds from the ack and a closed daemon link among them. The last three files widen `onChat` so that `deliver` learns which daemon link a frame came in on, as `onWebchatPost` already does. |
-| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                                                                                       | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4`, names the upload `.mp4`, and returns the seconds the provider billed beside the text. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                                                          |
+| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                                                                                       | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`, and `transcribeClip` beside it returns the seconds the provider billed with the text. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                              |
 | 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                                                                                             | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; the budgets of §5.2 and their two variables; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                                                                                                                                                                                                                                   |
 | 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                                                                                           | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records how the relay confines an answer to the connection that asked (§4.2) and the budgets that bound the spend (§5.2).                                                                                                                                                                                                                                          |
 

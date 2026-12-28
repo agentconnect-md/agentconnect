@@ -735,6 +735,21 @@ and operator control of deployment secrets.
   kind. A merge given `expectedHeadOid` merges that head or is refused `PULL_REQUEST_HEAD_MOVED`, never a later
   push; an arm outlives the caller's later loss of access, and of the device that armed it.
 
+- **A browser spending an organization's transcription key** (`webchat-voice-input.md` §4.2, §5, §5.2): the
+  webchat `transcribe` op carries a clip of microphone audio from a browser through the relay to the agent's
+  daemon, which sends it to the provider behind the organization's `openai` connection. Anyone who may send a
+  message on that webchat connection may call it, a token minted for an API key included. A daemon serves it
+  only where its operator set `WEBCHAT_VOICE_ENABLED`; otherwise it neither advertises `webchat-voice-v1` nor
+  admits the op. The spend is bounded by one call in flight for a caller and by the daemon's budget of billed
+  seconds for a user and for an organization over a rolling hour, answered `limited` beyond it. Those counts
+  are in one daemon's memory, so a restart empties them and a pool's ceiling is the budget times its members;
+  that is stated, not a finding. The text is a draft for the one connection that asked. The relay forwards the
+  op under an id it mints, never the browser's `callId`, and hands a `transcribe_result` to a browser only when
+  it arrives on the daemon link and the conversation the op went out on. In scope: an answer reaching another
+  subscriber of the conversation or a connection that did not ask, a daemon placing text by naming an id, a
+  clip over 160 KiB reaching a daemon, a call served past its budget on one daemon, and audio or text kept or
+  logged at any hop. The request carries no prompt, so no word of a conversation goes to the provider.
+
 ## AHP boundaries to audit before public rollout
 
 - **Independent admission gates:** CP and relay `AHP_MODE` must be `on`, the

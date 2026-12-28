@@ -7,7 +7,7 @@ import {
   TranscriptionError,
   meetingTranscriptionModel,
   transcribeChunk
-} from '../src/meetings/transcription.js'
+} from '../src/speech/transcription.js'
 import type { MeetingTranscriptRow } from '../src/store/meetings.js'
 
 const MEETING = '22222222-2222-4222-8222-222222222222'

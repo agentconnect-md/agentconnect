@@ -161,6 +161,7 @@ export function createRelayBrowserServer(app: FastifyInstance, deps: RelayBrowse
           rendezvousDaemonConn: () => deps.daemons.rendezvousCandidate(),
           register: (c, sink) => deps.router.register(c, sink),
           unregister: (c, sink) => deps.router.unregister(c, sink),
+          voice: deps.router.voice,
           log: deps.log
         }).start()
       })

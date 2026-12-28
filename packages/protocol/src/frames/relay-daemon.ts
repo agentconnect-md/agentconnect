@@ -26,6 +26,8 @@ import {
   WEBCHAT_PROMPT_SUGGESTION_FEATURE,
   WebchatPromptSuggestion,
   WebchatThreadId,
+  WEBCHAT_VOICE_FEATURE,
+  WebchatVoiceClip,
   TurnThreadId
 } from './webchat.js'
 import {
@@ -185,6 +187,9 @@ export const RD_WEBCHAT_IMAGES_V1 = WEBCHAT_IMAGES_FEATURE
 
 /** `webchat-prompt-suggestion-v1`: the relay delivers `rd/webchat-prompt-suggestion` to its console's browsers. */
 export const RD_WEBCHAT_PROMPT_SUGGESTION_V1 = WEBCHAT_PROMPT_SUGGESTION_FEATURE
+
+/** `webchat-voice-v1`: this daemon serves the webchat `transcribe` op; for a daemon without it the relay answers `unavailable` itself. */
+export const RD_WEBCHAT_VOICE_V1 = WEBCHAT_VOICE_FEATURE
 
 // D→R REQ → rd/hello/ok. The daemon presents the same credential it uses on the CP
 // socket — an API key, or an in-cluster daemon's projected ServiceAccount token. The
@@ -434,6 +439,16 @@ export const RelayWebchatOp = z.discriminatedUnion('op', [
     op: z.literal('app_close'),
     appId: z.string().min(1).max(200),
     agentId: z.string().uuid().optional()
+  }),
+  // One dictated clip to transcribe (webchat-voice-input.md §4.1). `callId` is the RELAY's own id on this hop,
+  // never the browser's: the daemon answers a `transcribe_result` under it and the relay puts the browser's back.
+  z.object({
+    op: z.literal('transcribe'),
+    callId: z.string().uuid(),
+    audio: WebchatVoiceClip,
+    // Stamped by the RELAY from its verified verdict, as a `turn`'s are; the daemon counts use against them.
+    user: z.string().optional(),
+    userId: z.string().optional()
   }),
   z.object({ op: z.literal('close') })
 ])

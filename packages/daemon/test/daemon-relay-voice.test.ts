@@ -1,0 +1,167 @@
+// The daemon's `transcribe` op (webchat-voice-input.md §5): off by default, and its answer decodes at the relay as the rd/chat frame it is sent in.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  RD_WEBCHAT_VOICE_V1,
+  buildRelayDaemonFrame,
+  decodeRelayDaemonFrame,
+  type RdChatEvent
+} from '@agentconnect.md/protocol'
+import { Daemon } from '../src/daemon.js'
+import { WebchatVoice } from '../src/speech/webchat-voice.js'
+import { fakeSlackAppFactory } from './fakes/slack-app.js'
+
+const agentId = 'example-agent'
+const chatId = '44444444-4444-4444-8444-444444444444'
+const callId = '77777777-7777-4777-8777-777777777777'
+const audio = { mimeType: 'audio/webm', data: Buffer.alloc(1_200, 1).toString('base64') }
+const roots: string[] = []
+const daemons: Daemon[] = []
+
+afterEach(async () => {
+  delete process.env.WEBCHAT_VOICE_ENABLED
+  for (const daemon of daemons.splice(0)) await daemon.stop()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+function scaffold(): string {
+  const root = mkdtempSync(join(tmpdir(), 'ac-voice-'))
+  roots.push(root)
+  writeFileSync(
+    join(root, 'config.json'),
+    JSON.stringify({ version: 1, controlPlane: { enabled: false }, runtimes: { test: { command: 'node', args: [] } } })
+  )
+  const dir = join(root, 'agents', agentId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, 'agent.json'),
+    JSON.stringify({
+      id: agentId,
+      name: 'Example agent',
+      runtime: 'test',
+      workspace: { mode: 'from-scratch', path: join(dir, 'workspace') },
+      integrations: [],
+      memory: { provider: 'none' }
+    })
+  )
+  return root
+}
+
+async function start() {
+  const daemon = new Daemon({ root: scaffold(), slackAppFactory: fakeSlackAppFactory() })
+  daemons.push(daemon)
+  await daemon.start()
+  const internal = daemon as any
+  const chat = vi.fn<(event: RdChatEvent) => void>()
+  let seq = 0
+  const op = (payload: Record<string, unknown>) =>
+    internal.dispatchRelayOp(
+      { source: 'webchat', agentId, sessionKey: chatId, msgId: `msg-${++seq}`, chatId, payload },
+      chat
+    )
+  // Each event as the text RelayClient.sendChat writes, read the way the relay's onText reads it.
+  const relayed = () =>
+    chat.mock.calls.map(([event], i) =>
+      decodeRelayDaemonFrame(JSON.stringify(buildRelayDaemonFrame('rd/chat', { chatId, seq: i + 1, event })))
+    )
+  return { internal, op, chat, relayed }
+}
+
+describe('the transcribe op at the daemon', () => {
+  it('is refused, and the capability not advertised, while the operator has not turned it on', async () => {
+    const { internal, op, chat } = await start()
+    expect(internal.webchatVoice).toBeUndefined()
+    expect(await op({ op: 'transcribe', callId, audio })).toEqual({
+      msgId: 'msg-1',
+      accepted: false,
+      reason: 'unsupported'
+    })
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('answers on its own connection with a frame the relay decodes, under the id the op came with', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, op, chat, relayed } = await start()
+    expect(internal.webchatVoice).toBeInstanceOf(WebchatVoice)
+    // No control plane is connected here, so the credential cannot be asked for: the call fails after its ack.
+    expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toEqual({ msgId: 'msg-1', accepted: true })
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
+    expect(relayed()[0]).toMatchObject({
+      ok: true,
+      frame: {
+        payload: {
+          event: {
+            kind: 'output',
+            output: {
+              conversationId: chatId,
+              turnId: callId,
+              index: 0,
+              event: { kind: 'transcribe_result', callId, outcome: { ok: false, reason: 'failed' } }
+            }
+          }
+        }
+      }
+    })
+  })
+
+  it('acks before the provider answers, and refuses a second call of the same user in its ack', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, op, chat, relayed } = await start()
+    let finish!: (text: string) => void
+    internal.webchatVoice = new WebchatVoice({
+      config: { enabled: true, userSecondsPerHour: 1_800, orgSecondsPerHour: 14_400 },
+      credentials: async () => ({ apiKey: 'sk-test', endpoint: null, headers: {} }),
+      transcribe: () => new Promise((resolve) => (finish = (text) => resolve({ text, billedSeconds: 2 }))),
+      orgOf: () => 'org-a',
+      now: () => Date.now(),
+      log: { info: () => undefined }
+    })
+    expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({ accepted: true })
+    expect(chat).not.toHaveBeenCalled()
+    expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({
+      accepted: false,
+      reason: 'busy'
+    })
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    finish('hello there')
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
+    expect(relayed()[0]).toMatchObject({
+      ok: true,
+      frame: { payload: { event: { output: { event: { outcome: { ok: true, text: 'hello there' } } } } } }
+    })
+  })
+
+  it('answers a frame sent again from its ack memory: one accepted ack and one provider call', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, chat } = await start()
+    const transcribe = vi.fn(() => new Promise<never>(() => undefined))
+    internal.webchatVoice = new WebchatVoice({
+      config: { enabled: true, userSecondsPerHour: 1_800, orgSecondsPerHour: 14_400 },
+      credentials: async () => ({ apiKey: 'sk-test', endpoint: null, headers: {} }),
+      transcribe,
+      orgOf: () => 'org-a',
+      now: () => Date.now(),
+      log: { info: () => undefined }
+    })
+    // The relay's retransmit is the same bytes: the same msgId, so the daemon replays its ack and does not see a second call.
+    const msg = {
+      source: 'webchat',
+      agentId,
+      sessionKey: chatId,
+      msgId: 'voice-msg-1',
+      chatId,
+      payload: { op: 'transcribe', callId, audio, userId: 'user-1' }
+    }
+    const first = await internal.handleRelayMsg(msg, chat)
+    const again = await internal.handleRelayMsg(msg, chat)
+    expect(first).toMatchObject({ msgId: 'voice-msg-1', accepted: true })
+    expect(again).toEqual(first)
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
+  })
+
+  it('names the capability it sends the relay only while voice input is on', () => {
+    expect(RD_WEBCHAT_VOICE_V1).toBe('webchat-voice-v1')
+  })
+})

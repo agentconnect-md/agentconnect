@@ -27,6 +27,7 @@ import {
   RD_IM_ADMISSION_V1,
   RD_WEBCHAT_IMAGES_V1,
   RD_EMAIL_AUTOMATIC_CANCEL_V1,
+  RD_WEBCHAT_VOICE_V1,
   RD_EMAIL_CALENDAR_V1,
   RELAY_DAEMON_SUBPROTOCOL,
   type RelayDaemonFrame,
@@ -345,6 +346,18 @@ describe('RelayClient (daemon → one relay)', () => {
     const second = await toReady(client, transports)
     const secondHello = second.lastReq('rd/hello')!
     expect(secondHello.type === 'rd/hello' && secondHello.payload.capabilities).not.toContain('azure-devops-hooks-v1')
+    await client.stop()
+  })
+
+  it('keeps a hello within its 32 capabilities with every facet held, voice input and AHP included', async () => {
+    const held = ['azure-devops-v1', 'azure-devops-hooks-v1', RD_WEBCHAT_VOICE_V1]
+    const { client, transports } = make({ capabilities: () => held, ...ahpHooks() })
+    const t = await toReady(client, transports)
+    const hello = t.lastReq('rd/hello')!
+    const sent = hello.type === 'rd/hello' ? (hello.payload.capabilities ?? []) : []
+    expect(sent).toContain(RD_WEBCHAT_VOICE_V1)
+    // A hello with more is refused whole (RdHello), which would take every relay feature down with it.
+    expect(sent.length).toBeLessThanOrEqual(32)
     await client.stop()
   })
 

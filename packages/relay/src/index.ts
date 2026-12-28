@@ -430,7 +430,9 @@ async function main(): Promise<void> {
     verify: (kind, credential, daemonId) => client.verify(kind, credential, daemonId),
     relayId: () => client.relayId,
     clock: systemClock,
-    onChat: (chat) => router.deliver(chat),
+    // The link a frame came in on confines a voice call's answer to the daemon the call went to (webchat-voice-input.md §4.2).
+    onChat: (chat, from) => router.deliver(chat, from),
+    onDaemonLinkClosed: (conn) => router.voice.closeLink(conn),
     // A completed reply post: render to the browser (if attached), then fan a
     // context copy to every OTHER participant's daemon from the router's roster
     // cache — independent of the browser sink, so a mid-turn browser close cannot
