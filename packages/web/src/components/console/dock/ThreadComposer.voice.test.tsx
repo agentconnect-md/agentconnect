@@ -81,6 +81,7 @@ async function render() {
 }
 
 beforeEach(async () => {
+  window.__AC_ENV = { FEATURE_FLAGS: 'voice-input' }
   mocks.draft = 'ship it'
   Object.assign(globalThis, { isSecureContext: true, MediaRecorder: FakeMediaRecorder })
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -98,6 +99,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   vi.clearAllMocks()
+  delete window.__AC_ENV
 })
 
 describe('sending from a composer with a recording open', () => {

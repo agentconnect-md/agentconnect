@@ -9,6 +9,7 @@ import { Button, Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { fetchProviderKeys } from '@/lib/api'
+import { featureFlagEnabled } from '@/lib/feature-flags'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useVoiceSnapshot, type VoiceError, type VoiceInput, type VoiceNote } from '@/lib/use-voice-input'
@@ -75,8 +76,9 @@ export function VoiceInputButton({
   const snapshot = useVoiceSnapshot(voice)
   const { getPgRelayFeatures, pgTranscribe } = usePlayground()
   const { activeOrg } = useOrgs()
-  // The relay is asked only where the daemon already serves voice input, as the thread gate asks it.
-  const served = daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
+  // The relay is asked only where the deployment offers voice input and the daemon already serves it.
+  const offered = featureFlagEnabled('voice-input')
+  const served = offered && daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
   const relayFeatures = served ? getPgRelayFeatures(sessionId) : undefined
   // Read after mount: the server render has no microphone to ask about.
   const [canRecord, setCanRecord] = useState(false)
@@ -87,13 +89,15 @@ export function VoiceInputButton({
   const { data: providerKeys } = useSWR(capable ? consoleKeys.providerKeys(activeOrg?.id) : null, ([, id]) =>
     fetchProviderKeys(id)
   )
-  const available = voiceInputAvailable({
-    daemonFeatures,
-    relayFeatures,
-    canRecord,
-    providerKeys,
-    markedUnavailable: refused === sessionId || voiceMarkedUnavailable(sessionId)
-  })
+  const available =
+    offered &&
+    voiceInputAvailable({
+      daemonFeatures,
+      relayFeatures,
+      canRecord,
+      providerKeys,
+      markedUnavailable: refused === sessionId || voiceMarkedUnavailable(sessionId)
+    })
 
   useEffect(() => {
     voice.bind({

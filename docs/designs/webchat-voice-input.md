@@ -1,10 +1,10 @@
 # Voice Input in Webchat
 
 **Status:** Phases 1 and 2 are built: the protocol, the relay, the daemon, the session and
-thread composers, and the count of use. The daemon's operation is still off by default
-(§5), because Safari on iOS has not run the measurement that turning it on waits for
-(§8.3). Phase 3 is not built. §8 is the implementation plan; §9 records the decisions made
-and the questions still open.
+thread composers, and the count of use. A deployment offers voice input with one switch,
+which is off by default (§5), because Safari on iOS has not run the measurement that
+turning it on waits for (§8.3). Phase 3 is not built. §8 is the implementation plan; §9
+records the decisions made and the questions still open.
 
 Let a console user dictate a message instead of typing it. The browser records the speech
 in short segments cut at the speaker's pauses, the agent's daemon transcribes each with the
@@ -319,21 +319,27 @@ claims it before it handles the frame. That state is the pool's, not the handler
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
 an API key (§7), and such a client never sees the console's gate. So the operation is off
-by default in phase 1: a daemon neither advertises `webchat-voice-v1` nor admits the op
-unless its operator sets `WEBCHAT_VOICE_ENABLED`, which is how a test environment
-exercises it. Phase 2 turns the default on in the release that ships the console and its
-notice (§8.3).
+by default: a daemon neither advertises `webchat-voice-v1` nor admits the op unless its
+operator sets `WEBCHAT_VOICE_ENABLED`.
 
-The variable stays after phase 2 as the operator's off switch: set to `0`, the daemon
-neither advertises the feature nor admits the op. Who the operator is decides who can use
-it. An organization that runs its own daemons can turn voice input off. On a managed pool
-the deployment sets it for every organization at once, so an organization there has no
-switch of its own (§9, D2).
+**A deployment offers voice input with one switch.** The first plan had phase 2 turn the
+daemon's default on. Decided by the product owner on 2026-12-28 instead: the default stays
+off, and the chart's `features.voiceInput` turns on two things together, as
+`features.meetings` does for the notetaker. One is the console flag `voice-input`, without
+which no composer renders the button (§6.1). The other is `WEBCHAT_VOICE_ENABLED` on the
+members of the managed pool, which the chart refuses from `daemonPool.extraEnv` so that the
+switch has one source. A deployment that does not use the chart names the flag in the
+console's `FEATURE_FLAGS` itself. The switch is off by default (§8.3).
 
-Daemons and the console upgrade separately, so "the same release" does not mean the same
-moment. A newer daemon behind an older console admits the op while no console offers the
-button or shows the notice; only a custom client reaches it then, and such a client shows
-its own notice (§7).
+Who runs a daemon decides who can use it. An organization that runs its own daemons gets
+voice input only by setting the variable on them, so for it the feature is opt-in. On a
+managed pool the deployment sets it for every organization at once, so an organization
+there has no switch of its own (§9, D2).
+
+The two halves of the switch do not arrive at the same moment. A daemon with the variable
+behind a console without the flag admits the op while no console offers the button or
+shows the notice; only a custom client reaches it then, and such a client shows its own
+notice (§7).
 
 An organization switch, should one be added later (§9, D2), is read by the daemon at
 admission and answered `unavailable` while it is off; the console's read of the same
@@ -490,7 +496,7 @@ recording is the console's limit, not the contract's. A client of its own can se
 back to back; 160 KiB of Opus at 6 kbit/s is about three and a half minutes of audio, and
 one call in flight for each user bounds how many run at once, not how many run in an hour.
 So the daemon keeps a budget, and it counts what was used where an owner can see it. Both
-are conditions of phase 2 turning the default on (§8.3, §9 Q4 and Q5).
+are conditions of a deployment turning voice input on (§8.3, §9 Q4 and Q5).
 
 **The unit is the second the provider bills.** A transcription answer reports them
 (§10.1), and `transcribeClip` returns that figure beside the text. Where an endpoint
@@ -577,6 +583,8 @@ daemon also counts calls, seconds and outcomes on its own metrics, for the opera
 
 The button renders only when all of these hold:
 
+- the console carries the `voice-input` flag (§5); without it the console asks for neither
+  the relay's features nor the provider keys;
 - the conversation is served by the webchat socket, not over AHP (§2);
 - the owning daemon's registered features include `webchat-voice-v1`, and so do the
   connection's relay features — the same two reads that gate threads;
@@ -853,7 +861,7 @@ Chrome on Android ran it (§10.5), with a dictation at a microphone (§10.6) and
 (§10.7). By the rules at the end of this section, §4.1 and §6.2 stand and the glossary is
 out. No iOS device was to hand. That does not hold phase 1: it merges with the operation
 off (§5), and the byte budget of §4.1 already holds a recorder at the 51 kbit/s desktop
-Safari produced, by the byte cut of §6.2. It does hold the default of phase 2 (§8.3). The
+Safari produced, by the byte cut of §6.2. It does hold the deployment switch (§8.3). The
 rest of this section is kept as what was asked.
 
 `webchat-voice-v1` fixes the one-frame contract of §4.1 the moment a daemon advertises it,
@@ -956,8 +964,8 @@ daemon's hello capabilities gain the new entry. One test sends a
 against the schema the relay enforces and not only against the handler's own types.
 
 Phase 1 merges with the operation off (§5). A released daemon does not advertise the
-capability and refuses the op until phase 2 turns the default on, so no organization's
-credential is reachable through it in the meantime. The daemon tests cover both states of
+capability and refuses the op unless its operator turns it on, so no organization's
+credential is reachable through it otherwise. The daemon tests cover both states of
 the flag.
 
 Done when `pnpm typecheck`, `pnpm lint` and the three packages' tests pass, and a recorded
@@ -999,15 +1007,17 @@ daemons' reports for one organization and day summed, a report for an agent that
 placed on the daemon that sent it refused and counted nowhere, and the route refusing a
 role that does not read usage.
 
-This phase also turns the daemon's default on (§5), in the same release as the console and
-its first-recording notice, and not before Safari on iOS has run the measurement of §8.1
-on the test environment, where the page is a secure context and a phone's own microphone
-can be used. It also waits for the budgets of §5.2, which phase 1 builds, and for the
-count of use, steps 11 and 12, which may land as a pull request of their own ahead of the
-console's. D2 (§9) is answered with the notice alone, so the phase adds no
-organization setting. The release notes say that an organization with an `openai`
-connection gets voice input with this daemon version, where the audio goes, and how an
-operator turns it off, and that on a managed pool each member counts the budgets of §5.2
+This phase also builds the deployment switch of §5: `features.voiceInput` in
+`charts/agentconnect`, the `voice-input` id in `packages/web/src/lib/feature-flags.ts`, and
+the button's read of it. A managed deployment turns the switch on with the console and its
+first-recording notice in place, and not before Safari on iOS has run the measurement of
+§8.1 on the test environment, where the page is a secure context and a phone's own
+microphone can be used. Turning it on also waits for the budgets of §5.2, which phase 1
+builds, and for the count of use, steps 11 and 12, which may land as a pull request of
+their own ahead of the console's. D2 (§9) is answered with the notice alone, so the phase
+adds no organization setting. The notes of the release in which a managed deployment turns
+it on say that an organization with an `openai` connection gets voice input, where the
+audio goes, and that on a managed pool each member counts the budgets of §5.2
 for itself, so the ceiling there is above the stated one; [decisions.md](decisions.md)
 asks that of a change to how the transcription credential is used.
 
@@ -1018,12 +1028,12 @@ the mobile breakpoint.
 **Built, and what is left.** Steps 1 to 12 are built. Two things differ from the table.
 `pgTranscribe` takes no conversation id, since it uses the open socket and dials none
 (§6.3). The button reads the daemon's features from its composer and not from an agent id,
-and a message line is a second leaf beside it (§6.3). The daemon's default is not turned
-on. The recorder was run in one desktop browser with a tone in place of a microphone: it
-cut at each pause, the clips came back in order as text, and Stop, `Esc`, Retry and the
-limit read as §1 says, in both themes and at the mobile breakpoint. The check above, a
-person dictating on the test environment in three browsers, has not been run, and neither
-has the measurement on Safari on iOS.
+and a message line is a second leaf beside it (§6.3). The deployment switch is built and
+off by default. The recorder was run in one desktop browser with a tone in place of a
+microphone: it cut at each pause, the clips came back in order as text, and Stop, `Esc`,
+Retry and the limit read as §1 says, in both themes and at the mobile breakpoint. The check
+above, a person dictating on the test environment in three browsers, has not been run, and
+neither has the measurement on Safari on iOS.
 
 ### 8.4 Phase 3 — Home composer
 
@@ -1068,9 +1078,11 @@ to the daemon that enforces it (§5) and a member-readable projection of it, in 
 making voice input something an organization chooses rather than something that arrives
 with an `openai` key.
 
-What the decision costs an organization that does not want voice input once phase 2 ships:
+What the decision costs an organization that does not want voice input where a deployment
+has turned it on (§5):
 
-- An organization that runs its own daemons sets `WEBCHAT_VOICE_ENABLED=0` on them (§5).
+- An organization that runs its own daemons has it only if it set `WEBCHAT_VOICE_ENABLED`
+  on them (§5).
 - An organization on a managed pool has no switch. The variable there belongs to the
   deployment and covers every organization on the pool. Short of asking the deployment's
   operator, its only way to stop voice input is to remove the `openai` connection, which
@@ -1195,20 +1207,20 @@ transcription there uses the organization's own `openai` connection
 reports `configured` per provider and the Meetings card already reads it (§6.1). The list
 route has no role guard; only its writes are owner-only, so every member role can read it.
 
-**Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before the
-default turns on.** Decided by the product owner on 2026-12-28, after a review put the
-exposure plainly: a client of its own is not held to the console's five minutes, and one
-call in flight bounds concurrency, not volume. §5.2 is the design. The daemon holds a
-budget of billed seconds for each user and each organization over a rolling hour and
-answers `limited` beyond it. It counts in memory and for itself, which §5.2 states as the
-ceiling it is; one ledger for a managed pool is not planned. A bound on one call, by
+**Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before a
+deployment turns voice input on.** Decided by the product owner on 2026-12-28, after a
+review put the exposure plainly: a client of its own is not held to the console's five
+minutes, and one call in flight bounds concurrency, not volume. §5.2 is the design. The
+daemon holds a budget of billed seconds for each user and each organization over a rolling
+hour and answers `limited` beyond it. It counts in memory and for itself, which §5.2 states
+as the ceiling it is; one ledger for a managed pool is not planned. A bound on one call, by
 reading a clip's length from its container before the provider is called, is still left
 out: one clip bills a cent or two at most, and the budget catches what adds up.
 
 **Q5. Visible spend — answered: a count for each organization and day.** Decided with Q4.
 The daemon reports calls and billed seconds, with no content and no name of a
 conversation or a user, and the Control Plane keeps them as it keeps its other metering by
-organization and day (§5.2). It is a condition of the default with the budgets (§8.3).
+organization and day (§5.2). It is a condition of the switch with the budgets (§8.3).
 
 **Q6. A glossary in the transcription prompt — answered: none in the first release.**
 Decided by the product owner on 2026-12-28, after the measurement of §10.7. An earlier

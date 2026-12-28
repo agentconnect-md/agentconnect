@@ -163,6 +163,20 @@ end
     feature_flags.call(YAML.load_stream(rendered_flag).compact).include?(flag)
 end
 
+# The voiceInput knob is one switch for the console flag and the pool's WEBCHAT_VOICE_ENABLED, which extraEnv may not set beside it.
+abort('features.voiceInput must be off by default') if feature_flags.call(documents).include?('voice-input') || env.key?('WEBCHAT_VOICE_ENABLED')
+rendered_voice, error_voice, status_voice = Open3.capture3(*command, '--set', 'features.voiceInput=true')
+abort("helm template with features.voiceInput=true failed:\n#{error_voice}") unless status_voice.success?
+voice_documents = YAML.load_stream(rendered_voice).compact
+abort('features.voiceInput=true must put voice-input in FEATURE_FLAGS') unless feature_flags.call(voice_documents).include?('voice-input')
+voice_member = voice_documents.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-daemon-pool' }
+voice_env = voice_member.dig('spec', 'template', 'spec', 'containers').find { |item| item['name'] == 'daemon-pool' }
+                        .fetch('env').to_h { |item| [item.fetch('name'), item['value']] }
+abort('features.voiceInput=true must set WEBCHAT_VOICE_ENABLED on the pool') unless voice_env['WEBCHAT_VOICE_ENABLED'] == 'true'
+_, refused_voice, refused_voice_status = Open3.capture3(*command, '--set', 'daemonPool.extraEnv.WEBCHAT_VOICE_ENABLED=1')
+abort('daemonPool.extraEnv.WEBCHAT_VOICE_ENABLED must be refused') if refused_voice_status.success?
+abort("refusal for WEBCHAT_VOICE_ENABLED must say why:\n#{refused_voice}") unless refused_voice.include?('features.voiceInput')
+
 # The meetings knob also drives the Control Plane's MEETINGS_ENABLED, which extraEnv may not set beside it.
 meetings_env = lambda do |docs|
   cp = docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-control-plane' } ||

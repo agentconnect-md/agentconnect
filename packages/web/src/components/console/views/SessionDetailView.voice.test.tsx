@@ -221,6 +221,7 @@ beforeEach(() => {
     configurable: true,
     value: { getUserMedia: async () => ({ getTracks: () => [track] }) }
   })
+  window.__AC_ENV = { FEATURE_FLAGS: 'voice-input' }
   localStorage.setItem('ac.voice-notice', '1')
   live.steps = []
   live.pgSend.mockClear()
@@ -235,6 +236,7 @@ afterEach(() => {
   container?.remove()
   container = undefined
   root = undefined
+  delete window.__AC_ENV
 })
 
 describe('the conversation composer with a recording open', () => {
