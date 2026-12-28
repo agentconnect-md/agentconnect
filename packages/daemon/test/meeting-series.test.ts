@@ -111,7 +111,7 @@ async function harness(
     now?: number
     join?: (req: ServiceJoin) => InviteServiceJoin | Promise<InviteServiceJoin>
     mayRun?: () => boolean
-    isMember?: (requester: ReadAsker) => boolean
+    isMember?: (requester: ReadAsker) => boolean | Promise<boolean>
     isMemberAddress?: () => boolean
   } = {}
 ) {
@@ -122,6 +122,7 @@ async function harness(
   const notices: { invite: MeetingInviteRow; text: string }[] = []
   const state = { meetings: true }
   const timers: (() => void)[] = []
+  const hooks: { onNotice?: () => Promise<void> } = {}
   const scheduler = new MeetingInviteScheduler({
     invites: () => store.meetingInvites,
     series: () => store.meetingSeries,
@@ -147,6 +148,7 @@ async function harness(
     sessionId: async () => 'session-1',
     notify: async (invite, text) => {
       notices.push({ invite, text })
+      await hooks.onNotice?.()
       return true
     },
     now: () => clock.now,
@@ -169,7 +171,7 @@ async function harness(
     await scheduler.sweep()
   }
   const receive = async (text: string, over?: Partial<InviteMail>) => await scheduler.receive(mail(text, over))
-  return {
+  return Object.assign(hooks, {
     scheduler,
     store,
     clock,
@@ -182,7 +184,7 @@ async function harness(
     /** The starts joined, taken from the minute each join was asked for. */
     starts: () => joins.map((join) => join.at + INVITE_JOIN_LEAD_MS),
     rows: async () => await store.meetingInvites.ofAgent(AGENT)
-  }
+  })
 }
 
 describe('a series', () => {
@@ -709,19 +711,51 @@ describe('the checks of every occurrence', () => {
     expect(h.notices).toHaveLength(1)
   })
 
-  it('end no series that a member took over while its last refusal was told', async () => {
+  it('keep a member’s invitation that comes while the refusal is told', async () => {
     const h = await harness({ isMember: (requester) => requester.userId !== ALICE.userId })
-    const { series, invites } = { series: h.store.meetingSeries, invites: h.store.meetingInvites }
     await h.receive(request())
-    const settle = invites.settle.bind(invites)
-    vi.spyOn(invites, 'settle').mockImplementationOnce(async (...args) => {
-      const settled = await settle(...args)
-      const [entry] = await series.entries(AGENT, UID)
-      await series.put({ ...entry!, requester: BOB })
-      return settled
-    })
+    h.onNotice = async () => void (await h.receive(request(), { requester: BOB }))
+    await h.runTo(FIRST)
     await h.runTo(SECOND)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB, BOB])
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('refuse nothing that a member took over while the member question was asked', async () => {
+    let asked = false
+    const h: Awaited<ReturnType<typeof harness>> = await harness({
+      isMember: async (requester) => {
+        if (requester.userId !== ALICE.userId) return true
+        if (!asked && h.clock.now >= FIRST - INVITE_JOIN_LEAD_MS) {
+          asked = true
+          await h.receive(request(), { requester: BOB })
+        }
+        return false
+      }
+    })
+    await h.receive(request())
+    await h.runTo(FIRST)
+    await h.runTo(SECOND)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB, BOB])
+    expect(h.notices).toEqual([])
+  })
+
+  it('take a member’s invitation in the place of one whose sender has left, and defer it while nobody can say', async () => {
+    let left: boolean | undefined = false
+    const h = await harness({
+      isMember: (requester) => {
+        if (left === undefined) throw new Error('the member question could not be asked')
+        return !left || requester.userId !== ALICE.userId
+      }
+    })
+    await h.receive(request())
+    left = undefined
+    await expect(h.receive(request({ sequence: 1 }), { requester: BOB })).rejects.toThrow('could not be asked')
+    left = true
+    await h.receive(request({ sequence: 1 }), { requester: BOB })
+    await h.runTo(FIRST)
     expect(h.joins.map((join) => join.requester)).toEqual([BOB])
+    expect(h.notices).toEqual([])
   })
 
   it('refuse every occurrence with a notice of its own for any other reason', async () => {

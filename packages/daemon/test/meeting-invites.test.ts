@@ -110,7 +110,7 @@ async function harness(
     served?: boolean
     mayRun?: boolean
     service?: InviteServicePort
-    isMember?: () => Promise<boolean>
+    isMember?: (requester: ReadAsker) => Promise<boolean>
     isMemberAddress?: (agentId: string, address: string) => Promise<boolean>
   } = {}
 ): Promise<Harness> {
@@ -144,7 +144,7 @@ async function harness(
     agents: () => [{ id: AGENT }],
     mayRun: () => opts.mayRun ?? true,
     orgFor: () => 'org-1',
-    isMember: opts.isMember ?? (async () => true),
+    isMember: async (_agentId, requester) => (await opts.isMember?.(requester)) ?? true,
     isMemberAddress: opts.isMemberAddress ?? (async () => false),
     zoneOf: async () => undefined,
     sessionId: async () => 'session-1',
@@ -218,6 +218,15 @@ describe('receiving an invite', () => {
     expect(await h.row()).toEqual(stored)
     expect(await h.scheduler.receive(mail(ics({ method: 'CANCEL', sequence: 1 })))).toBe('consumed')
     expect((await h.row())?.state).toBe('cancelled')
+  })
+
+  it('is taken over by the member who moves the event once its first sender has left', async () => {
+    const bob = { kind: 'console', userId: 'user-bob' } as const
+    const h = await harness({ isMember: async (requester) => requester.userId === bob.userId })
+    await h.scheduler.receive(mail(ics()))
+    const moved = mail(ics({ sequence: 1, start: START + 60_000 }), { requester: bob, sessionKey: 'another-key' })
+    await h.scheduler.receive(moved)
+    expect(await h.row()).toMatchObject({ requester: bob, sessionKey: 'another-key' })
   })
 
   it('keeps no cancellation from outside for an invitation still to come', async () => {

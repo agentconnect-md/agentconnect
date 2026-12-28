@@ -3744,7 +3744,8 @@ their link and refusal, and every check anew at its start, whose meeting it is i
 - **An older mail that comes late** changes nothing: the higher SEQUENCE holds, and between equal ones the later DTSTAMP. A series that was
   deleted or has ended is remembered for 30 days for that reason. While Meetings are off for the agent, mails about a series it
   knows are still read, besides going to the agent as ordinary mail, so what was deleted meanwhile is not joined later.
-- **Whom it joins for** stays the member who sent the first invite. Who may change it is the single
+- **Whom it joins for** stays the member who sent the first invite, for a single event too, as long as they are a member; after that it is the
+  member who sends the next one. Who may change it is the single
   invite's rule, above. What is told goes to that member in the conversation of their own mail, also about an
   occurrence that another member moved.
 - **When the inviter is no member any more**, the occurrence is refused and told once, and the series ends: what is kept of it is
