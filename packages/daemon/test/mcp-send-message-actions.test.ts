@@ -38,7 +38,9 @@ function effectBoundary(reach?: TaskReach): { deps: OpsDeps; touched: string[] }
         key === 'log' ||
         key === 'then' ||
         key === 'taskReach' ||
-        key === 'resolveAgentRef'
+        key === 'resolveAgentRef' ||
+        // Masking rewrites the call's own text before it is checked; it reaches nothing.
+        key === 'maskSecrets'
       )
         return undefined
       touched.push(String(key))
@@ -224,6 +226,19 @@ describe('delegateTask', () => {
     expect(res.nextAction).toBe('finish-turn-and-wait')
     expect(res.message).toContain('Task started in the background')
     expect(gatewayFor).not.toHaveBeenCalled()
+  })
+
+  it('masks the agent’s secret values out of a task’s title and message', async () => {
+    const { deps, calls } = wakeDeps()
+    deps.maskSecrets = (agentId, text) =>
+      agentId === 'agent-self' ? text.replaceAll('s3cret-value', '[secret:API_KEY]') : text
+    await executeTool(
+      ctx,
+      'sendMessage',
+      { action: 'delegateTask', title: 'rotate s3cret-value', message: 'the key is s3cret-value' },
+      deps
+    )
+    expect(calls[0]).toMatchObject({ title: 'rotate [secret:API_KEY]', text: 'the key is [secret:API_KEY]' })
   })
 
   it('rejects every target field and a task id without effects', async () => {

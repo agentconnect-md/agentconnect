@@ -212,6 +212,24 @@ describe('executeTool: sendMessage (channel post)', () => {
     expect(recorded).toEqual([{ channel: 'C_CURRENT', thread: 'ts-123', text: 'hi', ts: 'ts-123' }])
   })
 
+  it('masks the agent’s secret values out of a post, as its replies are masked', async () => {
+    const gw = fakeGateway()
+    const { deps: d, recorded } = deps(gw)
+    d.maskSecrets = (agentId, text) =>
+      agentId === 'bot-a' ? text.replaceAll('s3cret-value', '[secret:API_KEY]') : text
+    await executeTool(
+      ctx,
+      'sendMessage',
+      { action: 'postMessage', channel: 'C_CURRENT', message: 'the key is s3cret-value' },
+      d
+    )
+
+    expect(gw.postMessage).toHaveBeenCalledWith('C_CURRENT', 'the key is [secret:API_KEY]', undefined, authorIdentity)
+    expect(recorded).toEqual([
+      { channel: 'C_CURRENT', thread: 'ts-123', text: 'the key is [secret:API_KEY]', ts: 'ts-123' }
+    ])
+  })
+
   // The UPDATE form (send-message-routing-rework.md §2.4): `thread` names a conversation that
   // already exists and the post lands inside it, so an agent can act everywhere it can already
   // read — the status update for a request crossposted to several channels belongs in each of

@@ -518,6 +518,18 @@ function askingForAnswer(target: unknown): unknown {
   }
 }
 
+/** A `sendMessage` call with the agent's write-only secret values masked out of the text it sends, as its replies are (session/secret-mask.ts). */
+function withMaskedText(ctx: SessionContext, args: Record<string, unknown>, deps: OpsDeps): Record<string, unknown> {
+  const mask = deps.maskSecrets
+  if (!mask) return args
+  const masked = { ...args }
+  for (const key of ['message', 'title']) {
+    const text = args[key]
+    if (typeof text === 'string') masked[key] = mask(ctx.agentId, text)
+  }
+  return masked
+}
+
 // The agent's six and saveMeetingNotes; keepRecording is the daemon's own call and never an agent's.
 const MEETING_SERVICE_TOOL_NAMES: ReadonlySet<string> = new Set([...MEETING_AGENT_TOOL_NAMES, MEETING_NOTES_TOOL])
 
@@ -541,6 +553,8 @@ export async function executeTool(
   // assistant-mode.md §5.15: organization research reads and writes memory only; nothing it calls posts, whatever name the runtime sends.
   if (isResearchCoordinate(ctx.thread) && !ctx.tools.some((tool) => tool.name === name))
     throw new Error(`${name} is not available to organization research, which cannot post or act anywhere`)
+  // Masked here, ahead of every path that delivers it: a coordinator's decision, an agent call, a task, a post.
+  if (name === 'sendMessage') args = withMaskedText(ctx, args, deps)
   // auto-session-mode.md §5.4: a coordinator runs only the tools it was offered; its sendMessage decides on delivered messages, or posts and calls as any session's does.
   if (isCoordinatorCoordinate(ctx.thread)) {
     if (!ctx.tools.some((tool) => tool.name === name))
