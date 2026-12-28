@@ -1,4 +1,5 @@
 // Recurring invites (google-meeting-service.md §13): invited once, joined at every occurrence, and not at one that was cancelled.
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ReadAsker } from '../src/assistant/place-access.js'
 import {
@@ -590,6 +591,46 @@ describe('the checks of every occurrence', () => {
       [CODE, ALICE],
       [CODE, ALICE]
     ])
+  })
+})
+
+describe('the mails Google Calendar sends', () => {
+  // Captured from a weekly series, with names, addresses, codes and ids replaced.
+  const sample = (name: string) =>
+    readFileSync(new URL(`./fixtures/google-calendar/${name}.ics`, import.meta.url), 'utf8')
+  const created = sample('01-new-weekly-series')
+  const moved = sample('02-one-occurrence-moved')
+  const follows = sample('03-this-and-following-new-series')
+  const ended = sample('04-this-and-following-old-series-ends')
+  // Written after the moved occurrence's mail: Google's own cancellation has not been captured.
+  const deleted = moved
+    .replace('METHOD:REQUEST', 'METHOD:CANCEL')
+    .replace('STATUS:CONFIRMED', 'STATUS:CANCELLED')
+    .replaceAll('20270105T', '20270112T')
+    .replace('DTSTAMP:20261228T060612Z', 'DTSTAMP:20261228T061000Z')
+  const expected = [
+    ['2026-12-29T03:00', 'aaa-aaaa-aaa'],
+    ['2027-01-05T06:00', 'aaa-aaaa-aaa'],
+    ['2027-01-19T07:00', 'bbb-bbbb-bbb'],
+    ['2027-01-26T07:00', 'bbb-bbbb-bbb']
+  ]
+
+  it.each([
+    ['in the order they came', [created, moved, deleted, follows, ended]],
+    ['with the old series’ end before the new one', [created, moved, deleted, ended, follows]],
+    ['with the changed occurrences first', [deleted, moved, created, follows, ended]],
+    ['with the changed occurrences last', [created, follows, ended, moved, deleted]],
+    ['with the first invitation repeated at the end', [created, moved, deleted, follows, ended, created]]
+  ])('give one moved, one deleted and "this and following" their due, %s', async (_what, texts) => {
+    const h = await harness({ now: at('2026-12-28T07:00:00Z') })
+    for (const text of texts) expect(await h.receive(text)).toBe('consumed')
+    await h.runTo(at('2027-01-27T00:00:00Z'))
+    const joined = h.joins.map((join) => [
+      new Date(join.at + INVITE_JOIN_LEAD_MS).toISOString().slice(0, 16),
+      join.url.slice(-12)
+    ])
+    expect(joined).toEqual(expected)
+    expect(h.notices).toEqual([])
   })
 })
 

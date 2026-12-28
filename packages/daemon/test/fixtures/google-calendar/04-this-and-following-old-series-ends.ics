@@ -1,0 +1,52 @@
+BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:REQUEST
+BEGIN:VTIMEZONE
+TZID:Asia/Shanghai
+X-LIC-LOCATION:Asia/Shanghai
+BEGIN:STANDARD
+TZOFFSETFROM:+0800
+TZOFFSETTO:+0800
+TZNAME:GMT+8
+DTSTART:19700101T000000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+DTSTART;TZID=Asia/Shanghai:20261229T110000
+DTEND;TZID=Asia/Shanghai:20261229T113000
+RRULE:FREQ=WEEKLY;UNTIL=20270118T155959Z
+DTSTAMP:20261228T062054Z
+ORGANIZER;CN=Organizer Name:mailto:organizer@example.test
+UID:exampleuid0000000000000001@google.com
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=
+ TRUE;CN=agent@agents.example.test;X-NUM-GUESTS=0:mailto:agent@agents.examp
+ le.test
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=TRUE
+ ;CN=Organizer Name;X-NUM-GUESTS=0:mailto:organizer@example.test
+X-GOOGLE-CONFERENCE:https://meet.google.com/aaa-aaaa-aaa
+X-MICROSOFT-CDO-OWNERAPPTID:1000000001
+INVITATION-TOKEN:1000000001
+CREATED:20261228T060457Z
+DESCRIPTION:-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~
+ :~:~:~:~:~:~:~:~::~:~::-\nJoin with Google Meet: https://meet.google.com/a
+ aa-aaaa-aaa\nOr dial: (US) +1 555-010-0000 PIN: 000000000#\nMore phone num
+ bers: https://tel.meet/aaa-aaaa-aaa?pin=0000000000000&hs=7\n\nLearn more a
+ bout Meet at: https://support.google.com/a/users/answer/9282720\n\nPlease 
+ do not edit this section.\n-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~
+ :~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~::~:~::-
+LAST-MODIFIED:20261228T062052Z
+LOCATION:https://meet.google.com/aaa-aaaa-aaa
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Notetaker test weekly (made up)
+TRANSP:OPAQUE
+GUEST-CANNOT-INVITE-OTHERS:FALSE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:This is an event reminder
+TRIGGER:-P0DT0H10M0S
+END:VALARM
+END:VEVENT
+END:VCALENDAR
