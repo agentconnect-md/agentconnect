@@ -1,7 +1,7 @@
 'use client'
 
 // A meeting's transcript beside its notes (google-meeting-service.md §8.4): the meeting service's whole file, or a first-build meeting's pages read through its daemon.
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -16,6 +16,7 @@ import {
 } from '@/lib/api'
 import {
   NOTES_SOURCE_PAGE_SIZE,
+  recordingPlace,
   recordingSpan,
   saidWhileOff,
   transcriptFilePage,
@@ -23,6 +24,7 @@ import {
   type TranscriptItem
 } from '@/lib/notes'
 import { useOrgs } from '@/lib/org-context'
+import { playTime } from '@/lib/shared-screens'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useLiveTranscript } from './live-transcript'
 import type { NotesRecordingRead } from './NotesRecording'
@@ -67,12 +69,23 @@ export function useNotesTranscript(artifactId: string, meetingId: string | undef
 
 export type NotesTranscriptRead = ReturnType<typeof useNotesTranscript>
 
-export function NotesTranscript({
+/** The player a transcript goes along with: its line is marked and kept in view, and a click on any goes there. */
+export interface FollowedTranscript {
+  files: Parameters<typeof recordingSpan>[0]
+  current: number | undefined
+  playing: boolean
+  /** Takes a moment on the meeting's clock; must not change between renders. */
+  onJump: (startMs: number) => void
+}
+
+export const NotesTranscript = memo(function NotesTranscript({
   transcript,
-  recording
+  recording,
+  follow
 }: {
   transcript: NotesTranscriptRead
   recording?: NotesRecordingRead
+  follow?: FollowedTranscript
 }) {
   const t = useTranslations('Notes.transcript')
   const { file, live, read, paged, hidden } = transcript
@@ -89,7 +102,7 @@ export function NotesTranscript({
   )
   const days = useMemo(() => transcriptTimeline(pages), [pages])
   // The recording's parts count on the clock that starts with the file's `startedAt`; a paged transcript has no recording here.
-  const files = paged || live ? undefined : recording?.read.data?.files
+  const files = paged || live ? undefined : (follow?.files ?? recording?.read.data?.files)
   const clock = file.data ? Date.parse(file.data.startedAt) : 0
   const clip = recording?.clip?.playing ? recording.clip.seq : undefined
   const waits = recording?.clip?.part === recording?.loading
@@ -103,6 +116,7 @@ export function NotesTranscript({
     const el = growing.current
     if (isLive && el && atEnd.current) el.scrollTop = el.scrollHeight
   }, [isLive, days])
+  const followed = useFollowed(growing, follow)
   const more = paged && earlier.more
   const loadingEarlier = paged && earlier.loadingEarlier
 
@@ -168,7 +182,7 @@ export function NotesTranscript({
         ) : null}
         {days.map((day) => (
           <div key={day.day} className="flex flex-col gap-3" data-notes-day={day.day}>
-            <DaySeparator day={day.day} />
+            {follow ? null : <DaySeparator day={day.day} />}
             {day.items.map((item) =>
               item.type === 'gap' ? (
                 <Item key={`g:${item.from}`} item={item} />
@@ -177,9 +191,12 @@ export function NotesTranscript({
                   key={`s:${item.segment.seq}`}
                   item={item}
                   clock={clock}
-                  playing={clip === item.segment.seq}
+                  playing={follow ? follow.current === item.segment.seq : clip === item.segment.seq}
                   loading={waits && clip === item.segment.seq}
-                  {...(files && held(recordingSpan, files, item.segment, clock) ? { onPlay: recording!.toggle } : {})}
+                  {...(follow && files ? jumpFrom(files, item.at - clock, followed.jump) : {})}
+                  {...(!follow && files && held(recordingSpan, files, item.segment, clock)
+                    ? { onPlay: recording!.toggle }
+                    : {})}
                   silent={!!files && held(saidWhileOff, files, item.segment, clock)}
                 />
               )
@@ -197,12 +214,59 @@ export function NotesTranscript({
         className="min-h-0 flex-1 overflow-y-auto"
         onScroll={({ currentTarget: el }) => {
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
+          followed.scrolled()
         }}
       >
         {body}
       </div>
     </section>
   )
+})
+
+/** Keeps the followed line in view until the reader scrolls by hand; a line they choose, or play, takes it up again. */
+function useFollowed(scroller: RefObject<HTMLDivElement | null>, follow: FollowedTranscript | undefined) {
+  const { current, playing, onJump } = follow ?? {}
+  const following = useRef(true)
+  // Where the list was left, to tell a hand from a change of its size.
+  const left = useRef({ top: 0, height: 0, width: 0 })
+  const bring = useCallback(() => {
+    const el = scroller.current
+    const line = el?.querySelector('[data-transcript-playing]')
+    if (!el || !following.current) return
+    if (line) {
+      const [box, at] = [el.getBoundingClientRect(), line.getBoundingClientRect()]
+      if (at.top < box.top || at.bottom > box.bottom) el.scrollTop += at.top - box.top - el.clientHeight / 4
+    }
+    left.current = { top: el.scrollTop, height: el.clientHeight, width: el.clientWidth }
+  }, [scroller])
+  useLayoutEffect(() => {
+    if (playing) following.current = true
+  }, [playing])
+  useLayoutEffect(() => {
+    if (onJump) bring()
+  }, [bring, onJump, current, playing])
+  const jump = useCallback(
+    (startMs: number) => {
+      following.current = true
+      onJump?.(startMs)
+      bring()
+    },
+    [bring, onJump]
+  )
+  const scrolled = () => {
+    const el = scroller.current
+    if (!el || !onJump) return
+    const { top, height, width } = left.current
+    if (el.clientHeight !== height || el.clientWidth !== width) bring()
+    else if (Math.abs(el.scrollTop - top) > 2) following.current = false
+  }
+  return { jump, scrolled }
+}
+
+/** What a followed line needs for a click: its place in the player, where a part holds it. */
+function jumpFrom(files: Parameters<typeof recordingSpan>[0], startMs: number, onJump: (startMs: number) => void) {
+  const place = recordingPlace(files, startMs)
+  return place ? { onJump, second: place.second } : {}
 }
 
 /** What `read` finds of this segment in the recording: a chat message, or anything else that takes no time, was not said. */
@@ -226,7 +290,9 @@ const Item = memo(function Item({
   playing = false,
   loading = false,
   silent = false,
-  onPlay
+  onPlay,
+  onJump,
+  second
 }: {
   item: TranscriptItem
   clock?: number
@@ -237,6 +303,10 @@ const Item = memo(function Item({
   silent?: boolean
   /** Plays or pauses this segment; absent where the recording has nothing of it. */
   onPlay?: NotesRecordingRead['toggle']
+  /** Goes to this segment from a click anywhere on it. */
+  onJump?: (startMs: number) => void
+  /** Its second in the player, shown in place of the time of day. */
+  second?: number
 }) {
   const t = useTranslations('Notes.transcript')
   const format = useFormatter()
@@ -255,10 +325,15 @@ const Item = memo(function Item({
     )
   const at = new Date(item.at)
   const { seq, speaker, text, endAt, chat } = item.segment
-  const time = format.dateTime(at, { hour: '2-digit', minute: '2-digit' })
+  const time = second === undefined ? format.dateTime(at, { hour: '2-digit', minute: '2-digit' }) : playTime(second)
+  // The whole line is the button, so its text is the button's name.
+  const Row = onJump ? 'button' : 'div'
   return (
-    <div
-      className={`-mx-2 min-w-0 rounded-sm px-2 py-1 ${playing ? 'bg-(--surface-active)' : ''}`}
+    <Row
+      {...(onJump
+        ? { type: 'button' as const, onClick: () => onJump(item.at - clock), 'aria-current': playing || undefined }
+        : {})}
+      className={`-mx-2 min-w-0 rounded-sm px-2 py-1 ${playing ? 'bg-(--surface-active)' : onJump ? 'bg-transparent hover:bg-(--surface-hover)' : ''} ${onJump ? 'cursor-pointer border-0 text-left focus-visible:shadow-(--focus-ring) focus-visible:outline-none' : ''}`}
       data-transcript-segment={seq}
       {...(playing ? { 'data-transcript-playing': '' } : {})}
     >
@@ -308,6 +383,6 @@ const Item = memo(function Item({
       <p className="m-0 mt-[2px] whitespace-pre-wrap break-words font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)">
         {text}
       </p>
-    </div>
+    </Row>
   )
 })

@@ -610,6 +610,32 @@ describe('a meeting’s notes page', () => {
       expect(playing()).toEqual(['sorry, go on'])
     })
 
+    it('goes from the enlarged view to a line of another part, and keeps the view open', async () => {
+      api.fetchMeetingRecording.mockResolvedValue({
+        ...RECORDING,
+        title: 'Weekly sync',
+        files: [part(1, 0, 60_000), part(2, 120_000, 180_000)]
+      })
+      await render()
+      await click(buttons()[0]!)
+      await click(document.body.querySelector<HTMLElement>('[data-notes-recording-part="1"] [aria-label="Enlarge"]')!)
+      const view = document.body.querySelector('[data-recording-enlarged]')!
+      const lines = () => [...view.querySelectorAll<HTMLElement>('[data-transcript-segment]')]
+      expect(view.textContent).toContain('Weekly sync')
+      Object.assign(audio(1), { playbackRate: 1.5, volume: 0.4, muted: true })
+      await click(lines()[2]!)
+      expect(document.body.querySelector('[data-recording-enlarged]')).toBe(view)
+      // Listened to as the part before it.
+      const { playbackRate, defaultPlaybackRate, volume, muted } = audio(2)
+      expect([playbackRate, defaultPlaybackRate, volume, muted]).toEqual([1.5, 1.5, 0.4, true])
+      expect([isPaused(1), isPaused(2), media.at.get(audio(2))]).toEqual([true, false, 0.7])
+      await reach(1, 2)
+      expect(lines().map((line) => line.getAttribute('aria-current'))).toEqual([null, null, 'true'])
+      // It plays on past the end of that line.
+      await reach(30, 2)
+      expect(isPaused(2)).toBe(false)
+    })
+
     it('asks for a fresh URL once when a download fails, then says so and offers a retry', async () => {
       await render()
       await click(buttons()[0]!)

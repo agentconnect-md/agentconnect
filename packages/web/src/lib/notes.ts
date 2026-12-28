@@ -169,6 +169,12 @@ function partAt(files: readonly RecordedFile[], atMs: number) {
 const hasSound = ({ sound }: RecordedFile, startMs: number, endMs: number) =>
   !sound || sound.some((on) => on.startMs < endMs && on.endMs > startMs)
 
+/** Where a moment is in the recording: its part, and the second of that file. */
+export function recordingPlace(files: readonly RecordedFile[], atMs: number): { part: number; second: number } | null {
+  const at = partAt(files, atMs)
+  return at && { part: at.file.part, second: (atMs - at.start) / 1000 }
+}
+
 /** Where a segment plays: the recording's part that holds its start, and the seconds of that file; null where none of it was recorded. */
 export function recordingSpan(
   files: readonly RecordedFile[],
@@ -183,6 +189,21 @@ export function recordingSpan(
     from: Math.max(0, startMs - at.start - SPAN_LEAD_MS) / 1000,
     to: (end + SPAN_TAIL_MS + Math.floor(end * SPAN_DRIFT)) / 1000
   }
+}
+
+/** The segment said at `now`, or last before it but not before `from`; what was typed in the chat was not said. */
+export function spokenAt(
+  segments: readonly NotesTranscriptSegmentDto[],
+  from: number,
+  now: number
+): NotesTranscriptSegmentDto | undefined {
+  let last: { at: number; segment: NotesTranscriptSegmentDto } | undefined
+  for (const segment of segments) {
+    const at = Date.parse(segment.at)
+    if (!segment.chat && segment.text.trim() && at >= from && at <= now && (!last || at >= last.at))
+      last = { at, segment }
+  }
+  return last?.segment
 }
 
 /** Whether a segment was said in a recorded part while audio was off. */

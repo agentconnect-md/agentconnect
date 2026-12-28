@@ -1,11 +1,21 @@
 'use client'
 
 // One part of a meeting's recording: its sound, and above it what was shared on screen at that moment (google-meeting-service.md §7.6). The sound leads.
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+  type Ref
+} from 'react'
 import { useTranslations } from 'next-intl'
 import { RecordingAudio, SoundLoading, type RecordingHandle } from '@/components/console/RecordingAudio'
+import { EnlargedPart, type EnlargedRecording } from '@/components/console/RecordingEnlarged'
 import { Button, Icon } from '@/components/ui'
-import { Dialog, DialogBody, DialogHeader } from '@/components/ui/Dialog'
 import { Segmented } from '@/components/ui/Segmented'
 import type { MeetingRecordingDto, MeetingScreenFileDto } from '@/lib/api'
 import { silencesOf, type Stretch } from '@/lib/meeting-sound'
@@ -19,7 +29,6 @@ import {
   shareStretches,
   type Share
 } from '@/lib/shared-screens'
-import { isMobileViewport } from '@/lib/use-is-mobile'
 
 /** How often the picture is held against the sound. */
 const FOLLOW_MS = 200
@@ -36,10 +45,8 @@ const STATE_EVENTS = [
 ] as const
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
-/** The picture's place on the page and in the dialog. */
+/** The picture's place on the page. */
 const FRAME = 'aspect-video max-h-[56dvh] w-full rounded-md'
-/** A phone, held either way. */
-const isSmallViewport = () => isMobileViewport() || window.matchMedia('(max-height: 500px)').matches
 
 type RecordingFile = MeetingRecordingDto['files'][number]
 /** Reads the recording again, for a file whose URL no longer works. */
@@ -106,7 +113,7 @@ export function RecordingPlayer({
   label,
   onSpan,
   onLoading,
-  onFull,
+  enlarged,
   ref
 }: {
   file: RecordingFile
@@ -118,8 +125,8 @@ export function RecordingPlayer({
   label: string
   onSpan?: (state: 'playing' | 'paused' | 'over') => void
   onLoading?: (loading: boolean) => void
-  /** The picture takes the whole phone, or no longer does: a page laid out by its width must not remove the player when the phone is turned. */
-  onFull?: (full: boolean) => void
+  /** The meeting's enlarged view, which this part draws into while it is the one that plays there. */
+  enlarged: EnlargedRecording
   ref?: Ref<RecordingHandle>
 }) {
   const t = useTranslations('MeetingRecording')
@@ -128,12 +135,22 @@ export function RecordingPlayer({
   const { at, duration } = playback
   const [chosen, setChosen] = useState<string>()
   const [loading, setLoading] = useState(false)
-  const [enlarged, setEnlarged] = useState<'dialog' | 'full'>()
-  const enlarge = (to: 'dialog' | 'full' | undefined) => {
-    setEnlarged(to)
-    onFull?.(to === 'full')
-  }
-  const close = () => enlarge(undefined)
+  const [failed, setFailed] = useState(false)
+  const sound = useRef<RecordingHandle>(null)
+  // Asks the current handle each time, as it is made anew with every render.
+  useImperativeHandle(
+    ref,
+    () => ({
+      playSpan: (from, to) => sound.current?.playSpan(from, to),
+      resumeSpan: () => sound.current?.resumeSpan(),
+      pause: () => sound.current?.pause(),
+      seek: (to, play, as) => sound.current?.seek(to, play, as),
+      listening: () => sound.current?.listening(),
+      playing: () => sound.current?.playing() ?? false,
+      retry: () => sound.current?.retry()
+    }),
+    []
+  )
   const shares = useMemo(() => sharesOf(screens?.files ?? [], file.part), [screens, file.part])
 
   const partStart = file.startMs ?? 0
@@ -147,42 +164,39 @@ export function RecordingPlayer({
 
   const length = duration || ((file.endMs ?? shares.at(-1)?.endMs ?? 0) - partStart) / 1000
   const shows = active && audio && share && screen
-  // Who is shown, and what can be done with the picture; `actions` stand after the download.
-  const heading = (actions: ReactNode) =>
+  // Who is shown, or the choice between several.
+  const who = !shows ? null : on.length > 1 ? (
+    <Segmented
+      ariaLabel={t('screens.choose')}
+      size="sm"
+      value={share.key}
+      onChange={setChosen}
+      options={on.map((s) => ({
+        value: s.key,
+        label: names.get(s.key)!.short,
+        ariaLabel: names.get(s.key)!.full
+      }))}
+      itemClassName="max-w-[180px] truncate whitespace-nowrap"
+      className="min-w-0 overflow-x-auto"
+    />
+  ) : (
+    <span className="min-w-0 truncate font-sans text-[12px] font-medium leading-normal">
+      {names.get(share.key)!.full}
+    </span>
+  )
+  const downloadScreen = (className: string) =>
     shows ? (
-      <div className="flex min-h-7 min-w-0 flex-1 items-center gap-2">
-        {on.length > 1 ? (
-          <Segmented
-            ariaLabel={t('screens.choose')}
-            size="sm"
-            value={share.key}
-            onChange={setChosen}
-            options={on.map((s) => ({
-              value: s.key,
-              label: names.get(s.key)!.short,
-              ariaLabel: names.get(s.key)!.full
-            }))}
-            itemClassName="max-w-[180px] truncate whitespace-nowrap"
-            className="min-w-0 overflow-x-auto"
-          />
-        ) : (
-          <span className="min-w-0 truncate font-sans text-[12px] font-medium leading-normal">
-            {names.get(share.key)!.full}
-          </span>
-        )}
-        <a
-          className="iconbtn ml-auto flex-none"
-          href={screen.url}
-          download
-          aria-label={t('screens.download')}
-          title={t('screens.download')}
-        >
-          <Icon name="download" size={14} />
-        </a>
-        {actions}
-      </div>
+      <a
+        className={`${className} flex-none`}
+        href={screen.url}
+        download
+        aria-label={t('screens.download')}
+        title={t('screens.download')}
+      >
+        <Icon name="download" size={14} />
+      </a>
     ) : null
-  const view = (className: string) =>
+  const picture = (className: string) =>
     shows ? (
       <SharedScreen
         key={screenKey(screen)}
@@ -194,20 +208,12 @@ export function RecordingPlayer({
         className={className}
       />
     ) : null
-  const nobody = (className: string) => (
-    <div
-      className={`flex items-center justify-center bg-(--surface-sunken) font-sans text-[13px] leading-normal text-(--text-tertiary) ${className}`}
-    >
-      {t('screens.nobody')}
-    </div>
-  )
   const span = ({ startMs, endMs }: Stretch): Span => ({
     from: Math.max(0, (startMs - partStart) / 1000),
     // The file's own length differs a little from the end it is given.
     to: endMs >= (file.endMs ?? Infinity) ? length : Math.min(length, (endMs - partStart) / 1000)
   })
-  const download = <DownloadAudio url={file.url} />
-  const bar = (
+  const bar = (more: Pick<Parameters<typeof PlayBar>[0], 'inline' | 'onEnlarge'>) => (
     <PlayBar
       screens={shareStretches(shares).map(span)}
       silences={silencesOf(file, partStart + length * 1000).map(span)}
@@ -215,32 +221,28 @@ export function RecordingPlayer({
       playback={playback}
       loading={loading}
       label={label}
-      download={download}
+      url={file.url}
       onToggle={() => (audio?.paused ? void audio.play().catch(() => undefined) : audio?.pause())}
+      {...(failed ? { onRetry: () => sound.current?.retry() } : {})}
+      {...more}
     />
   )
+  const opened = enlarged.open?.part === file.part
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {shows ? (
         <div className="flex min-w-0 flex-col gap-2" data-shared-screen={share.key}>
-          {heading(
-            <button
-              type="button"
-              className="iconbtn flex-none"
-              aria-label={t('screens.enlarge')}
-              title={t('screens.enlarge')}
-              onClick={() => enlarge(isSmallViewport() ? 'full' : 'dialog')}
-            >
-              <Icon name="maximize-2" size={14} />
-            </button>
-          )}
-          {/* While it is enlarged its place on the page stays, so nothing moves behind the dialog and its button gets the focus back. */}
-          {enlarged ? <div className={`${FRAME} bg-(--surface-sunken)`} /> : view(FRAME)}
+          <div className="flex min-h-7 min-w-0 items-center justify-between gap-2">
+            {who}
+            {downloadScreen('iconbtn')}
+          </div>
+          {/* While it is enlarged its place on the page stays, so nothing moves behind the view. */}
+          {opened ? <div className={`${FRAME} bg-(--surface-sunken)`} /> : picture(`${FRAME} bg-(--surface-sunken)`)}
         </div>
       ) : null}
       <RecordingAudio
-        ref={ref}
+        ref={sound}
         url={file.url}
         label={label}
         onRenew={async () => (await renew())?.files.find((f) => f.part === file.part)?.url}
@@ -250,88 +252,24 @@ export function RecordingPlayer({
           onLoading?.(on)
         }}
         onElement={setAudio}
-        bar={bar}
-        download={download}
+        failed={failed}
+        onFailed={setFailed}
       />
-      {enlarged === 'dialog' ? (
-        <Dialog onClose={close} dismissOnBackdrop className="desktop:max-w-[min(1280px,94vw)]">
-          <DialogHeader>{t('screens.title')}</DialogHeader>
-          <DialogBody>
-            <div className="flex min-w-0 flex-col gap-3">
-              {shows ? (
-                <div className="flex min-w-0 flex-col gap-2" data-shared-screen={share.key}>
-                  {heading(null)}
-                  {view(FRAME)}
-                </div>
-              ) : (
-                nobody(FRAME)
-              )}
-              {bar}
-            </div>
-          </DialogBody>
-        </Dialog>
-      ) : null}
-      {enlarged === 'full' ? (
-        <FullPicture onClose={close} heading={heading(null)} bar={bar}>
-          {view('h-full w-full') ?? nobody('h-full w-full')}
-        </FullPicture>
+      {bar({ onEnlarge: () => enlarged.enlarge(file.part) })}
+      {opened ? (
+        <EnlargedPart
+          view={enlarged}
+          at={at}
+          partStart={partStart}
+          playing={playback.playing}
+          who={who}
+          download={downloadScreen}
+          picture={picture('h-full w-full')}
+          bar={bar({})}
+          row={bar({ inline: true })}
+        />
       ) : null}
     </div>
-  )
-}
-
-/** The picture over a whole phone, on its side while the phone is held upright; a tap hides the controls that lie on it. */
-function FullPicture({
-  onClose,
-  heading,
-  bar,
-  children
-}: {
-  onClose: () => void
-  heading: ReactNode
-  bar: ReactNode
-  children: ReactNode
-}) {
-  const t = useTranslations('MeetingRecording')
-  const tc = useTranslations('Common.actions')
-  const [controls, setControls] = useState(true)
-  return (
-    <Dialog
-      bare
-      onClose={onClose}
-      ariaLabel={t('screens.title')}
-      className="fixed inset-0 overflow-hidden bg-(--surface-sunken)"
-    >
-      <div
-        className="absolute portrait:top-1/2 portrait:left-1/2 portrait:h-[100dvw] portrait:w-[100dvh] portrait:-translate-x-1/2 portrait:-translate-y-1/2 portrait:rotate-90 landscape:inset-0"
-        data-full-picture=""
-      >
-        <div
-          className="h-full w-full"
-          onClick={(event) => (event.target as Element).closest('button') || setControls((was) => !was)}
-        >
-          {children}
-        </div>
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 p-2">
-          {controls && heading ? (
-            <div className="pointer-events-auto flex min-w-0 flex-1 rounded-md bg-(--surface-card) p-1 pl-2">
-              {heading}
-            </div>
-          ) : null}
-          <button
-            type="button"
-            className="iconbtn pointer-events-auto ml-auto flex-none"
-            aria-label={tc('close')}
-            onClick={onClose}
-          >
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        {controls ? (
-          <div className="absolute inset-x-2 bottom-2 rounded-md bg-(--surface-card) px-2 py-1">{bar}</div>
-        ) : null}
-      </div>
-    </Dialog>
   )
 }
 
@@ -372,8 +310,11 @@ function PlayBar({
   playback,
   loading,
   label,
-  download,
-  onToggle
+  url,
+  inline = false,
+  onToggle,
+  onEnlarge,
+  onRetry
 }: {
   /** Where a screen was shared, in seconds of this file. */
   screens: Span[]
@@ -383,13 +324,30 @@ function PlayBar({
   playback: ReturnType<typeof usePlayback>
   loading: boolean
   label: string
-  download: ReactNode
+  url: string
+  /** Puts the bar between the controls and not below them. */
+  inline?: boolean
   onToggle: () => void
+  onEnlarge?: () => void
+  /** The file cannot be played: this is said in place of the controls, which could do nothing. */
+  onRetry?: () => void
 }) {
   const t = useTranslations('MeetingRecording')
   const { at, playing, seek, speed, setSpeed, volume, setVolume, toggleMuted } = playback
+  const download = <DownloadAudio url={url} />
+  if (onRetry)
+    return (
+      <div role="alert" className="flex w-full items-center gap-2 font-sans text-[13px] text-(--status-error)">
+        {t('playFailed')}
+        <button type="button" className="lnk text-[13px]" onClick={onRetry}>
+          {t('retry')}
+        </button>
+        <span className="ml-auto flex-none">{download}</span>
+      </div>
+    )
+  const bar = <TimeBar screens={screens} silences={silences} length={length} at={at} seek={seek} />
   return (
-    <div role="group" aria-label={label} className="flex min-w-0 flex-col" data-recording-bar="">
+    <div role="group" aria-label={label} className="flex w-full min-w-0 flex-col" data-recording-bar="">
       <div className="flex min-w-0 items-center gap-1">
         <button
           type="button"
@@ -405,10 +363,11 @@ function PlayBar({
         >
           {playTime(at)} <span className="text-(--text-tertiary)">/ {playTime(length)}</span>
         </span>
-        <div className="flex min-w-0 flex-1 pl-1">
+        <div className={`flex min-w-0 pl-1 ${inline ? 'flex-none' : 'flex-1'}`}>
           <SoundLoading on={loading} />
         </div>
-        <div className="group/volume flex flex-none items-center">
+        {inline ? <div className="min-w-0 flex-1 px-3">{bar}</div> : null}
+        <div className="group/volume flex min-w-8 items-center">
           {/* A phone has its own keys for this, and an iPhone lets no page set it. */}
           <Slider
             max={1}
@@ -442,8 +401,19 @@ function PlayBar({
           ))}
         </select>
         {download}
+        {onEnlarge ? (
+          <button
+            type="button"
+            className={ICON_CONTROL}
+            aria-label={t('enlarge')}
+            title={t('enlarge')}
+            onClick={onEnlarge}
+          >
+            <Icon name="maximize-2" size={15} />
+          </button>
+        ) : null}
       </div>
-      <TimeBar screens={screens} silences={silences} length={length} at={at} seek={seek} />
+      {inline ? null : bar}
     </div>
   )
 }
@@ -701,7 +671,7 @@ function SharedScreen({
   }
 
   return (
-    <div className={`relative overflow-hidden bg-(--surface-sunken) ${className}`} data-shared-screen-state={state}>
+    <div className={`relative overflow-hidden ${className}`} data-shared-screen-state={state}>
       <video
         ref={video}
         className={`h-full w-full object-contain ${state === 'failed' ? 'hidden' : ''}`}

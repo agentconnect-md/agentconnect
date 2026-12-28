@@ -10039,18 +10039,21 @@
     "volume": "音量",
     "mute": "静音",
     "unmute": "取消静音",
+    "enlarge": "放大",
+    "fullScreen": "全屏",
+    "exitFullScreen": "退出全屏",
+    "openTranscript": "显示转写",
+    "closeTranscript": "隐藏转写",
     "screens": {
       "title": "共享屏幕",
       "of": "{name} 的屏幕",
       "unnamed": "共享屏幕",
       "during": "共享屏幕 {from} – {to}",
       "choose": "选择共享屏幕",
-      "enlarge": "放大",
       "download": "下载视频",
       "loading": "加载中…",
       "failed": "无法播放共享屏幕录像。",
       "partial": "部分共享屏幕录像缺失。",
-      "nobody": "此时没有人共享屏幕。",
       "noSound": "这场会议的录音缺失，你仍可以下载共享屏幕录像。"
     }
   }

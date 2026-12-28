@@ -1,16 +1,18 @@
 'use client'
 
 // A meeting's recording page (google-meeting-service.md §8.4): the stable link in its notes, signing fresh URLs on every visit.
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { transcribedOnly } from '@/lib/meeting-sound'
 import { useOrgs } from '@/lib/org-context'
-import { useMeetingRecording } from '@/components/console/RecordingAudio'
+import { type RecordingHandle, useMeetingRecording } from '@/components/console/RecordingAudio'
+import { EnlargedLayer, useEnlargedRecording } from '@/components/console/RecordingEnlarged'
 import { RecordingPlayer, SharedScreenFiles, type RenewRecording } from '@/components/console/RecordingPlayer'
 import { SoundLine } from '@/components/console/notes/NotesRecording'
+import { useNotesTranscript } from '@/components/console/notes/NotesTranscript'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
@@ -70,6 +72,18 @@ export function MeetingRecordingBody({
   const { orgPath } = useOrgs()
   const nothing = transcribedOnly(recording)
   const name = recording.title ?? recording.code ?? recording.meetingId
+  // Whoever may view the notes may read the transcript; it is asked for only where a player can go along with it.
+  const transcript = useNotesTranscript(
+    recording.notesArtifactId ?? '',
+    recording.notesArtifactId && recording.files.length > 0 ? recording.meetingId : undefined
+  )
+  const players = useRef(new Map<number, RecordingHandle>())
+  const enlarged = useEnlargedRecording({
+    files: recording.files,
+    title: name,
+    transcript,
+    player: (part) => players.current.get(part)
+  })
   const ended = recording.endedAt
     ? format.dateTime(new Date(recording.endedAt), { dateStyle: 'medium', timeStyle: 'short' })
     : null
@@ -102,17 +116,32 @@ export function MeetingRecordingBody({
         </div>
       ) : null}
       <ul className="card m-0 flex list-none flex-col divide-y divide-(--border-subtle) p-0 empty:hidden">
-        {recording.files.map((file) => (
-          <RecordingPart
-            key={file.part}
-            file={file}
-            label={recording.files.length > 1 ? t('part', { n: file.part }) : name}
-            named={recording.files.length > 1}
-            screens={recording.screens}
-            renew={onExpired}
-          />
-        ))}
+        {recording.files.map((file) => {
+          const label = recording.files.length > 1 ? t('part', { n: file.part }) : name
+          return (
+            <li key={file.part} className="flex flex-col gap-2 px-4 py-3" data-recording-part={file.part}>
+              {recording.files.length > 1 ? (
+                <div className="flex items-center gap-3">
+                  <span className="flex-1 font-sans text-[13px] font-medium leading-normal">{label}</span>
+                  <span className="font-mono text-[12px] text-(--text-tertiary)">{megabytes(file.bytes)}</span>
+                </div>
+              ) : null}
+              <RecordingPlayer
+                ref={(player) => {
+                  if (player) players.current.set(file.part, player)
+                  return () => void players.current.delete(file.part)
+                }}
+                file={file}
+                screens={recording.screens}
+                label={label}
+                renew={onExpired}
+                enlarged={enlarged}
+              />
+            </li>
+          )
+        })}
       </ul>
+      <EnlargedLayer view={enlarged} />
       <SoundLine files={recording.files} />
       {recording.screens?.files.length ? (
         <section className="card flex flex-col gap-2 px-4 py-3" aria-label={t('screens.title')}>
@@ -134,33 +163,6 @@ export function MeetingRecordingBody({
         ) : null}
       </div>
     </div>
-  )
-}
-
-function RecordingPart({
-  file,
-  label,
-  named,
-  screens,
-  renew
-}: {
-  file: MeetingRecordingDto['files'][number]
-  label: string
-  /** Shows the label and the size, where several parts are told apart. */
-  named: boolean
-  screens: MeetingRecordingDto['screens']
-  renew: RenewRecording
-}) {
-  return (
-    <li className="flex flex-col gap-2 px-4 py-3" data-recording-part={file.part}>
-      {named ? (
-        <div className="flex items-center gap-3">
-          <span className="flex-1 font-sans text-[13px] font-medium leading-normal">{label}</span>
-          <span className="font-mono text-[12px] text-(--text-tertiary)">{megabytes(file.bytes)}</span>
-        </div>
-      ) : null}
-      <RecordingPlayer file={file} screens={screens} label={label} renew={renew} />
-    </li>
   )
 }
 

@@ -1,13 +1,37 @@
 // @vitest-environment happy-dom
 // Shared screens above a recording's player (google-meeting-service.md §7.6): what is shown when, the switch, the marks, and a picture that fails.
-import { act } from 'react'
+import { act, type ComponentProps, useMemo, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { NotesTranscriptRead } from './notes/NotesTranscript'
+import type { RecordingHandle } from './RecordingAudio'
 import type { MeetingRecordingDto, MeetingScreenFileDto } from '@/lib/api'
 
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'org-1' } }) }))
 
 const { RecordingPlayer } = await import('./RecordingPlayer')
+const { EnlargedLayer, useEnlargedRecording } = await import('./RecordingEnlarged')
+
+/** A page with one player and the enlarged view. */
+function Player({
+  transcript,
+  ...props
+}: Omit<ComponentProps<typeof RecordingPlayer>, 'enlarged' | 'ref'> & { transcript?: NotesTranscriptRead }) {
+  const player = useRef<RecordingHandle>(null)
+  const files = useMemo(() => [props.file], [props.file])
+  const enlarged = useEnlargedRecording({
+    files,
+    title: 'Weekly sync',
+    transcript,
+    player: () => player.current ?? undefined
+  })
+  return (
+    <>
+      <RecordingPlayer {...props} ref={player} enlarged={enlarged} />
+      <EnlargedLayer view={enlarged} />
+    </>
+  )
+}
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -41,16 +65,18 @@ let audio: HTMLAudioElement
 async function render(
   files = SCREENS,
   renew: () => Promise<MeetingRecordingDto | undefined> = async () => undefined,
-  sound?: { startMs: number; endMs: number }[]
+  sound?: { startMs: number; endMs: number }[],
+  transcript?: NotesTranscriptRead
 ) {
   await act(async () =>
     root.render(
-      <RecordingPlayer
+      <Player
         file={{ ...audioFile, ...(sound ? { sound } : {}) }}
         screens={{ partial: false, files }}
         renew={renew}
         label="Recording"
         onLoading={() => undefined}
+        transcript={transcript}
       />
     )
   )
@@ -96,7 +122,7 @@ afterEach(() => {
 describe('shared screens above the player', () => {
   it('has the same bar for a recording from before the audio switch, whose length may come with the file', async () => {
     const { startMs: _, endMs: __, ...old } = audioFile
-    await act(async () => root.render(<RecordingPlayer file={old} renew={async () => undefined} label="Recording" />))
+    await act(async () => root.render(<Player file={old} renew={async () => undefined} label="Recording" />))
     audio = host.querySelector('audio')!
     expect(audio.controls).toBe(false)
     expect(time()).toBe('0:00 / 0:00')
@@ -197,36 +223,196 @@ describe('shared screens above the player', () => {
     expect(host.querySelector('[aria-label="Download audio"]')).not.toBeNull()
   })
 
-  it('enlarges the picture with the bar, and says so when nobody shares', async () => {
-    await render()
-    await reach(40)
-    await act(async () => host.querySelector<HTMLElement>('[aria-label="Enlarge"]')!.click())
-    const dialog = document.querySelector('[role=dialog]')!
-    expect(dialog.querySelector('video')).not.toBeNull()
-    expect(document.querySelectorAll('video')).toHaveLength(1)
-    expect(dialog.querySelector('[data-recording-bar]')).not.toBeNull()
-    await reach(300)
-    expect(dialog.textContent).toContain('Nobody is sharing a screen at this point.')
-    await act(async () => dialog.querySelector<HTMLElement>('[aria-label="Close"]')!.click())
-    expect(document.querySelector('[role=dialog]')).toBeNull()
-  })
+  describe('enlarged', () => {
+    const line = (startMs: number, endMs: number, speaker: string | undefined, text: string, chat = false) => ({
+      startMs,
+      endMs,
+      text,
+      ...(speaker ? { speaker } : {}),
+      ...(chat ? { chat } : {})
+    })
+    const TRANSCRIPT = {
+      file: {
+        data: {
+          startedAt: '2026-12-01T10:00:00.000Z',
+          segments: [
+            line(10_000, 14_000, 'ada', 'The plan is on my screen.'),
+            line(300_000, 304_000, 'Grace', 'Friday is fine.'),
+            line(305_000, 305_000, 'Helper', 'Noted.', true),
+            line(320_000, 324_000, undefined, 'Goodbye.')
+          ]
+        }
+      },
+      read: { size: 0 },
+      paged: false
+    } as unknown as NotesTranscriptRead
+    const dialog = () => document.querySelector<HTMLElement>('[role=dialog]')
+    const inside = (name: string) => dialog()!.querySelector<HTMLElement>(`[aria-label="${name}"]`)
+    const click = (el: HTMLElement) => act(async () => el.click())
+    const enlarge = () => click(host.querySelector<HTMLElement>('[aria-label="Enlarge"]')!)
+    const lines = () => [...dialog()!.querySelectorAll<HTMLElement>('[data-transcript-segment]')]
+    const speaker = () => dialog()!.querySelector('[data-recording-speaker]')
+    let layer: Element | null
 
-  it('fills a phone with the picture, where a tap hides the controls and close stays', async () => {
-    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ matches: query.includes('768') }) as MediaQueryList)
-    await render()
-    await reach(120)
-    await act(async () => host.querySelector<HTMLElement>('[aria-label="Enlarge"]')!.click())
-    vi.restoreAllMocks()
-    const dialog = document.querySelector('[role=dialog]')!
-    expect(dialog.querySelector('[data-full-picture] video')).not.toBeNull()
-    expect(document.querySelectorAll('video')).toHaveLength(1)
-    expect(dialog.querySelectorAll('[role=radio]')).toHaveLength(2)
-    await act(async () => dialog.querySelector('video')!.click())
-    expect(dialog.querySelector('[data-recording-bar], [role=radio]')).toBeNull()
-    await act(async () => dialog.querySelector('video')!.click())
-    expect(dialog.querySelector('[data-recording-bar]')).not.toBeNull()
-    await act(async () => dialog.querySelector<HTMLElement>('[aria-label="Close"]')!.click())
-    expect(document.querySelector('[role=dialog]')).toBeNull()
+    beforeEach(() => {
+      layer = null
+      Object.defineProperties(document, {
+        fullscreenEnabled: { configurable: true, value: true },
+        fullscreenElement: { configurable: true, get: () => layer },
+        exitFullscreen: { configurable: true, value: async () => enter(null) }
+      })
+      HTMLElement.prototype.requestFullscreen = async function (this: HTMLElement) {
+        enter(this)
+      }
+    })
+    const enter = (el: Element | null) => {
+      layer = el
+      document.dispatchEvent(new Event('fullscreenchange'))
+    }
+
+    it('fills the window with the picture, the meeting, who shares and one row of controls', async () => {
+      await render()
+      await reach(120)
+      await enlarge()
+      expect(dialog()!.textContent).toContain('Weekly sync')
+      expect(document.querySelectorAll('video')).toHaveLength(1)
+      expect(dialog()!.querySelector('video')).not.toBeNull()
+      expect(dialog()!.querySelectorAll('[role=radio]')).toHaveLength(2)
+      expect(inside('Download video')).not.toBeNull()
+      expect(inside('Download audio')).not.toBeNull()
+      expect(inside('Enlarge')).toBeNull()
+      await click(inside('Close')!)
+      expect(dialog()).toBeNull()
+      expect(host.querySelector('video')).not.toBeNull()
+    })
+
+    it('shows who speaks where no screen is shared, and the meeting where that is not known', async () => {
+      await render(SCREENS, undefined, undefined, TRANSCRIPT)
+      await enlarge()
+      expect([speaker()!.textContent, inside('Download video')]).toEqual(['Weekly sync', null])
+      await reach(20)
+      expect(speaker()!.textContent).toBe('AadaThe plan is on my screen.')
+      await reach(40)
+      expect(speaker()).toBeNull()
+      // A chat message is not said by anyone.
+      await reach(301)
+      expect(speaker()!.textContent).toBe('GGraceFriday is fine.')
+      await reach(318)
+      expect(speaker()!.textContent).toBe('Goodbye.')
+    })
+
+    it('opens for sound alone, without the button for a transcript there is none of', async () => {
+      await render([], undefined, [])
+      await enlarge()
+      expect(speaker()!.textContent).toBe('Weekly sync')
+      expect(inside('Transcript')).toBeNull()
+    })
+
+    it('marks the line that is played, goes to one that is clicked, and says where audio was off', async () => {
+      await render([], undefined, [{ startMs: 5_000, endMs: 200_000 }], TRANSCRIPT)
+      await enlarge()
+      await reach(6)
+      const marked = () => lines().map((el) => el.hasAttribute('data-transcript-playing'))
+      expect(marked()).toEqual([true, false, false, false])
+      expect(lines().map((el) => el.querySelector('[data-transcript-no-audio]') !== null)).toEqual([
+        false,
+        true,
+        false,
+        true
+      ])
+      const play = vi.spyOn(audio, 'play')
+      await click(lines()[1]!)
+      await reach(audio.currentTime)
+      expect(audio.currentTime).toBe(294.7)
+      expect(marked()).toEqual([false, true, false, false])
+      expect(play).not.toHaveBeenCalled()
+      await click(inside('Hide transcript')!)
+      expect(lines()).toEqual([])
+      await click(inside('Close')!)
+      await enlarge()
+      expect(lines()).toEqual([])
+      await click(inside('Transcript')!)
+      expect(lines()).toHaveLength(4)
+    })
+
+    it('follows the played line until the reader scrolls, and again after a click', async () => {
+      await render([], undefined, undefined, TRANSCRIPT)
+      await enlarge()
+      const list = lines()[0]!.closest<HTMLElement>('.overflow-y-auto')!
+      const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect
+      vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(rect(0, 100))
+      lines().forEach((el, i) =>
+        vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => rect(i * 200 - list.scrollTop, i * 200 + 50))
+      )
+      await reach(300)
+      expect(list.scrollTop).toBe(200)
+      await act(async () => {
+        list.scrollTop = 20
+        list.dispatchEvent(new Event('scroll'))
+      })
+      await reach(316)
+      expect(list.scrollTop).toBe(20)
+      await click(lines()[1]!)
+      await reach(audio.currentTime)
+      expect(list.scrollTop).not.toBe(20)
+    })
+
+    it('goes to the browser’s full screen and back by Escape, and hides its bars while it plays untouched', async () => {
+      await render()
+      await reach(40)
+      await enlarge()
+      vi.useFakeTimers()
+      await click(inside('Full screen')!)
+      expect(layer).toBe(dialog())
+      const idle = () => dialog()!.querySelector('[data-recording-idle]') !== null
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      await wait(5_000)
+      expect(idle()).toBe(false)
+      Object.defineProperty(audio, 'paused', { configurable: true, get: () => false })
+      await act(async () => audio.dispatchEvent(new Event('playing')))
+      await wait(2_900)
+      expect(idle()).toBe(false)
+      await wait(200)
+      expect(idle()).toBe(true)
+      await act(async () => dialog()!.dispatchEvent(new Event('pointermove', { bubbles: true })))
+      expect(idle()).toBe(false)
+      vi.useRealTimers()
+      const escape = () =>
+        act(async () => dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      await escape()
+      expect([layer, dialog() !== null]).toEqual([null, true])
+      await escape()
+      expect(dialog()).toBeNull()
+    })
+
+    it('has no button for full screen where the browser has none', async () => {
+      Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: undefined })
+      await render()
+      await enlarge()
+      expect(inside('Full screen')).toBeNull()
+    })
+
+    it('fills a phone, where a tap hides the controls and close stays', async () => {
+      vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query) => ({ matches: query.includes('768') }) as MediaQueryList
+      )
+      await render(SCREENS, undefined, undefined, TRANSCRIPT)
+      await reach(120)
+      await enlarge()
+      vi.restoreAllMocks()
+      expect(dialog()!.querySelector('[data-full-picture] video')).not.toBeNull()
+      expect(document.querySelectorAll('video')).toHaveLength(1)
+      expect(dialog()!.querySelectorAll('[role=radio]')).toHaveLength(2)
+      expect(lines()).toEqual([])
+      await click(dialog()!.querySelector('video')!)
+      expect(dialog()!.querySelector('[data-recording-bar], [role=radio]')).toBeNull()
+      await click(dialog()!.querySelector('video')!)
+      expect(dialog()!.querySelector('[data-recording-bar]')).not.toBeNull()
+      await reach(296)
+      expect(speaker()!.textContent).toContain('Friday is fine.')
+      await click(inside('Close')!)
+      expect(dialog()).toBeNull()
+    })
   })
 
   it('sets the speed, also for a file fetched again, and the volume', async () => {
