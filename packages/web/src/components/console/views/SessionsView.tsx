@@ -80,8 +80,9 @@ import { useOrgs } from '@/lib/org-context'
 type FilterKey = 'agent' | 'integration' | 'channel' | 'trigger'
 const DEMO_AGENT_IDS = new Set(AGENTS.map((agent) => agent.id))
 
-/** What a row is to the Type filter: a task, a memory dream, or a conversation. */
+/** What a row is to the Type filter: a task, a memory dream, or a conversation, which a meeting's session always is. */
 function sessionKindOf(session: Session): SessionKind {
+  if (session.meeting) return 'conversation'
   if (session.subsession) return 'task'
   return session.platform === 'dream' ? 'dream' : 'conversation'
 }

@@ -3011,6 +3011,7 @@
       "remove": "Remove Google Meeting",
       "removeTitle": "Remove Google Meeting from {name}?",
       "removeBody": "{name} can no longer join Google Meet calls. A meeting in progress continues until it ends, and the conversation that started it can still read it and leave.",
+      "removeSchedules": "{count, plural, one {# scheduled meeting} other {# scheduled meetings}} will be deleted.",
       "removeConfirm": "Remove",
       "removing": "Removing…",
       "notice": {
@@ -3028,6 +3029,43 @@
         "title": "Join a meeting",
         "subtitle": "{name}'s notetaker joins right away",
         "link": "Meeting link",
+        "later": {
+          "when": "When",
+          "now": "Now",
+          "later": "Later",
+          "subtitle": "{name}'s notetaker joins one minute before the start",
+          "editTitle": "Edit scheduled meeting",
+          "date": "Date",
+          "time": "Starts at",
+          "repeat": "Repeat",
+          "past": "Choose a time in the future.",
+          "repeats": {
+            "none": "Does not repeat",
+            "daily": "Every day",
+            "weekdays": "Every weekday (Monday to Friday)",
+            "weekly": "Every week on {weekday}",
+            "biweekly": "Every 2 weeks on {weekday}"
+          },
+          "weekday": {
+            "monday": "Monday",
+            "tuesday": "Tuesday",
+            "wednesday": "Wednesday",
+            "thursday": "Thursday",
+            "friday": "Friday",
+            "saturday": "Saturday",
+            "sunday": "Sunday"
+          },
+          "sentence": {
+            "none": "{date} at {time}. {zone}.",
+            "daily": "{date} at {time}, then every day. {zone}.",
+            "weekdays": "{date} at {time}, then every weekday. {zone}.",
+            "weekly": "{date} at {time}, then every week on {weekday}. {zone}.",
+            "biweekly": "{date} at {time}, then every 2 weeks on {weekday}. {zone}."
+          },
+          "schedule": "Schedule",
+          "scheduling": "Scheduling…",
+          "saving": "Saving…"
+        },
         "keep": {
           "label": "What to keep",
           "hint": "Anyone in the call can change this during the meeting.",
@@ -3085,7 +3123,12 @@
           "unansweredNoAudio": "The meeting service did not respond, so it's unclear whether the notetaker is joining or recording audio. Check Recent meetings before trying again.",
           "recordsAudio": "The notetaker was sent and is recording this meeting's audio. To stop it, use the meeting's menu under Recent meetings.",
           "screens": "{name} can't record shared screens right now. Reload this page to see available recording options.",
-          "recordsNoScreens": "The notetaker was sent and is recording audio, but not shared screens."
+          "recordsNoScreens": "The notetaker was sent and is recording audio, but not shared screens.",
+          "full": "{name} already has the most scheduled meetings it can have. Delete one, then try again.",
+          "passed": "This meeting started while you were editing, so nothing was saved. The next one is shown here.",
+          "gone": "This scheduled meeting no longer exists.",
+          "unavailable": "Scheduling isn't available right now. You can still join now.",
+          "unsaved": "Something went wrong. Check Upcoming before trying again."
         },
         "open": "Open the conversation",
         "phase": {
@@ -3099,9 +3142,25 @@
           "rejoining": "Reconnecting…",
           "ended": "Ended",
           "endedBecause": "Ended: {reason}",
+          "failedHint": "{text}. {hint}",
+          "nobodyLetIn": "Invite it again or use Join.",
           "failed": "Failed: {reason}",
           "retrying": "Retrying (attempt {tries}): {phase}",
           "afterTries": "{text} after {tries} attempts"
+        },
+        "upcoming": {
+          "label": "Upcoming",
+          "scheduledBy": "Scheduled by {name}",
+          "zoned": "{time}, {zone}",
+          "edit": "Edit",
+          "skip": "Skip {date}",
+          "delete": "Delete",
+          "deleting": "Deleting…",
+          "deleteTitle": "Delete this scheduled meeting?",
+          "deleteOnce": "{name}'s notetaker won't join Google Meet {code}.",
+          "deleteAll": "{name}'s notetaker won't join Google Meet {code} at any of the scheduled times.",
+          "started": "That meeting has already started.",
+          "failed": "Something went wrong. Try again."
         },
         "recent": {
           "unnamed": "Google Meet",
@@ -3146,6 +3205,24 @@
             "failed": "Could not reach the meeting service. Try again."
           }
         },
+        "unsent": {
+          "sending": "Sending the notetaker…",
+          "missed": "Missed: the notetaker could not be sent in time",
+          "reason": {
+            "AGENT_PAUSED": "the agent was paused",
+            "AGENT_NOT_ACCESSIBLE": "you no longer had access to the agent",
+            "NO_DAEMON": "the agent had no machine to run on",
+            "DAEMON_FEATURE_MISSING": "the agent's daemon needs an update",
+            "FEATURE_NOT_INCLUDED": "your plan doesn't include the meeting notetaker",
+            "MEETING_ALREADY_JOINED": "your organization's notetaker was already in this meeting",
+            "MEETING_BUSY": "all notetakers were busy",
+            "MEETING_NO_ACCOUNT": "no notetaker account available",
+            "MEETING_SCREENS_UNAVAILABLE": "shared screens could not be recorded",
+            "MEETING_TRANSCRIBE_ONLY_UNAVAILABLE": "the agent could not join without recording audio",
+            "ORG_SUSPENDED": "your organization could not join meetings",
+            "OUT_OF_CREDITS": "your organization was out of credits"
+          }
+        },
         "reason": {
           "no_account": "no notetaker account available",
           "refused": "Google did not let the notetaker in",
@@ -3156,7 +3233,7 @@
           "account_challenged": "Google asked the notetaker account for verification",
           "pod_lost": "notetaker browser stopped unexpectedly",
           "denied": "denied entry by the host",
-          "waiting_timeout": "timed out in the waiting room",
+          "waiting_timeout": "asked to join, but nobody let the notetaker in",
           "left": "asked to leave",
           "operator_ended": "ended by an operator",
           "browser_crashed": "notetaker browser crashed",

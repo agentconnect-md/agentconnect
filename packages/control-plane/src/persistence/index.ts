@@ -58,6 +58,7 @@ export { PgCapabilityRequestRepo } from './repositories/capability-request.repo.
 export { PgSessionUsageRepo } from './repositories/session-usage.repo.js'
 export { PgOrgSessionPolicyRepo } from './repositories/org-session-policy.repo.js'
 export { PgAgentMeetingIntegrationRepo } from './repositories/agent-meeting-integration.repo.js'
+export { PgMeetingScheduleRepo } from './repositories/meeting-schedule.repo.js'
 export { PgAgentApiEntryRepo } from './repositories/agent-api-entry.repo.js'
 export { PgAhpSessionBindingRepo } from './repositories/ahp-session-binding.repo.js'
 export { PgWebchatConversationRepo } from './repositories/webchat-conversation.repo.js'

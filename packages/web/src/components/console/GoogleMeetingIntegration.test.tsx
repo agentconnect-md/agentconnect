@@ -697,6 +697,22 @@ describe('AgentGoogleMeetingCard', () => {
     expect(rows()[2]!.textContent).not.toContain('attempts')
   })
 
+  it('says that nobody let the bot in, and what to do, but keeps the words of a lost sign-in', async () => {
+    const endedAt = new Date().toISOString()
+    mocks.list.mockResolvedValue({
+      meetings: [
+        meeting('failed', { reason: 'waiting_timeout', tries: 2, endedAt }),
+        meeting('failed', { meetingId: '00000000-0000-4000-8000-000000000002', reason: 'signed_out', endedAt })
+      ]
+    })
+    await render()
+    expect(rows()[0]!.textContent).toContain(
+      'Failed: asked to join, but nobody let the notetaker in after 2 attempts. Invite it again or use Join.'
+    )
+    expect(rows()[1]!.textContent).toContain('Failed: Google sign-in lost and could not be renewed')
+    expect(rows()[1]!.textContent).not.toContain('Invite it again')
+  })
+
   it('keeps the confirmation open with an error when the service cannot be reached', async () => {
     mocks.list.mockResolvedValue({
       meetings: [meeting('in_call', { meetingId: 'm1', sessionId: 's1', canLeave: true })]

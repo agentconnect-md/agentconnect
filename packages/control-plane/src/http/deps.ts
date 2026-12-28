@@ -581,6 +581,8 @@ export interface HttpDeps {
   clusterWorkloadIdentity?: ClusterWorkloadIdentity
   /** Each agent's Google Meeting integration (google-meeting-service.md §14); absent ⇒ the deployment has no meeting service. */
   agentMeetingIntegration?: import('../persistence/ports.js').AgentMeetingIntegrationRepo
+  /** Joins scheduled in the console (google-meeting-service.md §14.1); absent ⇒ the deployment has no meeting service. */
+  meetingSchedules?: import('../persistence/ports.js').MeetingScheduleRepo
   /** Relays the meeting service's events to owner sessions (google-meeting-service.md §9.3); absent ⇒ the route is not registered. */
   meetingEventRelay?: Pick<MeetingEventRelay, 'relay'>
   /** The meeting service's shared secret on that route, read from its file; absent ⇒ only a projected token. */

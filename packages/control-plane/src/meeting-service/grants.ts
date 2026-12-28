@@ -185,6 +185,8 @@ export class MeetingGrants {
       joinMode?: MeetingJoinMode
       allowLookups?: boolean
       hosted?: MeetingHost
+      /** The same session may be sent again after a lost answer: it is then the key by which the service knows the join. */
+      repeatable?: boolean
     },
     features: readonly string[] = []
   ): Promise<MeetingJoinAnswer> {
@@ -201,7 +203,7 @@ export class MeetingGrants {
     const body = JSON.stringify({
       url: ask.url,
       ...(ask.record && ask.record !== 'audio' ? { record: ask.record } : {}),
-      ...(noAudio ? { idempotencyKey: sessionId } : {})
+      ...(noAudio || ask.repeatable ? { idempotencyKey: sessionId } : {})
     })
     const post = () => this.postJoin(granted.token, body)
     // Whether audio is recorded must not stay unknown, so a lost answer is asked for once more under the same key (§7.5).

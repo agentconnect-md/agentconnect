@@ -3011,6 +3011,7 @@
       "remove": "移除 Google Meeting",
       "removeTitle": "从 {name} 移除 Google Meeting？",
       "removeBody": "{name} 将无法再加入 Google Meet 会议。进行中的会议会持续到结束，发起该会议的对话仍可读取会议内容并退出会议。",
+      "removeSchedules": "{count, plural, other {# 个已安排的会议}}也会被删除。",
       "removeConfirm": "移除",
       "removing": "正在移除…",
       "notice": {
@@ -3028,6 +3029,43 @@
         "title": "加入会议",
         "subtitle": "{name} 的记录员会立即加入",
         "link": "会议链接",
+        "later": {
+          "when": "时间",
+          "now": "现在",
+          "later": "稍后",
+          "subtitle": "{name} 的记录员会在会议开始前一分钟加入",
+          "editTitle": "编辑已安排的会议",
+          "date": "日期",
+          "time": "开始时间",
+          "repeat": "重复",
+          "past": "请选择将来的时间。",
+          "repeats": {
+            "none": "不重复",
+            "daily": "每天",
+            "weekdays": "每个工作日（周一至周五）",
+            "weekly": "每{weekday}",
+            "biweekly": "每两周的{weekday}"
+          },
+          "weekday": {
+            "monday": "周一",
+            "tuesday": "周二",
+            "wednesday": "周三",
+            "thursday": "周四",
+            "friday": "周五",
+            "saturday": "周六",
+            "sunday": "周日"
+          },
+          "sentence": {
+            "none": "{date} {time}。{zone}。",
+            "daily": "{date} {time}，之后每天一次。{zone}。",
+            "weekdays": "{date} {time}，之后每个工作日一次。{zone}。",
+            "weekly": "{date} {time}，之后每{weekday}一次。{zone}。",
+            "biweekly": "{date} {time}，之后每两周的{weekday}一次。{zone}。"
+          },
+          "schedule": "安排",
+          "scheduling": "正在安排…",
+          "saving": "正在保存…"
+        },
         "keep": {
           "label": "保留内容",
           "hint": "会议中，任何参会者都可以更改。",
@@ -3085,7 +3123,12 @@
           "unansweredNoAudio": "会议服务没有响应，无法确定记录员是否正在加入、是否在录音。请先查看最近的会议，再决定是否重试。",
           "recordsAudio": "记录员已加入，并且正在录音。要停止录音，请使用“最近的会议”中该会议的菜单。",
           "screens": "{name} 目前无法录制共享屏幕。请刷新页面查看可用的录制选项。",
-          "recordsNoScreens": "记录员已加入并在录音，但不会录制共享屏幕。"
+          "recordsNoScreens": "记录员已加入并在录音，但不会录制共享屏幕。",
+          "full": "{name} 已安排的会议数量已达上限。请删除一个后再试。",
+          "passed": "编辑期间这场会议已经开始，更改没有保存。这里显示的是下一场。",
+          "gone": "这个已安排的会议已不存在。",
+          "unavailable": "目前无法安排会议，但仍可以立即加入。",
+          "unsaved": "出错了。请先查看“即将开始”，再决定是否重试。"
         },
         "open": "打开对话",
         "phase": {
@@ -3099,9 +3142,25 @@
           "rejoining": "正在重新连接…",
           "ended": "已结束",
           "endedBecause": "已结束：{reason}",
+          "failedHint": "{text}。{hint}",
+          "nobodyLetIn": "可以重新邀请它，或使用“加入”。",
           "failed": "失败：{reason}",
           "retrying": "正在重试（第 {tries} 次）：{phase}",
           "afterTries": "{text}（共尝试 {tries} 次）"
+        },
+        "upcoming": {
+          "label": "即将开始",
+          "scheduledBy": "由 {name} 安排",
+          "zoned": "{zone} {time}",
+          "edit": "编辑",
+          "skip": "跳过 {date}",
+          "delete": "删除",
+          "deleting": "正在删除…",
+          "deleteTitle": "删除这个已安排的会议？",
+          "deleteOnce": "{name} 的记录员将不会加入 Google Meet {code}。",
+          "deleteAll": "{name} 的记录员将不再按安排加入 Google Meet {code}。",
+          "started": "这场会议已经开始。",
+          "failed": "出错了，请重试。"
         },
         "recent": {
           "unnamed": "Google Meet",
@@ -3146,6 +3205,24 @@
             "failed": "无法连接会议服务，请重试。"
           }
         },
+        "unsent": {
+          "sending": "正在派出记录员…",
+          "missed": "已错过：未能及时派出记录员",
+          "reason": {
+            "AGENT_PAUSED": "Agent 已暂停",
+            "AGENT_NOT_ACCESSIBLE": "你已无权访问此 Agent",
+            "NO_DAEMON": "Agent 没有可运行的机器",
+            "DAEMON_FEATURE_MISSING": "Agent 的 Daemon 需要更新",
+            "FEATURE_NOT_INCLUDED": "当前套餐不包含会议助手",
+            "MEETING_ALREADY_JOINED": "你所在组织的记录员已经在这场会议中",
+            "MEETING_BUSY": "所有记录员都在忙",
+            "MEETING_NO_ACCOUNT": "没有可用的记录员账号",
+            "MEETING_SCREENS_UNAVAILABLE": "无法录制共享屏幕",
+            "MEETING_TRANSCRIBE_ONLY_UNAVAILABLE": "Agent 无法在不录音的情况下加入",
+            "ORG_SUSPENDED": "你的组织当时无法加入会议",
+            "OUT_OF_CREDITS": "你的组织额度不足"
+          }
+        },
         "reason": {
           "no_account": "没有可用的记录员账号",
           "refused": "Google 未允许记录员加入",
@@ -3156,7 +3233,7 @@
           "account_challenged": "Google 要求验证记录员账号",
           "pod_lost": "记录员浏览器意外停止",
           "denied": "主持人拒绝准入",
-          "waiting_timeout": "在等候室等待超时",
+          "waiting_timeout": "已请求加入，但无人准入",
           "left": "已按要求离开",
           "operator_ended": "已由运维人员结束",
           "browser_crashed": "记录员浏览器崩溃",

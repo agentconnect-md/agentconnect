@@ -74,6 +74,7 @@ import type {
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
+import type { MeetingRepeat } from '@agentconnect.md/protocol/meeting-schedule'
 import { isCallCoordinate, isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { isCoordinatorCoordinate } from '@agentconnect.md/protocol/append-coordinate'
 import {
@@ -10112,6 +10113,84 @@ export interface AgentMeetingsDto {
   lookups?: boolean
   screens?: boolean
   hosted?: boolean
+  /** The caller's own scheduled joins that are being sent or were not sent (§14.1); absent when there are none. */
+  unsent?: UnsentMeetingDto[]
+}
+
+/** An occurrence of a scheduled join the meeting service does not have; `reason` is the code of the refusal. */
+export interface UnsentMeetingDto {
+  id: string
+  code: string
+  startsAt: string
+  state: 'sending' | 'refused' | 'missed'
+  reason?: string
+}
+
+/** What a join asks for, now or at a later time. */
+export interface MeetingJoinInput {
+  url: string
+  record: MeetingRecord
+  joinMode?: MeetingJoinMode
+  allowLookups?: boolean
+  hosted?: MeetingHost
+}
+
+/** The start by the clock of `timezone`, an IANA zone. */
+export interface MeetingScheduleInput extends MeetingJoinInput {
+  timezone: string
+  date: string
+  time: string
+  repeat: MeetingRepeat
+}
+
+/** A join at a later time, once or repeating (google-meeting-service.md §14.1); `date`, `time` and `nextAt` are its next occurrence. */
+export interface MeetingScheduleDto {
+  id: string
+  code: string
+  record: MeetingRecord
+  joinMode: MeetingJoinMode
+  hosted?: MeetingHost
+  allowLookups?: boolean
+  timezone: string
+  date: string
+  time: string
+  repeat: MeetingRepeat
+  nextAt: string
+  scheduledBy?: string
+  canEdit?: boolean
+}
+
+const meetingSchedulesPath = (agentId: string, scheduleId?: string) =>
+  `${orgBase()}/agents/${encodeURIComponent(agentId)}/meeting-schedules${scheduleId ? `/${encodeURIComponent(scheduleId)}` : ''}`
+
+export function fetchMeetingSchedules(agentId: string): Promise<{ schedules: MeetingScheduleDto[] }> {
+  return apiGet(meetingSchedulesPath(agentId))
+}
+
+export function createMeetingSchedule(agentId: string, input: MeetingScheduleInput): Promise<MeetingScheduleDto> {
+  return apiPost(meetingSchedulesPath(agentId), input)
+}
+
+/** `nextAt` is the next occurrence as it was read; 409 `MEETING_OCCURRENCE_PASSED` when it is not that any more. */
+export function updateMeetingSchedule(
+  agentId: string,
+  scheduleId: string,
+  input: MeetingScheduleInput & { nextAt: string }
+): Promise<MeetingScheduleDto> {
+  return apiPut(meetingSchedulesPath(agentId, scheduleId), input)
+}
+
+/** Leaves out the occurrence at `nextAt`, which must still be the next one. */
+export function skipMeetingOccurrence(
+  agentId: string,
+  scheduleId: string,
+  nextAt: string
+): Promise<MeetingScheduleDto> {
+  return apiPost(`${meetingSchedulesPath(agentId, scheduleId)}/skip`, { nextAt })
+}
+
+export async function deleteMeetingSchedule(agentId: string, scheduleId: string): Promise<void> {
+  await apiDelete<void>(meetingSchedulesPath(agentId, scheduleId))
 }
 
 export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
@@ -10121,13 +10200,7 @@ export function fetchAgentMeetings(agentId: string): Promise<AgentMeetingsDto> {
 /** Sends the agent's notetaker to a Google Meet at once; the conversation `sessionId` names exists once the agent opens it. */
 export function joinAgentMeeting(
   agentId: string,
-  input: {
-    url: string
-    record: MeetingRecord
-    joinMode?: MeetingJoinMode
-    allowLookups?: boolean
-    hosted?: MeetingHost
-  }
+  input: MeetingJoinInput
 ): Promise<{ meetingId: string; sessionId: string; state: MeetingStatusItem['state']; record?: MeetingRecord }> {
   return apiPost(`${orgBase()}/agents/${encodeURIComponent(agentId)}/meetings`, input)
 }

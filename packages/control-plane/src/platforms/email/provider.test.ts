@@ -253,10 +253,21 @@ describe('the Email provider (email-integration.md §3)', () => {
     expect(await provider.senderMember!(OrgId('org-1'), 'Alice@Corp.Example.Test')).toBe('member-1')
     expect(await provider.senderMember!(OrgId('org-2'), 'alice@corp.example.test')).toBeNull()
     expect(await provider.senderMember!(OrgId('org-1'), 'mallory@other.example.test')).toBeNull()
-    // Not an address, a started thread's owner included: nothing is asked.
-    expect(await provider.senderMember!(OrgId('org-1'), 'user:member-1')).toBeNull()
+    // Not an address: nothing is asked.
+    expect(await provider.senderMember!(OrgId('org-1'), 'Alice Example')).toBeNull()
     expect(memberByVerifiedEmail).toHaveBeenCalledTimes(3)
     expect(await createEmailCpProvider().senderMember!(OrgId('org-1'), 'alice@corp.example.test')).toBeNull()
+  })
+
+  it('names the member a session’s trigger names, while they are an active member of that organization', async () => {
+    const activeMember = vi.fn(async (orgId: string, userId: string) =>
+      orgId === 'org-1' && userId === 'member-2' ? ({ userId } as OrgMemberRecord) : null
+    )
+    const provider = createEmailCpProvider({ mailDomain: DOMAIN, activeMember })
+    expect(await provider.senderMember!(OrgId('org-1'), 'user:member-2')).toBe('member-2')
+    expect(await provider.senderMember!(OrgId('org-2'), 'user:member-2')).toBeNull()
+    expect(await provider.senderMember!(OrgId('org-1'), 'user:member-3')).toBeNull()
+    expect(await provider.senderMember!(OrgId('org-1'), 'user:')).toBeNull()
   })
 
   it('owns a started thread by the member its session names, while they are an active member (§5.3)', async () => {
