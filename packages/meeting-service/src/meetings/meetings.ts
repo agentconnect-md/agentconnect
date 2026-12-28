@@ -238,12 +238,17 @@ export class Meetings {
               select: { accountId: true, reason: true }
             })
           : []
+      const knocked =
+        final && !meeting.admittedAt
+          ? (await tx.meetingStateHistory.count({ where: { meetingId: meeting.id, toState: 'waiting' } })) > 0
+          : false
       const next = step(
         {
           state: meeting.state,
           admitted: meeting.admittedAt !== null,
           restarts: meeting.restarts,
           account: attempt.accountId,
+          knocked,
           earlier
         },
         report,
@@ -262,7 +267,7 @@ export class Meetings {
             await this.markAccountUnhealthy(tx, attempt.accountId, report.reason ?? 'sign_in_failed', now)
           return this.retryWithNextAccount(tx, meeting, attempt, now)
         case 'again':
-          return this.tryAgain(tx, meeting, attempt, report.reason, now)
+          return this.tryAgain(tx, meeting, attempt, joinFailureReason(report.reason, knocked), now)
         case 'restart':
           return this.restart(
             tx,
@@ -380,13 +385,13 @@ export class Meetings {
     tx: Prisma.TransactionClient,
     meeting: Meeting,
     attempt: MeetingAttempt,
-    reason: AttemptReason | undefined,
+    failure: MeetingEndReason,
     now: Date
   ): Promise<string | null> {
     const account = attempt.accountId ? await tx.botAccount.findUnique({ where: { id: attempt.accountId } }) : null
     const slot = attempt.accountId && account?.state !== 'healthy' ? null : await this.pickSlot(tx)
     if (!slot) {
-      await this.moveMeeting(tx, meeting, 'failed', joinFailureReason(reason), 'failed', 'service', attempt.id, now)
+      await this.moveMeeting(tx, meeting, 'failed', failure, 'failed', 'service', attempt.id, now)
       return null
     }
     const next = await tx.meetingAttempt.create({

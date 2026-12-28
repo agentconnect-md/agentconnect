@@ -7,6 +7,7 @@ const at = (state: MeetingFacts['state'], extra: Partial<MeetingFacts> = {}): Me
   admitted: state === 'in_call' || state === 'rejoining',
   restarts: 0,
   account: 'account-a',
+  knocked: state === 'waiting',
   earlier: [],
   ...extra
 })
@@ -152,6 +153,20 @@ describe('trying a join again (§12.8)', () => {
       kind: 'retry',
       markAccount: false
     })
+  })
+
+  it('says that nobody let the bot in, not that its account was signed out, once it had asked to join', () => {
+    const last = signedIn('joining', ['account-a', 'signed_out'])
+    const signedOut = { state: 'failed', reason: 'signed_out' } as const
+    // Before the lobby it is a real sign-in failure.
+    expect(step(last, signedOut, opts)).toEqual(failed('signed_out'))
+    expect(step({ ...last, knocked: true }, signedOut, opts)).toEqual(failed('waiting_timeout'))
+    expect(step({ ...last, state: 'waiting', knocked: true }, signedOut, opts)).toEqual(failed('waiting_timeout'))
+    // Any other failure after the knock keeps its own reason, and the next try is placed as before.
+    expect(step({ ...last, knocked: true }, { state: 'failed', reason: 'network_error' }, opts)).toEqual(
+      failed('network_error')
+    )
+    expect(step({ ...signedIn('joining'), knocked: true }, signedOut, opts)).toEqual({ kind: 'again' })
   })
 
   it('never tries again what another browser would not change', () => {

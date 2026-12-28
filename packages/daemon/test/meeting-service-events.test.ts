@@ -200,7 +200,8 @@ describe('what the daemon says itself', () => {
 
   it('asks for the reason of a failed join, and for one sentence with the link in a mail conversation', () => {
     expect(joinFailedText(MEETING, false)).toContain('Call getMeeting for the reason')
-    expect(joinFailedText(MEETING, false)).not.toContain('console')
+    expect(joinFailedText(MEETING, false)).not.toContain('from the console')
+    expect(joinFailedText(MEETING, false)).toContain('asked to join and nobody let it in')
     expect(joinFailedText(MEETING, true)).toContain('from the console')
     expect(notesFinishedText(MEETING, link)).toContain(link)
   })
