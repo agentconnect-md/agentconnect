@@ -1,5 +1,5 @@
 // Joining from a calendar invite (meeting-notetaker.md §7): request, update, cancel, sequence, the sweep and its restart, and dedup.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../src/assistant/place-access.js'
 import {
@@ -345,11 +345,11 @@ describe('the invite sweep', () => {
     await expect.poll(async () => (await h.row())?.state).toBe('joined')
   })
 
-  it('arms for the next join, sleeps at most a minute, and sets no timer with nothing scheduled', async () => {
+  it('arms for the next join, sleeps at most a minute, also with nothing scheduled or an unreadable store', async () => {
     const h = await harness()
     h.scheduler.start()
     await h.scheduler.sweep()
-    expect(h.timers).toEqual([])
+    await expect.poll(() => h.timers.map((timer) => timer.ms)).toEqual([60_000])
     await h.scheduler.receive(mail(ics()))
     await expect.poll(() => h.timers.at(-1)?.ms).toBe(60_000)
     const fire = () => h.timers.splice(-1, 1)[0]!.fn()
@@ -360,7 +360,10 @@ describe('the invite sweep', () => {
     h.clock.now = START - INVITE_JOIN_LEAD_MS
     fire()
     await expect.poll(() => h.joins.length).toBe(1)
-    await expect.poll(() => h.timers.length).toBe(0)
+    await expect.poll(() => h.timers.map((timer) => timer.ms)).toEqual([60_000])
+    vi.spyOn(h.store.meetingInvites, 'nextStart').mockRejectedValue(new Error('store unavailable'))
+    fire()
+    await expect.poll(() => h.timers.map((timer) => timer.ms)).toEqual([60_000])
   })
 
   it('leaves a replacement written while a join runs for its own time', async () => {

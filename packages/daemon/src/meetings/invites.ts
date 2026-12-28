@@ -556,15 +556,15 @@ export class MeetingInviteScheduler {
     await this.refuse(invite, result.message)
   }
 
-  // Sleep until the next join is due, at most a minute; with nothing scheduled, until an invite arrives.
+  // Sleep until the next join is due, at most a minute also with nothing scheduled: another pool member may store an invite this one takes over.
   private arm(): void {
     if (this.stopped) return
     void Promise.all([this.deps.invites().nextStart(), this.deps.series().nextStart()])
       .then((starts) => starts.filter((at) => at !== undefined).sort((a, b) => a - b)[0])
       .catch(() => undefined)
       .then((start) => {
-        if (this.stopped || this.timer !== undefined || start === undefined) return
-        const due = start - INVITE_JOIN_LEAD_MS - this.deps.now()
+        if (this.stopped || this.timer !== undefined) return
+        const due = start === undefined ? 0 : start - INVITE_JOIN_LEAD_MS - this.deps.now()
         // A due row still scheduled waits for its agent or the Control Plane, so it is looked at again in a minute.
         const ms = due <= 0 ? INVITE_SWEEP_MAX_MS : Math.max(1_000, Math.min(due, INVITE_SWEEP_MAX_MS))
         this.timer = this.deps.setTimer(() => {

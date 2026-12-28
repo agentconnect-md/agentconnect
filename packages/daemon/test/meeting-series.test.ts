@@ -121,6 +121,7 @@ async function harness(
   const joins: (ServiceJoin & { at: number })[] = []
   const notices: { invite: MeetingInviteRow; text: string }[] = []
   const state = { meetings: true }
+  const timers: (() => void)[] = []
   const scheduler = new MeetingInviteScheduler({
     invites: () => store.meetingInvites,
     series: () => store.meetingSeries,
@@ -149,7 +150,7 @@ async function harness(
       return true
     },
     now: () => clock.now,
-    setTimer: () => ({}),
+    setTimer: (fn) => timers.push(fn),
     clearTimer: () => undefined,
     log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
   })
@@ -175,6 +176,7 @@ async function harness(
     joins,
     notices,
     state,
+    timers,
     runTo,
     receive,
     /** The starts joined, taken from the minute each join was asked for. */
@@ -243,6 +245,31 @@ describe('a series', () => {
     await next.runTo(SECOND)
     expect(next.starts()).toEqual([SECOND])
   })
+
+  it.each([
+    ['single invite', request({ rule: null }), [FIRST]],
+    ['series', request(), [FIRST, SECOND]]
+  ])(
+    'is joined, a %s too, by a pool member that started with nothing scheduled and took the agent over',
+    async (_what, text, expected) => {
+      const store = await openTestStore()
+      let holder = 'first'
+      const first = await harness({ store, mayRun: () => holder === 'first' })
+      const second = await harness({ store, mayRun: () => holder === 'second' })
+      second.scheduler.start()
+      await expect.poll(() => second.timers.length).toBe(1)
+      await first.receive(text)
+      first.scheduler.stop()
+      holder = 'second'
+      for (const start of expected) {
+        second.clock.now = start - INVITE_JOIN_LEAD_MS
+        second.timers.shift()!()
+        await expect.poll(() => second.timers.length).toBe(1)
+      }
+      expect(second.starts()).toEqual(expected)
+      expect(first.joins).toEqual([])
+    }
+  )
 
   it('passes over what was missed while no daemon ran, and waits while another one holds the agent', async () => {
     let mine = false
