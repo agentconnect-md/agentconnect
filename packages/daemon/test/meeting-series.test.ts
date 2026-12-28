@@ -602,12 +602,16 @@ describe('the mails Google Calendar sends', () => {
   const moved = sample('02-one-occurrence-moved')
   const follows = sample('03-this-and-following-new-series')
   const ended = sample('04-this-and-following-old-series-ends')
-  // Written after the moved occurrence's mail: Google's own cancellation has not been captured.
-  const deleted = moved
-    .replace('METHOD:REQUEST', 'METHOD:CANCEL')
-    .replace('STATUS:CONFIRMED', 'STATUS:CANCELLED')
-    .replaceAll('20270105T', '20270112T')
-    .replace('DTSTAMP:20261228T060612Z', 'DTSTAMP:20261228T061000Z')
+  const alone = sample('05-invited-to-one-occurrence-only')
+  // Written from the standard: Google's own cancellations have not been captured.
+  const cancelled = (text: string, stamp: string) =>
+    text
+      .replace('METHOD:REQUEST', 'METHOD:CANCEL')
+      .replace('STATUS:CONFIRMED', 'STATUS:CANCELLED')
+      .replace(/DTSTAMP:.*/, `DTSTAMP:${stamp}`)
+  const deleted = cancelled(moved, '20261228T061000Z').replaceAll('20270105T', '20270112T')
+  const starts = (joins: readonly { at: number; url: string }[]) =>
+    joins.map((join) => [new Date(join.at + INVITE_JOIN_LEAD_MS).toISOString().slice(0, 16), join.url.slice(-12)])
   const expected = [
     ['2026-12-29T03:00', 'aaa-aaaa-aaa'],
     ['2027-01-05T06:00', 'aaa-aaaa-aaa'],
@@ -625,13 +629,41 @@ describe('the mails Google Calendar sends', () => {
     const h = await harness({ now: at('2026-12-28T07:00:00Z') })
     for (const text of texts) expect(await h.receive(text)).toBe('consumed')
     await h.runTo(at('2027-01-27T00:00:00Z'))
-    const joined = h.joins.map((join) => [
-      new Date(join.at + INVITE_JOIN_LEAD_MS).toISOString().slice(0, 16),
-      join.url.slice(-12)
-    ])
-    expect(joined).toEqual(expected)
+    expect(starts(h.joins)).toEqual(expected)
     expect(h.notices).toEqual([])
   })
+
+  it('about one occurrence alone have the agent join that one and no other', async () => {
+    const h = await harness({ now: at('2026-12-28T07:00:00Z') })
+    expect(await h.receive(alone)).toBe('consumed')
+    await h.runTo(at('2027-01-21T00:00:00Z'))
+    expect(starts(h.joins)).toEqual([['2027-01-06T04:00', 'ccc-cccc-ccc']])
+  })
+
+  it('about one occurrence alone, then cancelled, have it join nothing', async () => {
+    const h = await harness({ now: at('2026-12-28T07:00:00Z') })
+    await h.receive(alone)
+    expect(await h.receive(cancelled(alone, '20261228T070000Z'))).toBe('consumed')
+    await h.runTo(at('2027-01-21T00:00:00Z'))
+    expect(h.joins).toEqual([])
+  })
+
+  it.each([
+    ['with its rule', (text: string) => text],
+    ['without its rule', (text: string) => text.replace(/RRULE:.*\r?\n/, '')]
+  ])(
+    'about a deleted series, %s, end it with its moved occurrence and leave the running meeting',
+    async (_what, as) => {
+      const h = await harness({ now: at('2026-12-28T07:00:00Z') })
+      await h.receive(created)
+      await h.receive(moved)
+      await h.runTo(at('2026-12-29T03:05:00Z'))
+      expect(await h.receive(as(cancelled(created, '20261229T030500Z')))).toBe('consumed')
+      expect((await h.rows()).map((row) => row.state)).toEqual(['joined'])
+      await h.runTo(at('2027-01-21T00:00:00Z'))
+      expect(starts(h.joins)).toEqual([['2026-12-29T03:00', 'aaa-aaaa-aaa']])
+    }
+  )
 })
 
 describe('an occurrence a member changed', () => {
