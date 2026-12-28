@@ -157,6 +157,7 @@ describe('an automatic mail that cancels an event', () => {
       expect(await strategy.admit!(msg, normalized)).toBe('settled')
       expect(received.mock.calls[0]![0]).toMatchObject({
         calendar: CANCEL,
+        cancelOnly: true,
         requester: { kind: 'console', userId: 'user-alice' }
       })
       expect(record).not.toHaveBeenCalled()

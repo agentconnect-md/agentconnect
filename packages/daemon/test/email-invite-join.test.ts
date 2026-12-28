@@ -260,10 +260,10 @@ describe('a Google Calendar invite mailed to the agent', () => {
 
   it('is not joined once its cancellation came as automatic mail, which starts no turn, known or not', async () => {
     const { daemon, d, clock, wakes, dispatches, store } = await boot()
-    const cancellation = () => {
+    const cancellation = (method = 'METHOD:CANCEL') => {
       const sent = delivery()
       const { email } = sent.payload.adapterExt
-      const text = GOOGLE_INVITE.replace('METHOD:REQUEST', 'METHOD:CANCEL').replace('SEQUENCE:0', 'SEQUENCE:1')
+      const text = GOOGLE_INVITE.replace('METHOD:REQUEST', method).replace('SEQUENCE:0', 'SEQUENCE:1')
       const messageId = 'calendar-cancel@google.example.test'
       const ext = { ...email, messageId, automatic: true as const, calendar: { method: 'CANCEL', text } }
       const msgId = `email:${ADDRESS}:${messageId}`
@@ -274,6 +274,9 @@ describe('a Google Calendar invite mailed to the agent', () => {
     const admitted = { msgId: cancellation().msgId, accepted: true, routeAdmission: 'admitted' }
     expect(await im(daemon, cancellation())).toEqual(admitted)
     expect(recorded).not.toHaveBeenCalled()
+    // A folded line hides the calendar's REQUEST from the first check; the scheduler still refuses it.
+    expect(await im(daemon, cancellation('METHOD\r\n :REQUEST'))).toEqual(admitted)
+    expect(await store.meetingInvites.get(AGENT, UID)).toBeUndefined()
     await im(daemon, delivery())
     expect(await im(daemon, cancellation())).toEqual(admitted)
     expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('cancelled')

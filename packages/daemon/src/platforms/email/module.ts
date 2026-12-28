@@ -39,6 +39,8 @@ export interface EmailInvite {
   integrationId: string
   message: NormalizedMessage
   calendar: WireEmailCalendar
+  /** An automatic mail: the calendar may cancel an event, never schedule one. */
+  cancelOnly?: boolean | undefined
   /** The member who sent it as a console user; null for someone outside the organization. */
   requester: ReadAsker | null
   requesterName?: string | undefined
@@ -283,6 +285,7 @@ async function settleAutomatic(
       integrationId: msg.integrationId,
       message,
       calendar,
+      cancelOnly: true,
       requester: member ? { kind: 'console', userId: member } : null,
       requesterName: member ? ext.from.name : undefined
     })

@@ -21685,6 +21685,7 @@ export class Daemon {
     return await this.meetingInvites.receive({
       agentId: mail.agentId,
       calendar: mail.calendar,
+      cancelOnly: mail.cancelOnly,
       requester: mail.requester,
       requesterName: mail.requesterName,
       conversation: {

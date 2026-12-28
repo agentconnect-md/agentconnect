@@ -127,6 +127,8 @@ describe('automatic mail (§4 step 1)', () => {
     expect(emailCancelsEvent({ method: 'cancel', text: text('') })).toBe(true)
     // The reader schedules by the calendar's own line, so the part's parameter does not outvote it.
     expect(emailCancelsEvent({ method: 'CANCEL', text: text('METHOD:REQUEST\r\n') })).toBe(false)
+    expect(emailCancelsEvent({ method: 'CANCEL', text: text('METHOD;X-NOTE=1:REQUEST\r\n') })).toBe(false)
+    expect(emailCancelsEvent({ text: text('METHOD;X-NOTE=1:CANCEL\r\n') })).toBe(true)
     expect(emailCancelsEvent({ method: 'REPLY', text: text('') })).toBe(false)
     expect(emailCancelsEvent({ method: 'CANCEL' })).toBe(false)
     expect(emailCancelsEvent(undefined)).toBe(false)
