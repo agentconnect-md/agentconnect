@@ -387,8 +387,11 @@ daemon builds that list from what the caller wrote in the conversation the op ar
   caches it or writes it, and it is not returned to the browser.
 
 The numbers and the rule for a term are the daemon's and no part of the wire contract.
-They are untried: §10.4 ran glossaries written by hand, not one taken from a person's messages,
-and §8.1 measures this one before phase 1 ships it.
+§10.7 measured them. As written here the glossary repaired none of the terms it held and
+cost a few that were right, so by the rule of §8.1 phase 1 ships without it and Q6 is open
+again (§9). This section stands as the design Q6 first chose. Until Q6 is answered, the
+glossary's parts of §8.2 and §8.3 are not built, and the notice of §1 and §7 says nothing
+of terms.
 
 The source is the caller's own messages for a reason. The notice of §7 reaches the speaker
 and no one else, so the words that leave are the words of the person who saw it; nothing
@@ -688,7 +691,8 @@ changes the relay's one waiting `callId` and the daemon's one call per user (§4
 which is the contract, so it has to be known here, before phase 1 ships it. If the
 glossary replaces right words about as often as it repairs wrong ones, phase 1 ships
 without it and Q6 is asked again; it is no part of the contract, so leaving it out changes
-nothing else, the notice's wording apart.
+nothing else, the notice's wording apart. §10.7 ran it and that is the outcome: it
+repaired nothing it held and cost eight words that were right.
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
@@ -954,12 +958,13 @@ much dictation ran. A count per organization that carries no content — calls, 
 outcome — is the telemetry the speech design already expects of a speech provider. It is
 not in the first release; it is the first thing to add if Q4 gets a reason.
 
-**Q6. A glossary in the transcription prompt — answered: the daemon builds one from the
-speaker's own messages in the conversation.** Decided by the product owner on 2026-12-25,
-in two steps the same day: first the conversation as the source, then, after review, the
-speaker's own messages alone. The runs of §10 put the errors that remain on technical
-terms, and §10.4 shows a short glossary repairing the commonest of them and a long one
-adding an error of its own. §5.1 is the design. What was weighed:
+**Q6. A glossary in the transcription prompt — answered, then reopened by its measurement:
+the daemon was to build one from the speaker's own messages in the conversation.** Decided
+by the product owner on 2026-12-25, in two steps the same day: first the conversation as
+the source, then, after review, the speaker's own messages alone. The runs of §10 put the
+errors that remain on technical terms, and §10.4 shows a short glossary repairing the
+commonest of them and a long one adding an error of its own. §5.1 is the design. What was
+weighed:
 
 - **Where the terms come from.** The names of agents and repositories, which the daemon
   already has, are not the words that went wrong; those were the vocabulary of the user's
@@ -985,11 +990,13 @@ adding an error of its own. §5.1 is the design. What was weighed:
   daemon ignores it. If it comes to that, the field is a bounded list of terms that the
   daemon formats into the prompt, not free text.
 
-What stays open is whether it works. §10.4 ran glossaries written by hand; one taken from
-a person's messages can hold the look-alike that §10.4 saw replace a right word, may miss
-the terms that person only ever spoke, and its rule for a term gives an English
-conversation little (§5.1). §8.1 measures it, and phase 1
-ships without it if it does not repair more than it breaks.
+What stayed open was whether it works, and §10.7 measured it. As §5.1 writes it, the
+glossary repaired none of the terms it held and cost eight that were right, so phase 1
+ships without it (§8.1) and this question is open again. What the run points at, for the
+next answer: a list of six terms did what a list of twenty did not, the rule that a word
+counts once it has appeared in two messages was the one prompt that came out ahead of no
+prompt, and the term that most needed repair was one the speaker had never typed. An
+English conversation is still untried.
 
 ## 10. Alternatives considered
 
@@ -1285,7 +1292,7 @@ What they did not show:
 - The calls went straight to the provider. The relay and the daemon were not on the path.
 - The usage each call reported was not captured here. §10.6 has it.
 - A cut at fifteen seconds was not run; the cut every three seconds stands in for it.
-- The mobile browsers of §8.1 and the glossary of §5.1.
+- The mobile browsers of §8.1. The glossary is measured in §10.7.
 
 The values of §6.2 stand at 600 milliseconds and 1.5 seconds. A pause of one second and a
 minimum of three were tried in their place and set aside on these numbers: the queue had
@@ -1361,9 +1368,81 @@ What they did not show:
   right is not counted in a segment's favour.
 - The segments cut again were encoded by another encoder than the browser's.
 - The glossary of §5.1. The words that went wrong are the kind it would hold, product
-  names above all, but only where the speaker had typed them.
+  names above all, but only where the speaker had typed them. §10.7 measures it.
 
 The values of §6.2 stand, now on a second ground: in fluent speech the longer pause sends
 more segments into the forced cut. What a cut at a pause costs in words is the price D3
 named for option (b), and it has no remedy here. The check stays the one of §1: the user
 reads the text before it is sent.
+
+### 10.7 The glossary of §5.1, measured
+
+A script applied §5.1 as written to three real conversations of this project, each
+Mandarin with English terms, and took four prompts from each: none, the speaker's own
+messages, the same with a word counting only once it had appeared in two messages, and
+the whole conversation with the agent's replies. Nothing was picked by hand. The script's
+own check plants a provider key, a signed token, a short password after `password=`, a
+masked placeholder, an email address, a URL, a host name, an IP address and a path, bare
+and in a code span, in a Mandarin and a Latin-script message, and none reached a prompt.
+
+For each conversation one speaker read five sentences that belong to it into a microphone,
+in desktop Chrome, cut at the values of §6.2. The sentences were written for the run and
+hold 62 English terms between them: terms the speaker had typed, terms only the agent had
+written, and words that resemble a glossary term without being it. Every segment went to
+the file endpoint under each prompt, six times for two of the conversations and three for
+the third, 300 terms to get right under each prompt.
+
+| Prompt               | Its terms  | Terms right, of 300 | Against no prompt |
+| -------------------- | ---------- | ------------------- | ----------------- |
+| None                 | 0          | 248                 |                   |
+| Own messages, §5.1   | 7, 20, 20  | 240                 | 8 fewer           |
+| Own, in two messages | 1, 6, 10   | 252                 | 4 more            |
+| Whole conversation   | 20, 20, 20 | 248                 | the same          |
+
+What the run showed:
+
+- **The glossary of §5.1 repaired nothing it held.** Five terms came back wrong with no
+  prompt and were in the own-messages glossary: `json-render`, `daemon`, `theme`,
+  `renewal` and a plural. Over 27 sendings not one came back right with that glossary.
+- **It cost words that were right.** With the own-messages glossary `Vite` came back as
+  `Vit` in six sendings of six, where four of six were right without it; a product name
+  came back as another twice, against once without it; and a term the glossary itself
+  held, a hyphenated name ending in "card", lost its last word to Mandarin in three of
+  six. The whole-conversation glossary turned `gpt-transcribe` into "GPT Transcript" in
+  five of six.
+- **The short glossary did what the long one did not.** With six terms in place of
+  twenty, `json-render` came back right in five of six. The twenty-term glossary holds
+  `json-render` first and `json` tenth, and returned `jsonl`: the mechanical rule puts a
+  term and its look-alike into the same list.
+- **A term is repaired where it is in the glossary, and the speaker's messages often do
+  not hold it.** `pnpm` came back as `npm` in all but one of the 18 sendings without the
+  whole-conversation glossary, the only one that holds it, and right in five of six with
+  it.
+  The speaker had never typed it. This is the cost Q6 named, on the term §10.3 and §10.4
+  could not repair.
+- **Ordinary words get in.** In a message that holds Mandarin every Latin word counts,
+  so the glossaries held `the`, `for`, `is`, `a`, `first`, `change` and the single
+  letters `A` and `B`. No harm from them showed here; they take places in a list of
+  twenty.
+- **The two-message rule cuts deep.** It left 1, 6 and 10 terms of 7, 20 and 20.
+- **A word that resembles a glossary term was left alone.** `webhook` beside a glossary
+  holding `webchat`, `npm` beside `pnpm`, a plural beside its singular: none was replaced.
+  The replacement §10.4 saw did not recur. What changed were words with no likeness to
+  any term. Three other such words came back wrong under every prompt, the empty one
+  included.
+- **A call took no longer.** About a second on average under every prompt.
+
+What it did not show:
+
+- One speaker reading sentences written for the run, and three conversations of one
+  project. No conversation in English alone was to be had, so the half of §8.1 that asks
+  for one is not done.
+- The counting is strict: a plural for a singular and one spelling for another count as
+  wrong, under every prompt alike.
+- Three or six sendings a case. The same segment under the same prompt came back
+  differently from one sending to the next, so a difference of a few is not a rate.
+- A glossary shorter than six terms or longer than twenty, and any other wording of the
+  prompt.
+
+By the rule §8.1 set before the run, phase 1 ships without the glossary: as §5.1 writes
+it, it repaired nothing and cost eight. Q6 is open again (§9).
