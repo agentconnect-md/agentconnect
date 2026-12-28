@@ -1,6 +1,6 @@
 // Recurring invites (google-meeting-service.md §13): invited once, joined at every occurrence, and not at one that was cancelled.
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReadAsker } from '../src/assistant/place-access.js'
 import {
   INVITE_JOIN_LEAD_MS,
@@ -111,7 +111,7 @@ async function harness(
     now?: number
     join?: (req: ServiceJoin) => InviteServiceJoin | Promise<InviteServiceJoin>
     mayRun?: () => boolean
-    isMember?: (requester: ReadAsker) => boolean
+    isMember?: (requester: ReadAsker) => boolean | Promise<boolean>
     isMemberAddress?: () => boolean
   } = {}
 ) {
@@ -121,6 +121,8 @@ async function harness(
   const joins: (ServiceJoin & { at: number })[] = []
   const notices: { invite: MeetingInviteRow; text: string }[] = []
   const state = { meetings: true }
+  const timers: (() => void)[] = []
+  const hooks: { onNotice?: () => Promise<void> } = {}
   const scheduler = new MeetingInviteScheduler({
     invites: () => store.meetingInvites,
     series: () => store.meetingSeries,
@@ -146,10 +148,11 @@ async function harness(
     sessionId: async () => 'session-1',
     notify: async (invite, text) => {
       notices.push({ invite, text })
+      await hooks.onNotice?.()
       return true
     },
     now: () => clock.now,
-    setTimer: () => ({}),
+    setTimer: (fn) => timers.push(fn),
     clearTimer: () => undefined,
     log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
   })
@@ -168,19 +171,20 @@ async function harness(
     await scheduler.sweep()
   }
   const receive = async (text: string, over?: Partial<InviteMail>) => await scheduler.receive(mail(text, over))
-  return {
+  return Object.assign(hooks, {
     scheduler,
     store,
     clock,
     joins,
     notices,
     state,
+    timers,
     runTo,
     receive,
     /** The starts joined, taken from the minute each join was asked for. */
     starts: () => joins.map((join) => join.at + INVITE_JOIN_LEAD_MS),
     rows: async () => await store.meetingInvites.ofAgent(AGENT)
-  }
+  })
 }
 
 describe('a series', () => {
@@ -243,6 +247,31 @@ describe('a series', () => {
     await next.runTo(SECOND)
     expect(next.starts()).toEqual([SECOND])
   })
+
+  it.each([
+    ['single invite', request({ rule: null }), [FIRST]],
+    ['series', request(), [FIRST, SECOND]]
+  ])(
+    'is joined, a %s too, by a pool member that started with nothing scheduled and took the agent over',
+    async (_what, text, expected) => {
+      const store = await openTestStore()
+      let holder = 'first'
+      const first = await harness({ store, mayRun: () => holder === 'first' })
+      const second = await harness({ store, mayRun: () => holder === 'second' })
+      second.scheduler.start()
+      await expect.poll(() => second.timers.length).toBe(1)
+      await first.receive(text)
+      first.scheduler.stop()
+      holder = 'second'
+      for (const start of expected) {
+        second.clock.now = start - INVITE_JOIN_LEAD_MS
+        second.timers.shift()!()
+        await expect.poll(() => second.timers.length).toBe(1)
+      }
+      expect(second.starts()).toEqual(expected)
+      expect(first.joins).toEqual([])
+    }
+  )
 
   it('passes over what was missed while no daemon ran, and waits while another one holds the agent', async () => {
     let mine = false
@@ -413,6 +442,25 @@ describe('one occurrence', () => {
     await sweep
     const { requester, conversation, sessionKey } = bobs
     expect(await h.rows()).toMatchObject([{ state: 'joined', requester, conversation, sessionKey }])
+  })
+
+  it('stays the person’s it was joined for when the join ends while another member’s invitation is written', async () => {
+    const h = await harness({ join: () => ({ kind: 'retry', message: 'the service is busy' }) })
+    const over = { requester: BOB, requesterName: 'Bob' }
+    const bobs = mail(request({ id: '20270105T090000', sequence: 1, stamp: '20270102T100000Z' }), over)
+    await h.scheduler.receive(bobs)
+    await h.runTo(FIRST - INVITE_JOIN_LEAD_MS)
+    const { meetingInvites } = h.store
+    const describe = meetingInvites.describe.bind(meetingInvites)
+    vi.spyOn(meetingInvites, 'describe').mockImplementationOnce(async (row, was) => {
+      await meetingInvites.settle((await h.rows())[0]!, 'joined', 'meeting-1', h.clock.now)
+      return await describe(row, was)
+    })
+    await h.receive(request())
+    const { requester, conversation, sessionKey } = bobs
+    expect(await h.rows()).toMatchObject([
+      { state: 'joined', meetingId: 'meeting-1', requester, conversation, sessionKey }
+    ])
   })
 
   it('cancelled within its last minute, while the join waits for an answer, is not joined', async () => {
@@ -634,17 +682,112 @@ describe('an event that starts or stops to repeat', () => {
 })
 
 describe('the checks of every occurrence', () => {
-  it('refuse it with a notice of its own while the inviting person is no member, and join once they are', async () => {
-    let member = false
-    const h = await harness({ isMember: () => member })
+  it('tell once that the inviting person has left and end the series, until a member invites the agent again', async () => {
+    let left = false
+    const h = await harness({ isMember: (requester) => !left || requester.userId !== ALICE.userId })
+    await h.receive(request())
+    await h.receive(request({ id: '20270119T090000', start: '20270119T100000', sequence: 1 }))
+    await h.runTo(FIRST)
+    left = true
+    await h.runTo(FOURTH)
+    expect(h.starts()).toEqual([FIRST])
+    expect(h.notices.map(({ invite }) => [invite.startAt, invite.requester])).toEqual([[SECOND, ALICE]])
+    expect(h.notices[0]!.text).toContain('until a member of the organization invites it again')
+    // Whoever left does not start it again, also with a newer mail.
+    await h.receive(request({ sequence: 5 }), { requester: null })
+    expect(await h.receive(request(), { requester: BOB, requesterName: 'Bob' })).toBe('consumed')
+    await h.runTo(FOURTH + 7 * DAY)
+    expect(h.joins.slice(1).map((join) => join.requester)).toEqual([BOB, BOB])
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('let a member’s invitation take the refused occurrence itself over while it runs', async () => {
+    const h = await harness({ isMember: (requester) => requester.userId !== ALICE.userId })
+    await h.receive(request())
+    await h.runTo(FIRST)
+    await h.receive(request(), { requester: BOB })
+    await h.runTo(FIRST + 60_000)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB])
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('keep a member’s invitation that comes while the refusal is told', async () => {
+    const h = await harness({ isMember: (requester) => requester.userId !== ALICE.userId })
+    await h.receive(request())
+    h.onNotice = async () => void (await h.receive(request(), { requester: BOB }))
+    await h.runTo(FIRST)
+    await h.runTo(SECOND)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB, BOB])
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('refuse nothing that a member took over while the member question was asked', async () => {
+    let asked = false
+    const h: Awaited<ReturnType<typeof harness>> = await harness({
+      isMember: async (requester) => {
+        if (requester.userId !== ALICE.userId) return true
+        if (!asked && h.clock.now >= FIRST - INVITE_JOIN_LEAD_MS) {
+          asked = true
+          await h.receive(request(), { requester: BOB })
+        }
+        return false
+      }
+    })
+    await h.receive(request())
+    await h.runTo(FIRST)
+    await h.runTo(SECOND)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB, BOB])
+    expect(h.notices).toEqual([])
+  })
+
+  it('take a member’s invitation in the place of one whose sender has left, and defer it while nobody can say', async () => {
+    let left: boolean | undefined = false
+    const h = await harness({
+      isMember: (requester) => {
+        if (left === undefined) throw new Error('the member question could not be asked')
+        return !left || requester.userId !== ALICE.userId
+      }
+    })
+    await h.receive(request())
+    left = undefined
+    await expect(h.receive(request({ sequence: 1 }), { requester: BOB })).rejects.toThrow('could not be asked')
+    left = true
+    await h.receive(request({ sequence: 1 }), { requester: BOB })
+    await h.runTo(FIRST)
+    expect(h.joins.map((join) => join.requester)).toEqual([BOB])
+    expect(h.notices).toEqual([])
+  })
+
+  it.each([
+    ['starts to repeat', request({ rule: null }), request({ sequence: 1 })],
+    ['no longer repeats', request(), request({ rule: null, sequence: 1 })]
+  ])('keep who invited first when a mail about an event that %s was deferred', async (_what, first, then) => {
+    let answers = true
+    const h = await harness({
+      isMember: () => {
+        if (!answers) throw new Error('the member question could not be asked')
+        return true
+      }
+    })
+    const alices = mail(first)
+    await h.scheduler.receive(alices)
+    const kept = async () => [await h.rows(), await h.store.meetingSeries.entries(AGENT, UID)]
+    const before = await kept()
+    answers = false
+    await expect(h.receive(then, { requester: BOB })).rejects.toThrow('could not be asked')
+    expect(await kept()).toEqual(before)
+    answers = true
+    await h.receive(then, { requester: BOB })
+    await h.runTo(FIRST)
+    expect(h.joins.map((join) => join.requester)).toEqual([ALICE])
+  })
+
+  it('refuse every occurrence with a notice of its own for any other reason', async () => {
+    const h = await harness({ join: () => ({ kind: 'refused', message: 'the organization is out of credits.' }) })
     await h.receive(request())
     await h.runTo(SECOND)
-    expect(h.joins).toEqual([])
     expect(h.notices.map(({ invite }) => invite.startAt)).toEqual([FIRST, SECOND])
     expect(new Set(h.notices.map(({ invite }) => invite.uid)).size).toBe(2)
-    member = true
-    await h.runTo(THIRD)
-    expect(h.starts()).toEqual([THIRD])
   })
 
   it('pass over it while Meetings are off, and ask anew whose meeting it is', async () => {
@@ -675,6 +818,39 @@ describe('the checks of every occurrence', () => {
       [CODE, ALICE],
       [CODE, ALICE]
     ])
+  })
+})
+
+describe('a mail from outside the organization', () => {
+  it('cancels neither a member’s series nor one occurrence of it', async () => {
+    const h = await harness()
+    await h.receive(request())
+    const cancels = [
+      cancel({ sequence: 5 }),
+      cancel({ id: '20270105T090000', sequence: 5 }),
+      cancel({ rule: null, sequence: 5 })
+    ]
+    for (const text of cancels) expect(await h.receive(text, { requester: null })).toBe('consumed')
+    await h.runTo(SECOND)
+    expect(h.starts()).toEqual([FIRST, SECOND])
+  })
+
+  it('does not hold back a member’s later series by a cancellation that came first', async () => {
+    const h = await harness()
+    for (const over of [{}, { id: '20270105T090000' }, { rule: null }])
+      await h.receive(cancel({ sequence: 5, ...over }), { requester: null })
+    await h.receive(request())
+    await h.runTo(SECOND)
+    expect(h.starts()).toEqual([FIRST, SECOND])
+  })
+
+  it('gives way to a member’s series with a lower sequence', async () => {
+    const h = await harness()
+    await h.receive(request({ sequence: 5, code: 'xyz-abcd-efg' }), { requester: null })
+    await h.receive(request())
+    await h.runTo(FIRST)
+    expect(h.joins.map((join) => [join.url.slice(-12), join.requester])).toEqual([[CODE, ALICE]])
+    expect(h.notices).toEqual([])
   })
 })
 

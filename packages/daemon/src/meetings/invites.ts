@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { meetUrl, type AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../assistant/place-access.js'
 import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from '../store/meeting-invites.js'
-import type { MeetingSeries } from '../store/meeting-series.js'
+import type { MeetingSeries, MeetingSeriesEntry } from '../store/meeting-series.js'
 import { readMeetingInvite, type InviteReading, type MeetingInvite } from './ics.js'
 import { readableRecurrence } from './recurrence.js'
 import {
@@ -11,6 +11,7 @@ import {
   inviterOf,
   occurrenceKey,
   occurrenceOf,
+  seriesOf,
   SeriesPlan,
   supersedes,
   type SeriesOccurrence
@@ -98,6 +99,9 @@ export interface MeetingInvitesDeps {
 const INVITE_MEMBERS_ONLY =
   'the invite came from someone outside the organization, and a meeting is joined only at a member’s request.'
 
+const INVITE_SERIES_ENDED =
+  'it goes to no later meeting of this recurring event either, until a member of the organization invites it again.'
+
 /** The system turn an invite's refused join sends its conversation. */
 export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): string {
   const what = invite.title
@@ -109,7 +113,10 @@ export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): 
   ].join('\n')
 }
 
-const theirs = ({ conversation, sessionKey }: InviteMail | MeetingInviteRow) => ({ conversation, sessionKey })
+const theirs = ({ conversation, sessionKey }: InviteMail | MeetingInviteRow | MeetingSeriesEntry) => ({
+  conversation,
+  sessionKey
+})
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -144,11 +151,46 @@ export class MeetingInviteScheduler {
     return await this.oneAtATime(() => this.take(mail, read))
   }
 
+  // Only the mail of somebody who is a member now may change or cancel an invite; an unanswered member question defers the mail before this.
   private async take(
     mail: InviteMail,
     read: Exclude<InviteReading, { kind: 'none' }>
   ): Promise<'consumed' | 'ordinary'> {
-    return read.kind === 'series' ? await this.receiveSeries(mail, read) : await this.receiveSingle(mail, read.invite)
+    const { agentId } = mail
+    const [uid, method] = read.kind === 'series' ? [read.uid, read.method] : [read.invite.uid, read.invite.method]
+    const entries = await this.deps.series().entries(agentId, uid)
+    const receive = async (gone = new Set<string>()) =>
+      read.kind === 'series'
+        ? await this.receiveSeries(mail, read, gone)
+        : await this.receiveSingle(
+            mail,
+            read.invite,
+            gone,
+            entries.find((entry) => entry.event.occurrence === null)
+          )
+    if (method !== 'REQUEST' && method !== 'CANCEL') return await receive()
+    const rows = (await this.deps.invites().ofAgent(agentId)).filter(
+      (row) => row.uid === uid || occurrenceOf(uid, row.uid) !== undefined
+    )
+    if (!mail.requester) {
+      if (entries.length > 0 || rows.length > 0) {
+        this.deps.log.info(`meetings: a calendar mail to ${agentId} from no member left a stored invite as it is`)
+        return 'consumed'
+      }
+      // Nor is its cancellation kept for an invitation still to come.
+      if (method === 'CANCEL')
+        return read.kind === 'series' && read.events.some((event) => event.code) ? 'consumed' : 'ordinary'
+      return await receive()
+    }
+    // Asked before anything is written, so a mail that is deferred finds everything as it was.
+    const gone = method === 'REQUEST' ? await this.gone(mail, [...entries, ...rows]) : undefined
+    // A member's mail takes the place of what somebody else sent, whatever its sequence.
+    const others = entries.filter((entry) => !entry.requester)
+    const otherRows = rows.filter((row) => !row.requester && !row.meetingId)
+    for (const entry of others) await this.deps.series().delete(entry)
+    for (const row of otherRows) await this.deps.invites().delete(agentId, row.uid)
+    const handled = await receive(gone)
+    return method === 'CANCEL' && others.length + otherRows.length > 0 ? 'consumed' : handled
   }
 
   // A mail and the sweep both read and then write what is kept of a series, so they take turns; a join runs outside of it.
@@ -158,7 +200,24 @@ export class MeetingInviteScheduler {
     return await run
   }
 
-  private async receiveSingle(mail: InviteMail, invite: MeetingInvite): Promise<'consumed' | 'ordinary'> {
+  // The people a stored invite is for who are no member now: a member's invitation takes their place. An unanswered question defers the mail.
+  private async gone(mail: InviteMail, stored: readonly { requester: ReadAsker | null }[]): Promise<Set<string>> {
+    const others = new Map(
+      stored.flatMap(({ requester }) =>
+        requester && requester.userId !== mail.requester?.userId ? [[requester.userId, requester] as const] : []
+      )
+    )
+    const gone = new Set<string>()
+    for (const [userId, requester] of others) if (!(await this.deps.isMember(mail.agentId, requester))) gone.add(userId)
+    return gone
+  }
+
+  private async receiveSingle(
+    mail: InviteMail,
+    invite: MeetingInvite,
+    gone: ReadonlySet<string>,
+    series: MeetingSeriesEntry | undefined
+  ): Promise<'consumed' | 'ordinary'> {
     const { agentId } = mail
     const invites = this.deps.invites()
     const ofSeries = await this.seriesBecomesSingle(mail, invite)
@@ -185,6 +244,9 @@ export class MeetingInviteScheduler {
       stored.code === invite.code &&
       stored.startAt === invite.start &&
       stored.endAt === invite.end
+    // An event that was a series stays its inviter's, and a meeting that runs the person's it was joined for.
+    const inviter = stored?.requester ? stored : series
+    const first = joined ? stored : gone.has(inviter?.requester?.userId ?? '') ? undefined : inviter
     const row: MeetingInviteRow = {
       agentId,
       uid: invite.uid,
@@ -195,10 +257,10 @@ export class MeetingInviteScheduler {
       organizer: invite.organizer,
       attendees: invite.attendees,
       sequence: invite.sequence,
-      requester: stored?.requester ?? mail.requester,
-      requesterName: stored?.requester ? stored.requesterName : (mail.requesterName ?? null),
+      requester: first?.requester ?? mail.requester,
+      requesterName: first?.requester ? first.requesterName : (mail.requesterName ?? null),
       // What is told goes to the person the meeting is for, also after somebody else moved the event.
-      ...(!stored?.requester || stored.requester.userId === mail.requester?.userId ? theirs(mail) : theirs(stored)),
+      ...(!first?.requester || first.requester.userId === mail.requester?.userId ? theirs(mail) : theirs(first)),
       state: joined ? 'joined' : 'scheduled',
       meetingId: joined ? stored.meetingId : null,
       hosted: await this.hostedBy(agentId, invite),
@@ -229,7 +291,6 @@ export class MeetingInviteScheduler {
     if (invite.method !== 'REQUEST') return undefined
     const series = entries.find((entry) => entry.event.occurrence === null)
     if (series && !supersedes({ ...series.event, ...invite, cancelled: false }, series.event)) return 'consumed'
-    if (!mail.requester && entries.some((entry) => entry.requester)) return 'consumed'
     const invites = this.deps.invites()
     // A newer change of an occurrence stays: the mail that makes the event a series is still to come.
     const kept = entries.filter((entry) => entry !== series && changedAfter(entry.event, invite))
@@ -241,7 +302,7 @@ export class MeetingInviteScheduler {
       if (id === undefined) continue
       if (row.state === 'scheduled' && !keeps.has(id)) await invites.settle(row, 'cancelled', null, this.deps.now())
       if (id === invite.start && row.state === 'joined' && (await invites.rename(agentId, row.uid, uid)))
-        await invites.describe({ ...row, uid, sequence: invite.sequence })
+        await invites.describe({ ...row, uid, sequence: invite.sequence }, row.state)
     }
     return undefined
   }
@@ -249,7 +310,8 @@ export class MeetingInviteScheduler {
   /** A mail about a series, or about occurrences of one: keep what it says, then bring the occurrences due now in line with it. */
   private async receiveSeries(
     mail: InviteMail,
-    read: Pick<Extract<InviteReading, { kind: 'series' }>, 'method' | 'uid' | 'events'>
+    read: Pick<Extract<InviteReading, { kind: 'series' }>, 'method' | 'uid' | 'events'>,
+    gone: ReadonlySet<string> = new Set()
   ): Promise<'consumed' | 'ordinary'> {
     const { agentId } = mail
     const { method, uid, events } = read
@@ -267,8 +329,6 @@ export class MeetingInviteScheduler {
       const before = stored.find((entry) => entry.event.occurrence === event.occurrence)
       if (before && !supersedes(event, before.event)) continue
       const prior = before ?? (event.occurrence === null ? single : undefined)
-      // Somebody outside the organization cannot change what a member's invite joins, the series or one occurrence of it.
-      if (!event.cancelled && prior?.requester && !mail.requester) continue
       if (event.occurrence === null) {
         if (single && event.sequence < single.sequence) continue
         // The first invitation arriving after its own cancellation.
@@ -282,7 +342,12 @@ export class MeetingInviteScheduler {
         agentId,
         uid,
         event,
-        ...inviterOf(prior, { requester, requesterName, conversation, sessionKey }),
+        ...inviterOf(gone.has(prior?.requester?.userId ?? '') ? undefined : prior, {
+          requester,
+          requesterName,
+          conversation,
+          sessionKey
+        }),
         keepUntil:
           event.occurrence === null
             ? now + SERIES_RETENTION_MS
@@ -336,7 +401,12 @@ export class MeetingInviteScheduler {
     const same = row.code === next.code && row.startAt === next.startAt
     // A join that ran stays the person's it ran for, with the mail it answers; one still to come takes both from the calendar.
     const kept = row.state === 'scheduled' ? next : { ...next, ...inviterOf(row, next) }
-    if (same && row.state !== 'cancelled') return await invites.describe(kept)
+    if (same && row.state !== 'cancelled') {
+      if (await invites.describe(kept, row.state)) return
+      // Its join ended between the read and the write.
+      const moved = await invites.get(row.agentId, row.uid)
+      return moved && moved.state !== row.state ? await this.alignRow(moved, wanted, cancelled, now) : undefined
+    }
     // Called off and on again while its meeting runs: the bot is there already.
     if (same && row.meetingId)
       return await invites.put({ ...kept, state: 'joined', meetingId: row.meetingId, hosted: row.hosted })
@@ -471,7 +541,7 @@ export class MeetingInviteScheduler {
     const member = requester ? await this.deps.isMember(agentId, requester).catch(() => undefined) : false
     if (!requester || member === false) {
       this.deps.log.info(`meetings: an invite's join for ${agentId} was refused (members_only)`)
-      return await this.refuse(invite, INVITE_MEMBERS_ONLY)
+      return await this.refuseNoMember(invite)
     }
     if (this.deps.service?.served()) return await this.joinThroughService(invite, requester, this.deps.service)
     // A Control Plane that does not answer now is waited for until the event ends.
@@ -493,9 +563,45 @@ export class MeetingInviteScheduler {
     await this.refuse(invite, result.message)
   }
 
+  // Settled in turn with the mails, so a member's invitation that comes meanwhile is taken either before this or after it.
+  private async refuseNoMember(invite: MeetingInviteRow): Promise<void> {
+    const invites = this.deps.invites()
+    const uid = seriesOf(invite.uid)
+    const refused = await this.oneAtATime(async () => {
+      const row = await invites.get(invite.agentId, invite.uid)
+      if (row?.requester?.userId !== invite.requester?.userId) return false
+      if (!(await invites.settle(invite, 'failed', null, this.deps.now()))) return false
+      if (uid !== undefined) await this.endSeries(invite, uid)
+      return true
+    })
+    if (refused)
+      await this.tell(invite, uid === undefined ? INVITE_MEMBERS_ONLY : `${INVITE_MEMBERS_ONLY} ${INVITE_SERIES_ENDED}`)
+  }
+
+  // Refused because its inviter is no member, a series is over; it belongs to nobody then, so the next mail of a member starts it anew.
+  private async endSeries(refused: MeetingInviteRow, uid: string): Promise<void> {
+    const { agentId } = refused
+    const [series, invites, now] = [this.deps.series(), this.deps.invites(), this.deps.now()]
+    const whose = refused.requester?.userId
+    const entries = await series.entries(agentId, uid)
+    const master = entries.find((entry) => entry.event.occurrence === null)
+    // What another member invited the agent to holds.
+    if (master && master.requester?.userId !== whose) return
+    for (const entry of entries)
+      if (master || entry.requester?.userId === whose)
+        await series.put({ ...entry, requester: null, event: { ...entry.event, cancelled: true }, updatedAt: now })
+    const row = await invites.get(agentId, refused.uid)
+    if (row?.state === 'failed' && row.requester?.userId === whose) await invites.put({ ...row, requester: null })
+    await this.planSeries(agentId, uid)
+    this.deps.log.info(`meetings: a series of ${agentId} ended: its inviter is no member`)
+  }
+
   /** Settle the invite as failed and tell its conversation why, once. */
   private async refuse(invite: MeetingInviteRow, reason: string): Promise<void> {
-    if (!(await this.deps.invites().settle(invite, 'failed', null, this.deps.now()))) return
+    if (await this.deps.invites().settle(invite, 'failed', null, this.deps.now())) await this.tell(invite, reason)
+  }
+
+  private async tell(invite: MeetingInviteRow, reason: string): Promise<void> {
     await this.deps
       .notify(invite, inviteRefusalNotice(invite, reason))
       .catch((error: unknown) =>
@@ -533,15 +639,15 @@ export class MeetingInviteScheduler {
     await this.refuse(invite, result.message)
   }
 
-  // Sleep until the next join is due, at most a minute; with nothing scheduled, until an invite arrives.
+  // Sleep until the next join is due, at most a minute also with nothing scheduled: another pool member may store an invite this one takes over.
   private arm(): void {
     if (this.stopped) return
     void Promise.all([this.deps.invites().nextStart(), this.deps.series().nextStart()])
       .then((starts) => starts.filter((at) => at !== undefined).sort((a, b) => a - b)[0])
       .catch(() => undefined)
       .then((start) => {
-        if (this.stopped || this.timer !== undefined || start === undefined) return
-        const due = start - INVITE_JOIN_LEAD_MS - this.deps.now()
+        if (this.stopped || this.timer !== undefined) return
+        const due = start === undefined ? 0 : start - INVITE_JOIN_LEAD_MS - this.deps.now()
         // A due row still scheduled waits for its agent or the Control Plane, so it is looked at again in a minute.
         const ms = due <= 0 ? INVITE_SWEEP_MAX_MS : Math.max(1_000, Math.min(due, INVITE_SWEEP_MAX_MS))
         this.timer = this.deps.setTimer(() => {

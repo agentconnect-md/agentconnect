@@ -1,5 +1,5 @@
 // Joining from a calendar invite (meeting-notetaker.md §7): request, update, cancel, sequence, the sweep and its restart, and dedup.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMeetingsSpec } from '@agentconnect.md/protocol'
 import type { ReadAsker } from '../src/assistant/place-access.js'
 import {
@@ -110,7 +110,7 @@ async function harness(
     served?: boolean
     mayRun?: boolean
     service?: InviteServicePort
-    isMember?: () => Promise<boolean>
+    isMember?: (requester: ReadAsker) => Promise<boolean>
     isMemberAddress?: (agentId: string, address: string) => Promise<boolean>
   } = {}
 ): Promise<Harness> {
@@ -144,7 +144,7 @@ async function harness(
     agents: () => [{ id: AGENT }],
     mayRun: () => opts.mayRun ?? true,
     orgFor: () => 'org-1',
-    isMember: opts.isMember ?? (async () => true),
+    isMember: async (_agentId, requester) => (await opts.isMember?.(requester)) ?? true,
     isMemberAddress: opts.isMemberAddress ?? (async () => false),
     zoneOf: async () => undefined,
     sessionId: async () => 'session-1',
@@ -206,6 +206,46 @@ describe('receiving an invite', () => {
       await h.scheduler.receive(mail(ics({ method: '' }), { requester: null, calendar: { text: ics({ method: '' }) } }))
     ).toBe('consumed')
     expect((await h.row())?.requester).toBeNull()
+  })
+
+  it('takes a change or a cancellation from a member only, and leaves the stored invite as it is otherwise', async () => {
+    const h = await harness()
+    await h.scheduler.receive(mail(ics()))
+    const stored = await h.row()
+    const link = ics({ sequence: 9 }).replaceAll('abc-defg-hij', 'xyz-abcd-efg')
+    for (const text of [link, ics({ method: 'CANCEL', sequence: 9 })])
+      expect(await h.scheduler.receive(mail(text, { requester: null }))).toBe('consumed')
+    expect(await h.row()).toEqual(stored)
+    expect(await h.scheduler.receive(mail(ics({ method: 'CANCEL', sequence: 1 })))).toBe('consumed')
+    expect((await h.row())?.state).toBe('cancelled')
+  })
+
+  it('is taken over by the member who moves the event once its first sender has left', async () => {
+    const bob = { kind: 'console', userId: 'user-bob' } as const
+    const h = await harness({ isMember: async (requester) => requester.userId === bob.userId })
+    await h.scheduler.receive(mail(ics()))
+    const moved = mail(ics({ sequence: 1, start: START + 60_000 }), { requester: bob, sessionKey: 'another-key' })
+    await h.scheduler.receive(moved)
+    expect(await h.row()).toMatchObject({ requester: bob, sessionKey: 'another-key' })
+  })
+
+  it('keeps no cancellation from outside for an invitation still to come', async () => {
+    const h = await harness()
+    await h.scheduler.receive(mail(ics({ method: 'CANCEL', sequence: 9 }), { requester: null }))
+    expect(await h.scheduler.receive(mail(ics()))).toBe('consumed')
+    expect((await h.row())?.state).toBe('scheduled')
+  })
+
+  it('lets a member’s invite or cancellation replace one from outside, whatever its sequence', async () => {
+    const h = await harness()
+    const outside = async () => await h.scheduler.receive(mail(ics({ sequence: 9 }), { requester: null }))
+    await outside()
+    expect(await h.scheduler.receive(mail(ics({ method: 'CANCEL' })))).toBe('consumed')
+    expect(await h.row()).toBeUndefined()
+    const other = await harness()
+    await other.scheduler.receive(mail(ics({ sequence: 9 }), { requester: null }))
+    await other.scheduler.receive(mail(ics()))
+    expect(await other.row()).toMatchObject({ sequence: 0, requester: mail(ics()).requester })
   })
 
   it('leaves as ordinary mail: no Meet link, ended, the switch off, no Meetings, a stray cancel', async () => {
@@ -314,11 +354,11 @@ describe('the invite sweep', () => {
     await expect.poll(async () => (await h.row())?.state).toBe('joined')
   })
 
-  it('arms for the next join, sleeps at most a minute, and sets no timer with nothing scheduled', async () => {
+  it('arms for the next join, sleeps at most a minute, also with nothing scheduled or an unreadable store', async () => {
     const h = await harness()
     h.scheduler.start()
     await h.scheduler.sweep()
-    expect(h.timers).toEqual([])
+    await expect.poll(() => h.timers.map((timer) => timer.ms)).toEqual([60_000])
     await h.scheduler.receive(mail(ics()))
     await expect.poll(() => h.timers.at(-1)?.ms).toBe(60_000)
     const fire = () => h.timers.splice(-1, 1)[0]!.fn()
@@ -329,7 +369,10 @@ describe('the invite sweep', () => {
     h.clock.now = START - INVITE_JOIN_LEAD_MS
     fire()
     await expect.poll(() => h.joins.length).toBe(1)
-    await expect.poll(() => h.timers.length).toBe(0)
+    await expect.poll(() => h.timers.map((timer) => timer.ms)).toEqual([60_000])
+    vi.spyOn(h.store.meetingInvites, 'nextStart').mockRejectedValue(new Error('store unavailable'))
+    fire()
+    await expect.poll(() => h.timers.map((timer) => timer.ms)).toEqual([60_000])
   })
 
   it('leaves a replacement written while a join runs for its own time', async () => {

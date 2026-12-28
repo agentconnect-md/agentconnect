@@ -135,12 +135,12 @@ export class MeetingInvites {
     return true
   }
 
-  /** Take an update that leaves the meeting and its start as they are, whatever its join came to. */
-  async describe(row: MeetingInviteRow): Promise<void> {
-    await this.db.query(
+  /** Take an update that leaves the meeting and its start as they are, while the join is where it was read; false once it moved on. */
+  async describe(row: MeetingInviteRow, was: MeetingInviteState): Promise<boolean> {
+    const { changes } = await this.db.query(
       `UPDATE meeting_invite SET endAt = ?, title = ?, organizer = ?, attendeesJson = ?, sequence = ?,
          requesterJson = ?, requesterName = ?, conversationJson = ?, sessionKey = ?, updatedAt = ?
-        WHERE agentId = ? AND uid = ?`,
+        WHERE agentId = ? AND uid = ? AND state = ?`,
       [
         row.endAt,
         row.title,
@@ -153,9 +153,11 @@ export class MeetingInvites {
         row.sessionKey,
         row.updatedAt,
         row.agentId,
-        row.uid
+        row.uid,
+        was
       ]
     )
+    return changes > 0
   }
 
   /** Write the event's row whole, replacing the one stored for the same event. */
@@ -253,6 +255,10 @@ export class MeetingInvites {
   /** Invites whose event ended before `before` go (§7 retention). */
   async prune(before: number): Promise<number> {
     return (await this.db.query('DELETE FROM meeting_invite WHERE endAt < ?', [before])).changes
+  }
+
+  async delete(agentId: string, uid: string): Promise<void> {
+    await this.db.query('DELETE FROM meeting_invite WHERE agentId = ? AND uid = ?', [agentId, uid])
   }
 
   async deleteForAgent(agentId: string): Promise<number> {

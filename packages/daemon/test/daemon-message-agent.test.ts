@@ -1588,6 +1588,8 @@ describe('messageAgent: cross-daemon routing (P2, source side)', () => {
   it('re-sends the SAME deliveryId while the relay answers not_ready, then returns the admission (#987)', async () => {
     const root = scaffold([{ id: 'bot-a' }])
     const { daemon, call } = await bootWithDispatchSpy(root)
+    // The invite sweep's own minute timer would be counted with the one under test.
+    ;(daemon as any).meetingInvites.stop()
     const clock = new FakeClock(1_000_000)
     ;(daemon as any).clock = clock
     const sent: any[] = []
@@ -1616,6 +1618,8 @@ describe('messageAgent: cross-daemon routing (P2, source side)', () => {
   it('a not_ready that outlasts the retry window is recorded as the terminal verdict', async () => {
     const root = scaffold([{ id: 'bot-a' }])
     const { daemon, call } = await bootWithDispatchSpy(root)
+    // The invite sweep's own minute timer would be counted with the one under test.
+    ;(daemon as any).meetingInvites.stop()
     const clock = new FakeClock(1_000_000)
     ;(daemon as any).clock = clock
     const sendAgentMsg = vi.fn(async (p: any) => ({ deliveryId: p.deliveryId, delivered: false, reason: 'not_ready' }))

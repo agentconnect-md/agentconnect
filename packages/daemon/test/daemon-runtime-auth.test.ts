@@ -283,6 +283,8 @@ describe('runtime prompt recovery', () => {
       }
     })
     await daemon.start()
+    // The invite sweep's own minute timer would be counted with the one under test.
+    ;(daemon as any).meetingInvites.stop()
     makeRoutable(daemon)
     return { daemon, clock, fakeHost, emitUpdate: (sid: string, update: unknown) => emitUpdate(sid, update) }
   }
