@@ -6,10 +6,12 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui'
 import { Segmented } from '@/components/ui/Segmented'
 import { useMeetingRecording, type RecordingHandle } from '@/components/console/RecordingAudio'
+import { EnlargedLayer, useEnlargedRecording } from '@/components/console/RecordingEnlarged'
 import { RecordingPlayer, SharedScreenFiles } from '@/components/console/RecordingPlayer'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { allSilent, transcribedOnly } from '@/lib/meeting-sound'
 import { recordingSpan } from '@/lib/notes'
+import type { NotesTranscriptRead } from './NotesTranscript'
 
 interface Clip {
   seq: number
@@ -18,15 +20,14 @@ interface Clip {
 }
 
 /** The recording read for one meeting's notes, its players, and the segment one of them plays. */
-export function useNotesRecording(meetingId: string | undefined) {
+export function useNotesRecording(meetingId: string | undefined, transcript: NotesTranscriptRead) {
+  const t = useTranslations('MeetingRecording')
   const read = useMeetingRecording(meetingId)
   const files = read.data?.files
   const [part, setPart] = useState<number>()
   const [clip, setClip] = useState<Clip | null>(null)
   // The part that waits for sound.
   const [loading, setLoading] = useState<number | null>(null)
-  // A shared screen fills the phone.
-  const [full, setFull] = useState(false)
   const players = useRef(new Map<number, RecordingHandle>())
   // The current values for `toggle`, which stays the same so the transcript's rows do not render again.
   const now = useRef({ files, clip })
@@ -38,6 +39,14 @@ export function useNotesRecording(meetingId: string | undefined) {
     for (const [other, player] of players.current) if (other !== next) player.pause()
     setPart(next)
   }, [])
+  const enlarged = useEnlargedRecording({
+    files,
+    title: read.data?.title ?? read.data?.code ?? t('recording'),
+    transcript,
+    player: (part) => players.current.get(part),
+    show
+  })
+  const { close } = enlarged
   const toggle = useCallback(
     (seq: number, startMs: number, endMs: number) => {
       const { files, clip } = now.current
@@ -66,8 +75,8 @@ export function useNotesRecording(meetingId: string | undefined) {
   const forget = useCallback(() => {
     setClip(null)
     setLoading(null)
-    setFull(false)
-  }, [])
+    close()
+  }, [close])
   const status = read.error instanceof ApiError ? read.error.status : read.error ? 0 : undefined
   return useMemo(
     () => ({
@@ -78,14 +87,13 @@ export function useNotesRecording(meetingId: string | undefined) {
       players,
       clip,
       loading,
-      full,
-      setFull,
+      enlarged,
       toggle,
       onSpan,
       onLoading,
       forget
     }),
-    [read, status, part, files, show, clip, loading, full, toggle, onSpan, onLoading, forget]
+    [read, status, part, files, show, clip, loading, enlarged, toggle, onSpan, onLoading, forget]
   )
 }
 
@@ -93,7 +101,7 @@ export type NotesRecordingRead = ReturnType<typeof useNotesRecording>
 
 export function NotesRecording({ recording }: { recording: NotesRecordingRead }) {
   const t = useTranslations('MeetingRecording')
-  const { read, status, part, show, players, setFull, onSpan, onLoading, forget } = recording
+  const { read, status, part, show, players, enlarged, onSpan, onLoading, forget } = recording
   const { data, mutate } = read
   // A phone's other tab takes the players away, and new ones know no paused segment.
   useEffect(() => forget, [forget])
@@ -153,10 +161,11 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
               renew={() => mutate()}
               onSpan={(state) => onSpan(f.part, state)}
               onLoading={(on) => onLoading(f.part, on)}
-              onFull={setFull}
+              enlarged={enlarged}
             />
           </div>
         ))}
+        <EnlargedLayer view={enlarged} />
         <SoundLine files={files} />
         {data.partial ? <Line state="partial">{t('partial')}</Line> : null}
         {screensPartial}

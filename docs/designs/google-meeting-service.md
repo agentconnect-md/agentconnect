@@ -1589,8 +1589,18 @@ screen is above the player, in step with it and without sound of its own.
   are one stretch, and the bar does not tell presenters apart (the owner, 2026-12-28). Where audio was off during a share, the
   thick bar has the dashes of §7.5 inside. A screen reader finds all stretches in a list after the bar.
 - A transcript segment's button plays the sound and the picture together, and stops both at its end.
-- The picture can be enlarged, as the panel is narrow. On a phone it then takes the whole screen, turned on its side
-  while the phone is held upright, with the switch and the bar on top of it until a tap hides them.
+- Every recording can be enlarged, also one with sound alone (the owner, 2026-12-28). The view covers the whole window: the
+  meeting's title, who shares and the buttons at the top, the picture on a dark background, and one row of controls with
+  the bar at the bottom. It plays on without a gap when the view opens or closes.
+  - _The transcript_ is at its right for whoever may read it, and can be closed. The line that is played is marked and kept
+    in view until the reader scrolls by hand; a click on a line, or play, takes that up again. A click on a line goes there,
+    also where audio was off, and to another part of the recording.
+  - _Where nobody shares_ it shows who speaks and what is said. Where the name is not known it shows an icon and the
+    sentence, and without a transcript the icon and the meeting's title.
+  - _Full screen_ is the browser's own, offered where it has one. Escape leaves it first and closes the view after that. While
+    it plays and nothing is touched for 3 seconds, the bars at the top and the bottom hide.
+  - _On a phone_ the view is turned on its side while the phone is held upright, with the controls on top of it until a tap
+    hides them, and has no transcript.
 - The recording page shows the same. The loading, missing, failed and cannot-play states apply to the picture
   and do not stop the sound. Each video can be downloaded, with its sound; without any audio file the videos are listed to download.
 - Every recording has the console's own controls, since the browser's give no place for these stretches: one row with

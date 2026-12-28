@@ -8,7 +8,8 @@ import type { MeetingRecordingDto } from '@/lib/api'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const mocks = vi.hoisted(() => ({
-  fetch: vi.fn(async (): Promise<unknown> => undefined)
+  fetch: vi.fn(async (): Promise<unknown> => undefined),
+  transcript: vi.fn(async (): Promise<unknown> => undefined)
 }))
 
 vi.mock('next/link', () => ({
@@ -21,7 +22,8 @@ vi.mock('@/lib/org-context', () => ({
 vi.mock('@/components/console/Shell', () => ({ useCrumbSlot: () => ({ register: () => undefined }) }))
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  fetchMeetingRecording: mocks.fetch
+  fetchMeetingRecording: mocks.fetch,
+  fetchMeetingTranscript: mocks.transcript
 }))
 
 const { default: MeetingRecordingView, MeetingRecordingBody } = await import('./MeetingRecordingView')
@@ -82,6 +84,29 @@ describe('the recording page', () => {
     expect(host.querySelector('a[download]')!.getAttribute('href')).toBe('https://store.example.test/part-1?sig=1')
     const links = [...host.querySelectorAll('a.lnk')].map((a) => a.getAttribute('href'))
     expect(links).toEqual(['/acme/notes/n1', '/acme/sessions/session-1'])
+  })
+
+  it('enlarges with the transcript for whoever may read the notes, and without one for others', async () => {
+    mocks.transcript.mockResolvedValue({
+      startedAt: '2026-12-21T05:00:00.000Z',
+      segments: [{ startMs: 1_000, endMs: 3_000, speaker: 'Ada', text: 'Welcome.' }]
+    })
+    const show = (more: Partial<MeetingRecordingDto>) =>
+      act(async () =>
+        root.render(<MeetingRecordingBody recording={recording(more)} renewing={false} onExpired={() => {}} />)
+      )
+    const click = (label: string) =>
+      act(async () => [...document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)].at(-1)!.click())
+    await show({})
+    await click('Enlarge')
+    expect(document.querySelector('[role=dialog]')!.textContent).toContain('Weekly sync')
+    expect(document.querySelector('[role=dialog] [data-notes-transcript]')).toBeNull()
+    expect(mocks.transcript).not.toHaveBeenCalled()
+    await click('Close')
+    await show({ meetingId: 'm2', notesArtifactId: 'n1' })
+    await click('Enlarge')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(document.querySelector('[role=dialog] [data-notes-transcript]')!.textContent).toContain('Welcome.')
   })
 
   it('numbers several parts, warns when part is missing, and reads again when a URL lapses', async () => {

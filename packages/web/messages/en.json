@@ -10039,18 +10039,21 @@
     "volume": "Volume",
     "mute": "Mute",
     "unmute": "Unmute",
+    "enlarge": "Enlarge",
+    "fullScreen": "Full screen",
+    "exitFullScreen": "Exit full screen",
+    "openTranscript": "Show transcript",
+    "closeTranscript": "Hide transcript",
     "screens": {
       "title": "Shared screens",
       "of": "{name}'s screen",
       "unnamed": "Shared screen",
       "during": "Shared screen {from} – {to}",
       "choose": "Choose shared screen",
-      "enlarge": "Enlarge",
       "download": "Download video",
       "loading": "Loading…",
       "failed": "Couldn't play the shared screen recording.",
       "partial": "Part of a shared screen recording is missing.",
-      "nobody": "Nobody is sharing a screen at this point.",
       "noSound": "Audio for this meeting is missing. You can still download the shared screen recordings."
     }
   }

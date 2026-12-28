@@ -1,7 +1,7 @@
 'use client'
 
 // A meeting recording's player (google-meeting-service.md §8.4), shared by the recording page and the panel beside the notes: fresh URLs, and one span at a time.
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
@@ -47,6 +47,11 @@ export interface RecordingHandle {
   /** Goes on with a paused span. */
   resumeSpan(): void
   pause(): void
+  /** Goes to a second of this file, out of any span. */
+  seek(to: number, play: boolean): void
+  playing(): boolean
+  /** Asks for a fresh URL after a failure. */
+  retry(): void
 }
 
 /** Says that a player waits for sound, beside its time, so nothing below it moves. */
@@ -75,8 +80,8 @@ export function RecordingAudio({
   onSpan,
   onLoading,
   onElement,
-  bar,
-  download,
+  failed,
+  onFailed,
   label,
   ref
 }: {
@@ -89,14 +94,12 @@ export function RecordingAudio({
   onLoading: (loading: boolean) => void
   /** Takes the audio element, for what follows its position; must not change between renders. */
   onElement?: (audio: HTMLAudioElement | null) => void
-  /** Stands in for the browser's own controls. */
-  bar: ReactNode
-  /** Stays when the file cannot be played, which takes the bar away. */
-  download: ReactNode
+  /** The file cannot be played; the caller says so and offers `retry`. */
+  failed: boolean
+  onFailed: (failed: boolean) => void
   label?: string
   ref?: Ref<RecordingHandle>
 }) {
-  const t = useTranslations('MeetingRecording')
   const audio = useRef<HTMLAudioElement>(null)
   const attach = useCallback(
     (el: HTMLAudioElement | null) => {
@@ -106,7 +109,6 @@ export function RecordingAudio({
     [onElement]
   )
   const [src, setSrc] = useState(url)
-  const [failed, setFailed] = useState(false)
   const latest = useRef(url)
   // Where the next load starts.
   const resume = useRef<{ at: number; play: boolean } | null>(null)
@@ -207,7 +209,19 @@ export function RecordingAudio({
       if (!span.current) return
       stopTimer()
       onSpan?.('paused')
-    }
+    },
+    seek(to, play) {
+      const el = audio.current
+      if (!el) return
+      endSpan()
+      resume.current = el.readyState === 0 ? { at: to, play } : null
+      el.currentTime = to
+      if (play && failed) retry()
+      else if (play) start()
+      refresh()
+    },
+    playing: () => !!audio.current && !audio.current.paused && !audio.current.ended,
+    retry
   }))
 
   const renew = async () => {
@@ -220,85 +234,72 @@ export function RecordingAudio({
       return switchTo(next)
     }
     resume.current = null
-    setFailed(true)
+    onFailed(true)
     endSpan()
     refresh()
   }
   const retry = () => {
-    setFailed(false)
+    onFailed(false)
     void renew()
   }
 
   return (
-    <>
-      <audio
-        ref={attach}
-        className="hidden"
-        // The file's two ends are read ahead, which saves the first play about a quarter of its wait.
-        preload="metadata"
-        aria-label={label}
-        src={src}
-        onPlay={() => {
-          if (own.current) own.current = false
-          else endSpan()
-          refresh()
-        }}
-        onPlaying={refresh}
-        onWaiting={refresh}
-        onSeeking={refresh}
-        onCanPlay={refresh}
-        onPause={(event) => {
-          // A browser pauses a file that failed; its renewal goes on from there.
-          if (event.currentTarget.error) return
-          // Stopped before the file had loaded, by the player's own button too.
-          if (event.currentTarget.paused && resume.current) resume.current.play = false
-          refresh()
-          stopTimer()
-          if (span.current) onSpan?.('paused')
-          if (latest.current !== src) switchTo(latest.current)
-        }}
-        onTimeUpdate={checkSpan}
-        onSeeked={(event) => {
-          if (span.current && event.currentTarget.currentTime < span.current.from - SPAN_SLACK_SEC) endSpan()
-          refresh()
-        }}
-        onEnded={() => {
-          endSpan()
-          refresh()
-        }}
-        onLoadedMetadata={(event) => {
-          renewed.current = false
-          const at = resume.current
+    <audio
+      ref={attach}
+      className="hidden"
+      // The file's two ends are read ahead, which saves the first play about a quarter of its wait.
+      preload="metadata"
+      aria-label={label}
+      src={src}
+      onPlay={() => {
+        if (own.current) own.current = false
+        else endSpan()
+        refresh()
+      }}
+      onPlaying={refresh}
+      onWaiting={refresh}
+      onSeeking={refresh}
+      onCanPlay={refresh}
+      onPause={(event) => {
+        // A browser pauses a file that failed; its renewal goes on from there.
+        if (event.currentTarget.error) return
+        // Stopped before the file had loaded, by the player's own button too.
+        if (event.currentTarget.paused && resume.current) resume.current.play = false
+        refresh()
+        stopTimer()
+        if (span.current) onSpan?.('paused')
+        if (latest.current !== src) switchTo(latest.current)
+      }}
+      onTimeUpdate={checkSpan}
+      onSeeked={(event) => {
+        if (span.current && event.currentTarget.currentTime < span.current.from - SPAN_SLACK_SEC) endSpan()
+        refresh()
+      }}
+      onEnded={() => {
+        endSpan()
+        refresh()
+      }}
+      onLoadedMetadata={(event) => {
+        renewed.current = false
+        const at = resume.current
+        resume.current = null
+        if (!at) return
+        event.currentTarget.currentTime = at.at
+        if (at.play) start()
+      }}
+      onError={() => {
+        // A failed load on an old URL takes the renewed one; on the newest it asks for a fresh read, once.
+        if (renewing.current) return
+        remember()
+        if (latest.current !== src) switchTo(latest.current)
+        else if (!renewed.current) void renew()
+        else {
           resume.current = null
-          if (!at) return
-          event.currentTarget.currentTime = at.at
-          if (at.play) start()
-        }}
-        onError={() => {
-          // A failed load on an old URL takes the renewed one; on the newest it asks for a fresh read, once.
-          if (renewing.current) return
-          remember()
-          if (latest.current !== src) switchTo(latest.current)
-          else if (!renewed.current) void renew()
-          else {
-            resume.current = null
-            setFailed(true)
-            endSpan()
-          }
-          refresh()
-        }}
-      />
-      {failed ? (
-        <div role="alert" className="flex items-center gap-2 font-sans text-[13px] text-(--status-error)">
-          {t('playFailed')}
-          <button type="button" className="lnk text-[13px]" onClick={retry}>
-            {t('retry')}
-          </button>
-          <span className="ml-auto flex-none">{download}</span>
-        </div>
-      ) : (
-        bar
-      )}
-    </>
+          onFailed(true)
+          endSpan()
+        }
+        refresh()
+      }}
+    />
   )
 }

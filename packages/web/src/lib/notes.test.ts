@@ -3,8 +3,10 @@ import type { NotesSourceMessageDto, NotesTranscriptSegmentDto } from '@/lib/api
 import {
   notesFiltersQuery,
   readNotesFilters,
+  recordingPlace,
   recordingSpan,
   saidWhileOff,
+  spokenAt,
   sourceTimeline,
   transcriptFilePage,
   transcriptTimeline
@@ -190,6 +192,24 @@ describe('recordingSpan', () => {
     expect(saidWhileOff(files, 8_000, 11_000)).toBe(false)
     expect(saidWhileOff(files, 65_000, 66_000)).toBe(false)
     expect(saidWhileOff(files, 72_000, 73_000)).toBe(false)
+  })
+
+  it('finds a moment also where audio was off, and none between two parts', () => {
+    expect(recordingPlace([{ ...two[0]!, sound: [] }], 5_000)).toEqual({ part: 1, second: 5 })
+    expect(recordingPlace(two, 65_000)).toBeNull()
+  })
+
+  it('takes the last segment said so far in a part, and no chat message', () => {
+    const said = (seq: number, second: number, more = {}) => ({
+      seq,
+      at: new Date(second * 1000).toISOString(),
+      endAt: new Date(second * 1000 + 500).toISOString(),
+      text: `line ${seq}`,
+      ...more
+    })
+    const segments = [said(1, 10), said(2, 20), said(3, 25, { chat: true }), said(4, 80)]
+    const at = (from: number, now: number) => spokenAt(segments, from * 1000, now * 1000)?.seq
+    expect([at(0, 9), at(0, 10), at(0, 30), at(70, 75), at(70, 90)]).toEqual([undefined, 1, 2, undefined, 4])
   })
 
   it('takes the later part where the first says no end', () => {

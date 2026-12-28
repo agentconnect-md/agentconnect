@@ -57,7 +57,7 @@ function useNotesOrigin(artifact: ArtifactDto) {
   const source = useNotesSource(artifact.id, readable && !!from && !meeting)
   const meetingId = meeting && readable && featureFlagEnabled('meetings') ? from.meetingId : undefined
   const transcript = useNotesTranscript(artifact.id, meetingId)
-  const recording = useNotesRecording(meetingId)
+  const recording = useNotesRecording(meetingId, transcript)
   // Until the final transcript is there; the call itself may be over a little earlier.
   const live = transcript.live !== undefined
   const inCall = live && !transcript.live!.over
@@ -76,8 +76,7 @@ function useNotesOrigin(artifact: ArtifactDto) {
     setView,
     key: meeting ? ('transcript' as const) : ('conversation' as const),
     shown: meeting ? !transcript.hidden || recording.read.data !== undefined : !source.hidden,
-    // A shared screen fills the phone.
-    full: recording.full,
+    enlarged: recording.enlarged.open !== null,
     inCall,
     approvals: inCall ? <MeetingApprovals read={approvals} /> : null,
     pane: meeting ? (
@@ -143,9 +142,9 @@ export function NotesPage({
   const rename = useArtifactRename(artifact)
   const origin = useNotesOrigin(artifact)
   const invitedBy = useInvitedBy(artifact)
-  // While a shared screen fills a phone the page keeps the layout it had, or turning the phone would remove the player.
+  // Under the enlarged recording the page keeps the layout it had, or turning a phone would remove the player.
   const [isMobile, setIsMobile] = useState(narrow)
-  if (!origin.full && isMobile !== narrow) setIsMobile(narrow)
+  if (!origin.enlarged && isMobile !== narrow) setIsMobile(narrow)
   const meeting = artifact.notesSource?.kind === 'meeting'
 
   const notes = (

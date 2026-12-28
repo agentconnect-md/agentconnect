@@ -256,6 +256,7 @@ export function TooltipLayer() {
     >
       {text}
     </div>,
-    document.body
+    // Nothing outside the element in full screen is drawn.
+    document.fullscreenElement ?? document.body
   )
 }
