@@ -120,7 +120,10 @@ function fakeDeps(overrides: {
         listFacets: vi.fn(async () => ({ agents: [], integrations: [], channels: [], triggers: [] }))
       },
       sessionUsage: { get: vi.fn(async () => null) },
-      user: { getOidcSubject: vi.fn(async () => overrides.oidcSubjectOf ?? null) },
+      user: {
+        getOidcSubject: vi.fn(async () => overrides.oidcSubjectOf ?? null),
+        activeMember: vi.fn(async () => null)
+      },
       hook: { getMany: vi.fn(async () => []) },
       integrationChannel: { namesForOrg: vi.fn(async () => []) },
       webchatConversation: {
@@ -276,6 +279,7 @@ describe('session routes × viewer identity', () => {
       bot: { listForOrg: async () => [{ id: 'bot-1', platform: 'slack', teamId: 'T024BE7LD', revokedAt: null }] },
       integration: { listForOrg: async () => [] },
       user: {
+        activeMember: async () => null,
         getOidcSubject: async (userId: string) => (userId === 'u-1' ? 'logto-sub' : null),
         listMembers: async () => [{ userId: 'u-1', email: null, displayName: 'Morgan', role: 'collaborator' }]
       }
@@ -327,6 +331,41 @@ describe('session routes × viewer identity', () => {
     } finally {
       await app.close()
     }
+  })
+
+  it('names the member a session’s trigger names, unless the row has a name of its own', async () => {
+    const named = async (triggeredByName: string | null) => {
+      const mail = {
+        ...slackDmSession(),
+        platform: 'email',
+        channel: 'dm:morgan@corp.example.test',
+        triggeredBy: 'user:u-1',
+        triggeredByName,
+        ownerIdentity: 'user:u-1'
+      }
+      const { deps } = fakeDeps({ session: mail as unknown as ReturnType<typeof slackDmSession> })
+      Object.assign(deps.repos, {
+        bot: { listForOrg: async () => [] },
+        integration: { listForOrg: async () => [] },
+        user: {
+          ...deps.repos.user,
+          activeMember: async (orgId: string, userId: string) =>
+            orgId === ORG_ID && userId === 'u-1' ? { userId, displayName: 'Morgan Example', email: null } : null
+        }
+      })
+      const senderMember = async (_org: string, sender: string) => (sender === 'user:u-1' ? 'u-1' : null)
+      Object.assign(deps, { platforms: { get: (id: string) => (id === 'email' ? { senderMember } : undefined) } })
+      const app = await appAs(deps, { userId: 'u-1' })
+      try {
+        const res = await app.inject({ method: 'GET', url: '/sessions/sess-1' })
+        expect(res.statusCode).toBe(200)
+        return res.json() as { triggeredByName: string | null; triggeredByUserId?: string }
+      } finally {
+        await app.close()
+      }
+    }
+    expect(await named(null)).toMatchObject({ triggeredByName: 'Morgan Example', triggeredByUserId: 'u-1' })
+    expect(await named('Morgan')).toMatchObject({ triggeredByName: 'Morgan', triggeredByUserId: 'u-1' })
   })
 
   it('still 404s that session for a caller whose Slack identity differs', async () => {

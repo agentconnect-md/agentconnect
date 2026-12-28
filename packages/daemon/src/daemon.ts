@@ -444,7 +444,7 @@ import {
   slackTsForWallClock,
   quotedSourceBlock
 } from './session/session-manager.js'
-import { clampRuntimeTitle, isPromptEchoTitle, promptEchoPrefix } from './session/derive-title.js'
+import { clampRuntimeTitle, deriveTitle, isPromptEchoTitle, promptEchoPrefix } from './session/derive-title.js'
 import {
   ThreadContextCoordinator,
   contextUpdateText,
@@ -1606,7 +1606,7 @@ import {
 } from './meetings/service-events.js'
 import { connectComputerMcp } from './computer/data-plane.js'
 import type { MeetingRecord } from './store/meetings.js'
-import type { MeetingInviteConversation, MeetingInviteRow } from './store/meeting-invites.js'
+import type { MeetingInviteRow } from './store/meeting-invites.js'
 import { agentCronToolsFor } from './mcp/ops/agent-crons.js'
 import type { ApprovalCardFacet } from './platforms/approval-card.js'
 import { discordElicitCards } from './platforms/discord/elicit-card.js'
@@ -3264,6 +3264,8 @@ export class Daemon {
   })
   /** Whom a failed meeting's notice speaks for, by its message id: the meeting's requester. */
   private readonly meetingNoticeOpeners = new Map<string, TurnAskers>()
+  /** Sessions a meeting's notice opened, which keep their title until somebody writes there. */
+  private readonly noticeTitled = new Set<string>()
   /** Fill cards waiting for their person (computer-form-fill-and-vault.md §6): memory only, never persisted. */
   private readonly fillCardWaits = new PendingFillCards()
   /** Where each shown Fill card settles: the turn stream it was shown on. */
@@ -15950,7 +15952,7 @@ export class Daemon {
     const deliveryId = `meeting:${record.meetingId}:${kind}`
     const owner = record.requester ? meetingOwnerTrigger(record.requester) : undefined
     const target = { ...record, ...(owner ? { owner } : {}) }
-    return await this.dispatchMeetingTurn(target, deliveryId, text, async () => (await invite())?.conversation)
+    return await this.dispatchMeetingTurn(target, deliveryId, text, invite)
   }
 
   /** Tell an invite's conversation that its join was refused (meeting-notetaker.md §7). */
@@ -15959,7 +15961,7 @@ export class Daemon {
     const deliveryId = `meeting-invite:${id}:${invite.sequence}:refused`
     const owner = invite.requester ? meetingOwnerTrigger(invite.requester) : undefined
     const target = { ...invite, ...(owner ? { owner } : {}) }
-    return await this.dispatchMeetingTurn(target, deliveryId, text, async () => invite.conversation)
+    return await this.dispatchMeetingTurn(target, deliveryId, text, async () => invite)
   }
 
   /** Whether the CP advertises the meeting service (google-meeting-service.md §8.1); the first build's tools stand in otherwise. */
@@ -16120,7 +16122,10 @@ export class Daemon {
       { agentId, sessionKey, requester: console ? null : requester, owner: meetingOwnerTrigger(requester) },
       `meeting-event:${event.ticketId}:${event.seq}`,
       joinFailedText(meetingId, console),
-      async () => (console ? meetingPlaceOf(sessionKey) : invite?.conversation),
+      async () => {
+        const place = console ? meetingPlaceOf(sessionKey) : undefined
+        return place ? { conversation: place, title: null } : invite
+      },
       now?.code
     )
     return told ? 'ok' : 'unavailable'
@@ -16180,12 +16185,12 @@ export class Daemon {
     this.liveNotes.forget(session)
     const { agentId, meetingId, askedBySessionKey: asker, requesterUserId } = session
     if (!asker) return
-    const conversation = (await this.store.meetingInvites.byMeeting(agentId, meetingId))?.conversation
+    const invite = await this.store.meetingInvites.byMeeting(agentId, meetingId)
     const row = await this.store.getSession(asker)
-    const platform = row?.platform ?? conversation?.platform
+    const platform = row?.platform ?? invite?.conversation.platform
     // An invite came by mail, also while its connection is away.
     const mail =
-      conversation !== undefined || (platform && this.answersOnly(agentId, platform, row?.transportScope ?? undefined))
+      invite !== undefined || (platform && this.answersOnly(agentId, platform, row?.transportScope ?? undefined))
     if (!mail) return
     const link = await this.meetingNotesLink(session)
     if (!link) return this.log.info(`meetings: ${meetingId} has no notes, so no mail tells of them`)
@@ -16194,7 +16199,7 @@ export class Daemon {
       { agentId, sessionKey: asker, requester: null, ...(owner ? { owner } : {}) },
       `meeting-notes:${meetingId}`,
       notesFinishedText(meetingId, link),
-      async () => conversation
+      async () => invite
     )
   }
 
@@ -16468,12 +16473,13 @@ export class Daemon {
     target: { agentId: string; sessionKey: string; requester: ReadAsker | null; owner?: string },
     deliveryId: string,
     text: string,
-    conversation: () => Promise<MeetingInviteConversation | undefined>,
+    invite: () => Promise<Pick<MeetingInviteRow, 'conversation' | 'title'> | undefined>,
     code?: string
   ): Promise<boolean> {
     const untold = (why: string) => this.log.info(`meetings: ${deliveryId} of ${target.agentId} was not told: ${why}`)
     const session = await this.store.getSession(target.sessionKey)
-    const asked = await conversation()
+    const from = await invite()
+    const asked = from?.conversation
     const started = session?.agentId === target.agentId ? undefined : asked
     // The session went with retention: there is nothing left to tell.
     if ((!session || session.agentId !== target.agentId) && !started) {
@@ -16523,8 +16529,16 @@ export class Daemon {
             }
           }
         : {}),
-      ...(started ? { opensMeeting: true as const } : {}),
-      ...(started && platform === 'webchat' ? { initialSessionTitle: meetingSessionTitle(code) } : {}),
+      // A console join's conversation is the meeting's own; any other this opens is ordinary, and is named for the event (§14).
+      ...(started && platform === 'webchat'
+        ? { opensMeeting: true as const, initialSessionTitle: meetingSessionTitle(code) }
+        : {}),
+      ...(started && platform !== 'webchat'
+        ? {
+            initialSessionTitle:
+              deriveTitle(from?.title ?? '') ?? deriveTitle(started.subject) ?? meetingSessionTitle(undefined)
+          }
+        : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto'
@@ -21773,7 +21787,8 @@ export class Daemon {
         ...(message.transportScope ? { transportScope: message.transportScope } : {}),
         isDm: message.isDm === true,
         ...(message.isGroupDm ? { isGroupDm: true } : {}),
-        messageId: mail.messageId
+        messageId: mail.messageId,
+        ...(mail.subject.trim() ? { subject: mail.subject.trim() } : {})
       },
       sessionKey: key
     })
@@ -32196,6 +32211,11 @@ export class Daemon {
     if (update?.sessionUpdate === 'session_info_update') {
       const key = p?.plan.sessionKey ?? detachedRec?.key
       if (isCallSessionKey(key) || (key && this.meetingSessions.isMeeting(key))) return
+      // A title made of a meeting's notice would show the system turn's own words.
+      if (key && this.noticeTitled.has(key)) {
+        if (!p || this.activeGateEntries.get(key)?.msg.sender.id === SYSTEM_SENDERS.meeting) return
+        this.noticeTitled.delete(key)
+      }
     }
     // Context-window + cost snapshot (latest-wins). Captured for telemetry only;
     // it's dropped from the channel by the renderer. Handle it even after a turn
@@ -32944,6 +32964,10 @@ export class Daemon {
     const externalSource = directExternalSource ?? inheritedExternalSource
     const launchCorrelationId = this.pendingLaunchCorrelation.get(agentId)
     if (launchCorrelationId) this.pendingLaunchCorrelation.delete(agentId)
+    if (msg.initialSessionTitle && msg.sender.id === SYSTEM_SENDERS.meeting && !msg.opensMeeting) {
+      this.noticeTitled.add(key)
+      if (this.noticeTitled.size > 2_000) this.noticeTitled.delete([...this.noticeTitled][0]!)
+    }
     await this.store.setSessionClassification(key, {
       conversationKind,
       ...(tenantScope ? { tenantScope } : {}),

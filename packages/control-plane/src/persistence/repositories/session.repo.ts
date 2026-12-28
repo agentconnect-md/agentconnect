@@ -418,9 +418,10 @@ function sessionKindSql(kinds: readonly SessionKind[] | undefined, a: Prisma.Sql
   if (!kinds || SESSION_KINDS.every((kind) => kinds.includes(kind))) return null
   const subsession = `${SUBSESSION_COORDINATE_PREFIX}%`
   // A threaded task runs on its platform thread rather than a `subsession:` one; the session that owns it marks it a task.
+  // A meeting's session is a conversation, however it was started (google-meeting-service.md §14).
   const arms: Record<SessionKind, Prisma.Sql> = {
-    conversation: Prisma.sql`((${a}."thread" IS NULL OR ${a}."thread" NOT LIKE ${subsession}) AND ${a}."taskParentSessionId" IS NULL AND ${a}."platform" IS DISTINCT FROM 'dream')`,
-    task: Prisma.sql`(${a}."thread" LIKE ${subsession} OR ${a}."taskParentSessionId" IS NOT NULL)`,
+    conversation: Prisma.sql`((${a}."meeting" OR ((${a}."thread" IS NULL OR ${a}."thread" NOT LIKE ${subsession}) AND ${a}."taskParentSessionId" IS NULL)) AND ${a}."platform" IS DISTINCT FROM 'dream')`,
+    task: Prisma.sql`(NOT ${a}."meeting" AND (${a}."thread" LIKE ${subsession} OR ${a}."taskParentSessionId" IS NOT NULL))`,
     dream: Prisma.sql`${a}."platform" = 'dream'`
   }
   return Prisma.sql`(${Prisma.join(

@@ -456,11 +456,13 @@ describe('handleEventSession', () => {
       }
     })
 
-    it('takes a meeting’s mark from a conversation alone, never from work under one', async () => {
+    it('takes a meeting’s mark also under the conversation that asked for the meeting, and from nothing else there', async () => {
       const opened = await run({ payload: { meeting: true } })
       expect(opened.recordMilestone).toHaveBeenCalledWith(expect.objectContaining({ meeting: true }))
       const under = await run({ payload: { meeting: true, parentSessionId: 'session-parent' } })
-      expect(under.recordMilestone.mock.calls[0]![0]).not.toHaveProperty('meeting')
+      expect(under.recordMilestone).toHaveBeenCalledWith(expect.objectContaining({ meeting: true }))
+      const task = await run({ payload: { parentSessionId: 'session-parent' } })
+      expect(task.recordMilestone.mock.calls[0]![0]).not.toHaveProperty('meeting')
     })
 
     it('keeps a hand-authored schedule’s run org, since there is no schedule here to read an audience from', async () => {
