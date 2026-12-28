@@ -6,7 +6,7 @@ import type { MeetingInviteConversation, MeetingInviteRow, MeetingInvites } from
 import type { MeetingSeries } from '../store/meeting-series.js'
 import { readMeetingInvite, type InviteReading, type MeetingInvite } from './ics.js'
 import { readableRecurrence } from './recurrence.js'
-import { occurrenceKey, occurrenceOf, SeriesPlan, supersedes, type SeriesOccurrence } from './series.js'
+import { changedAfter, occurrenceKey, occurrenceOf, SeriesPlan, supersedes, type SeriesOccurrence } from './series.js'
 import type { MeetingHosted } from '../store/meeting-service.js'
 import type { MeetingAsker } from './service-tools.js'
 import type { MeetingJoinRequest, MeetingJoinResult } from './service.js'
@@ -217,12 +217,15 @@ export class MeetingInviteScheduler {
     if (series && !supersedes({ ...series.event, ...invite, cancelled: false }, series.event)) return 'consumed'
     if (!mail.requester && entries.some((entry) => entry.requester)) return 'consumed'
     const invites = this.deps.invites()
-    await this.deps.series().delete(agentId, uid)
+    // A newer change of an occurrence stays: the mail that makes the event a series is still to come.
+    const kept = entries.filter((entry) => entry !== series && changedAfter(entry.event, invite))
+    for (const entry of entries) if (!kept.includes(entry)) await this.deps.series().delete(entry)
+    const keeps = new Set(kept.map((entry) => entry.event.occurrence))
     // The occurrence at the event's own start is the event from now on, so a meeting joined for it is not joined again.
     for (const row of await invites.ofAgent(agentId)) {
       const id = occurrenceOf(uid, row.uid)
       if (id === undefined) continue
-      if (row.state === 'scheduled') await invites.settle(row, 'cancelled', null, this.deps.now())
+      if (row.state === 'scheduled' && !keeps.has(id)) await invites.settle(row, 'cancelled', null, this.deps.now())
       if (id === invite.start && row.state === 'joined' && (await invites.rename(agentId, row.uid, uid)))
         await invites.describe({ ...row, uid, sequence: invite.sequence })
     }

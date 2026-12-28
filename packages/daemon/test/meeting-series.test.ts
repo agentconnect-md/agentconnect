@@ -498,6 +498,38 @@ describe('an event that starts or stops to repeat', () => {
     expect(h.starts()).toEqual([FIRST, SECOND])
   })
 
+  it.each([
+    [
+      'cancelled',
+      cancel({ id: '20270112T090000', start: '20270112T090000', sequence: 1, stamp: '20270102T100000Z' }),
+      []
+    ],
+    [
+      'moved',
+      request({ id: '20270112T090000', start: '20270112T100000', sequence: 1, stamp: '20270102T100000Z' }),
+      [SECOND + HOUR]
+    ]
+  ])(
+    'keeps an occurrence that was %s when that mail comes first and the single invitation next',
+    async (_what, text, second) => {
+      const h = await harness()
+      await h.receive(text)
+      await h.receive(request({ rule: null }))
+      await h.receive(request({ sequence: 1, stamp: '20270101T110000Z' }))
+      await h.runTo(THIRD)
+      expect(h.starts()).toEqual([FIRST, ...second, THIRD])
+    }
+  )
+
+  it('drops older changes of its occurrences when it becomes a single event again', async () => {
+    const h = await harness()
+    await h.receive(request())
+    await h.receive(request({ id: '20270112T090000', start: '20270113T090000', sequence: 1 }))
+    await h.receive(request({ rule: null, sequence: 2, stamp: '20270103T100000Z' }))
+    await h.runTo(THIRD)
+    expect(h.starts()).toEqual([FIRST])
+  })
+
   it('becomes a single event again without a second join', async () => {
     const h = await harness()
     await h.receive(request())

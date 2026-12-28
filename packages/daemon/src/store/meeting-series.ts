@@ -132,8 +132,12 @@ export class MeetingSeries {
     )
   }
 
-  async delete(agentId: string, uid: string): Promise<void> {
-    await this.db.query('DELETE FROM meeting_series WHERE agentId = ? AND uid = ?', [agentId, uid])
+  async delete({ agentId, uid, event }: MeetingSeriesEntry): Promise<void> {
+    await this.db.query('DELETE FROM meeting_series WHERE agentId = ? AND uid = ? AND occurrence = ?', [
+      agentId,
+      uid,
+      event.occurrence ?? 0
+    ])
   }
 
   async deleteForAgent(agentId: string): Promise<void> {

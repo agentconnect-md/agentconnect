@@ -33,7 +33,7 @@ export function supersedes(event: SeriesEvent, stored: SeriesEvent): boolean {
 }
 
 // Whether the occurrence was changed after the series was; their sequences count apart, so the time of writing decides first.
-function changedAfter(occurrence: SeriesEvent, series: SeriesEvent): boolean {
+export function changedAfter(occurrence: SeriesEvent, series: Pick<SeriesEvent, 'stamp' | 'sequence'>): boolean {
   if (occurrence.stamp !== null && series.stamp !== null) return occurrence.stamp > series.stamp
   return occurrence.sequence > series.sequence
 }
