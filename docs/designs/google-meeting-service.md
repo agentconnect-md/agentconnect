@@ -3686,7 +3686,8 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
    refusal's code, never its message, which may hold a name or the meeting's code. When the event was cancelled while the
    bot waited to be let in, a join that then fails is not told.
 4. **The result.** The meeting session keeps the notes. When they are finished the daemon **replies once on the invite's
-   mail thread**, to the person who sent the invite, with their link. This holds also when the event was cancelled during
+   mail thread**, to the person who sent the invite, with their link. It and a refusal answer the invite's own mail and go to
+   its sender alone, whoever has written on the thread since; a meeting asked for by mail answers that member's latest mail. This holds also when the event was cancelled during
    the meeting, which took place.
    **Never twice:** each such turn leaves a receipt in the daemon's store that outlives it, so an event that comes
    again and a last turn that runs again start no second one; and a turn the daemon started claims its one mail before it is sent, so a

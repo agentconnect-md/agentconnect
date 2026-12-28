@@ -95,6 +95,8 @@ export function inviteRefusalNotice(invite: MeetingInviteRow, message: string): 
   ].join('\n')
 }
 
+const theirs = ({ conversation, sessionKey }: InviteMail | MeetingInviteRow) => ({ conversation, sessionKey })
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** The agent's invites: received from mail, kept durably, and joined by a sweep that survives restarts. */
@@ -153,8 +155,8 @@ export class MeetingInviteScheduler {
       sequence: invite.sequence,
       requester: stored?.requester ?? mail.requester,
       requesterName: stored?.requester ? stored.requesterName : (mail.requesterName ?? null),
-      conversation: mail.conversation,
-      sessionKey: mail.sessionKey,
+      // What is told goes to the person the meeting is for, also after somebody else moved the event.
+      ...(!stored?.requester || stored.requester.userId === mail.requester?.userId ? theirs(mail) : theirs(stored)),
       state: joined ? 'joined' : 'scheduled',
       meetingId: joined ? stored.meetingId : null,
       hosted: await this.hostedBy(agentId, invite),

@@ -237,6 +237,24 @@ describe('receiving an invite', () => {
     expect((await h.row())?.code).toBe('xyz-abcd-efg')
   })
 
+  it('stays in the first sender’s conversation when somebody else moves the event', async () => {
+    const h = await harness()
+    await h.scheduler.receive(mail(ics()))
+    const later = START + 30 * 60_000
+    const elsewhere = {
+      requester: { kind: 'console', userId: 'user-bob' } as const,
+      conversation: { platform: 'email', channel: 'dm:bob@corp.example.test', isDm: true },
+      sessionKey: 'another-key'
+    }
+    await h.scheduler.receive(mail(ics({ sequence: 1, start: later, end: later + 3_600_000 }), elsewhere))
+    expect(await h.row()).toMatchObject({
+      startAt: later,
+      requester: ALICE,
+      conversation: { channel: 'group:m1@corp.example.test' },
+      sessionKey: KEY
+    })
+  })
+
   it('cancels a scheduled join, and a later request schedules it again', async () => {
     const h = await harness()
     await h.scheduler.receive(mail(ics()))

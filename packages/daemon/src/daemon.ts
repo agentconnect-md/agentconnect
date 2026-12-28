@@ -16472,7 +16472,8 @@ export class Daemon {
   ): Promise<boolean> {
     const untold = (why: string) => this.log.info(`meetings: ${deliveryId} of ${target.agentId} was not told: ${why}`)
     const session = await this.store.getSession(target.sessionKey)
-    const started = session?.agentId === target.agentId ? undefined : await conversation()
+    const asked = await conversation()
+    const started = session?.agentId === target.agentId ? undefined : asked
     // The session went with retention: there is nothing left to tell.
     if ((!session || session.agentId !== target.agentId) && !started) {
       untold('its conversation is gone')
@@ -16512,6 +16513,15 @@ export class Daemon {
       text,
       // The invite's sender owns the mail session this may open, as if they had written there first.
       ...(started && originKind === 'chat' && target.owner ? { sessionTriggerId: target.owner } : {}),
+      // Whoever has written there since, the notice is for the person who asked.
+      ...(target.owner || asked?.messageId
+        ? {
+            noticeFor: {
+              ...(asked?.messageId ? { messageId: asked.messageId } : {}),
+              ...(target.owner ? { trigger: target.owner } : {})
+            }
+          }
+        : {}),
       ...(started ? { opensMeeting: true as const } : {}),
       ...(started && platform === 'webchat' ? { initialSessionTitle: meetingSessionTitle(code) } : {}),
       ...(originKind === 'hook' || originKind === 'dream' ? { headless: true } : {}),
@@ -21761,7 +21771,8 @@ export class Daemon {
         ...(message.thread ? { thread: message.thread } : {}),
         ...(message.transportScope ? { transportScope: message.transportScope } : {}),
         isDm: message.isDm === true,
-        ...(message.isGroupDm ? { isGroupDm: true } : {})
+        ...(message.isGroupDm ? { isGroupDm: true } : {}),
+        messageId: mail.messageId
       },
       sessionKey: key
     })

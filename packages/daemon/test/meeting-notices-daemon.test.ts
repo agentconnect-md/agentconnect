@@ -18,6 +18,7 @@ import type { MeetingInviteRow } from '../src/store/meeting-invites.js'
 const AGENT = 'mail-bot'
 const ADDRESS = 'helper@mail.example.test'
 const ALICE = 'alice@corp.example.test'
+const BOB = 'bob@corp.example.test'
 const THREAD = 'calendar-1@corp.example.test'
 const CHANNEL = `dm:${ALICE}`
 const MEETING = '00000000-0000-4000-8000-0000000000b1'
@@ -123,7 +124,7 @@ async function boot(root = scaffold()) {
       if (prop === 'readAccess') return async () => ({ asker: 'linked', visibleSessionIds: [] })
       if (prop === 'emailMembers')
         return async ({ addresses }: { addresses: string[] }) => ({
-          members: addresses.map((address) => ({ address, consoleUserId: 'user-alice' }))
+          members: addresses.map((address) => ({ address, consoleUserId: address === BOB ? 'user-bob' : 'user-alice' }))
         })
       return () => undefined
     }
@@ -340,6 +341,94 @@ describe('the mail an invite’s meeting sends', () => {
     await vi.waitFor(() => expect(next.prompts).toHaveLength(1))
     await settled(next)
     expect(next.mails).toEqual([])
+  })
+})
+
+describe('on a group thread where somebody else wrote last', () => {
+  const GROUP = `group:${THREAD}`
+  const written = async (w: World, from: string, messageId: string) =>
+    await w.d.store.emailMessages.record({
+      address: ADDRESS,
+      messageId,
+      thread: THREAD,
+      conversation: GROUP,
+      direction: 'received',
+      mail: JSON.stringify({
+        from: { address: from },
+        to: [{ address: ADDRESS }],
+        cc: [{ address: from === BOB ? ALICE : BOB }],
+        subject: 'Release planning',
+        messageId,
+        references: [],
+        attachments: [],
+        ticket: TICKET,
+        participants: [from, from === BOB ? ALICE : BOB]
+      }),
+      ts: `17000000${messageId.length}.000100`,
+      createdAt: 1
+    })
+  const scopeOf = (w: World): string => w.d.transportScopeForIntegrationIds(['int-email'])
+  const groupKey = (w: World) => sessionKey('email', GROUP, THREAD, AGENT, scopeOf(w))
+  /** The thread's session, which Bob's mail opened. */
+  const opened = async (w: World) =>
+    await w.d.store.upsertSession({
+      key: groupKey(w),
+      agentId: AGENT,
+      platform: 'email',
+      channel: GROUP,
+      thread: THREAD,
+      transportScope: scopeOf(w),
+      acpSessionId: null,
+      state: 'idle',
+      lastDeliveredTs: null,
+      updatedAt: 1,
+      triggeredBy: 'user:user-bob'
+    })
+
+  it('answers the invitation itself, to its sender alone, with and without a session on the thread', async () => {
+    for (const session of [false, true]) {
+      const w = await boot()
+      await written(w, ALICE, 'invite@corp.example.test')
+      await written(w, BOB, 'later-reply@corp.example.test')
+      if (session) await opened(w)
+      await invited(w, {
+        sessionKey: groupKey(w),
+        conversation: {
+          integrationId: 'int-email',
+          platform: 'email',
+          channel: GROUP,
+          thread: THREAD,
+          transportScope: scopeOf(w),
+          isDm: false,
+          isGroupDm: true,
+          messageId: 'invite@corp.example.test'
+        }
+      })
+      w.d.agents.get(AGENT).meetings = { location: { kind: 'service' }, displayName: 'Notetaker', notes: true }
+      await w.d.meetingInvites.joinOne(await w.d.store.meetingInvites.get(AGENT, 'event-1@example.test'))
+      w.d.meetingNotesLink = async () => LINK
+      expect(await w.d.meetingEvents.handle(await event(w, 'ready'))).toMatchObject({ ok: true })
+      await vi.waitFor(() => expect(w.mails).toHaveLength(1))
+      expect(w.mails[0]).toMatchObject({ to: [ALICE], cc: [], inReplyTo: 'invite@corp.example.test' })
+    }
+  })
+
+  it('answers the last mail of the member who asked for the meeting there', async () => {
+    const w = await boot()
+    await written(w, ALICE, 'ask@corp.example.test')
+    await written(w, BOB, 'later-reply@corp.example.test')
+    await opened(w)
+    await w.d.meetingServiceTools.join({
+      agentId: AGENT,
+      asker: { platform: 'email', channel: GROUP, thread: THREAD, transportScope: scopeOf(w), key: groupKey(w) },
+      requesterUserId: 'user-alice',
+      hosted: 'ours',
+      url: 'https://meet.google.com/abc-defg-hij',
+      idempotencyKey: 'key-group'
+    })
+    expect(await w.d.meetingEvents.handle(await event(w, 'failed'))).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(w.mails).toHaveLength(1))
+    expect(w.mails[0]).toMatchObject({ to: [ALICE], cc: [], inReplyTo: 'ask@corp.example.test' })
   })
 })
 
