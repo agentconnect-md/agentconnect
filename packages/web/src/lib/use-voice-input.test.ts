@@ -7,6 +7,7 @@ import {
   VOICE_SEGMENT_MAX_MS,
   VOICE_SEGMENT_MIN_MS,
   VoiceInput,
+  voiceBar,
   type VoiceEnv,
   type VoiceRecorder
 } from './use-voice-input'
@@ -118,6 +119,30 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('the level the waveform draws', () => {
+  it('is a dot below the speech threshold and a taller bar the louder the speech', () => {
+    expect(voiceBar(0)).toBe(0)
+    expect(voiceBar(0.009)).toBe(0)
+    expect(voiceBar(Number.NaN)).toBe(0)
+    expect(voiceBar(0.01)).toBe(0.15)
+    expect(voiceBar(0.05)).toBeGreaterThan(voiceBar(0.02))
+    expect(voiceBar(1)).toBe(1)
+  })
+
+  it('gives the loudest reading since it was last asked, and nothing with no recording', async () => {
+    const t = setup()
+    expect(t.voice.level()).toBe(0)
+    await t.begin()
+    await t.speak(100)
+    await t.quiet(100)
+    expect(t.voice.level()).toBe(0.05)
+    await t.quiet(100)
+    expect(t.voice.level()).toBe(0)
+    t.voice.cancel()
+    expect(t.voice.level()).toBe(0)
+  })
 })
 
 describe('cutting a recording into segments', () => {

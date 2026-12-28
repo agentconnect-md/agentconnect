@@ -199,7 +199,7 @@ import { StateIcon, sessionState } from '@/components/console/StateIcon'
 import { TaskBrief } from '@/components/console/TaskBrief'
 import { SessionKindIcon, sessionKindName } from '@/components/console/SessionKindTag'
 import { SendButton } from '@/components/console/SendButton'
-import { VoiceInputButton, VoiceInputMessage } from '@/components/console/VoiceInputButton'
+import { VoiceInputButton, VoiceInputMessage, VoiceWaveform } from '@/components/console/VoiceInputButton'
 import { useVoiceInput, useVoiceOpen, type VoiceInput } from '@/lib/use-voice-input'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
@@ -1176,6 +1176,7 @@ export default function SessionDetailView() {
   // The last `/` pick, if any — consumed (and cleared) by the next send; see onPgSend.
   const commandPickRef = useRef<{ agentId: string; name: string } | null>(null)
   const voice = useVoiceInput()
+  const voiceOpen = useVoiceOpen(voice)
   const composerBoxRef = useRef<HTMLTextAreaElement | null>(null)
   const [runtimeSelections, setRuntimeSelections] = useState<
     Record<string, { runtime?: string; model?: string; effort?: string; permissionPreset?: string; fast?: boolean }>
@@ -4900,14 +4901,15 @@ export default function SessionDetailView() {
                       </DropdownMenu>
                     </div>
                   )}
-                  {/* Keep single-agent controls on one line on mobile and let multi-agent rosters wrap. */}
+                  {/* Keep single-agent controls on one line on mobile and let multi-agent rosters wrap; a recording covers them with its waveform and keeps their room. */}
                   <div
-                    className={
+                    className={`${
                       multiLive
                         ? 'flex min-h-[30px] min-w-0 flex-1 flex-wrap items-center gap-[6px]'
                         : 'flex min-h-[30px] min-w-0 flex-1 items-center gap-[6px] desktop:flex-wrap'
-                    }
+                    }${voiceOpen ? ' invisible relative' : ''}`}
                   >
+                    <VoiceWaveform voice={voice} className="visible absolute inset-x-0 bottom-0" />
                     {multiLive &&
                       liveRoster.map((p) => {
                         const rosterAgent = agents.find((a) => a.id === p.agentId)

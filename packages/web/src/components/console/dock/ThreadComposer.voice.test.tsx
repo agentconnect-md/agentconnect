@@ -109,9 +109,11 @@ describe('sending from a composer with a recording open', () => {
     await enter()
     expect(onSend).toHaveBeenCalledTimes(1)
 
+    expect(host.querySelector('[data-voice-wave]')).toBeNull()
     await click(mic())
     await settle()
     expect(mic().getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-voice-wave]')).not.toBeNull()
     expect(sendButton().disabled).toBe(true)
     expect(sendButton().title).toContain('Esc')
     await enter()

@@ -20,6 +20,12 @@ export const VOICE_QUEUE_MAX = 8
 // The waveform's RMS at and above which the speaker is speaking; the measured runs used this value (§10.5).
 export const VOICE_LEVEL_THRESHOLD = 0.01
 const TICK_MS = 20
+
+/** A level as a bar's share of the waveform's height: 0 below the speech threshold, then by the logarithm up to 1 near full scale. */
+export function voiceBar(level: number): number {
+  if (!(level >= VOICE_LEVEL_THRESHOLD)) return 0
+  return Math.min(1, Math.max(0.15, (Math.log10(level) + 2) / 1.5))
+}
 const TIMESLICE_MS = 250
 // A forced cut leaves this much of the byte budget for the chunk still to come.
 export const VOICE_CUT_BYTES = WEBCHAT_VOICE_MAX_BYTES - 16 * 1024
@@ -95,6 +101,8 @@ interface Live {
   meter: VoiceMeter
   timer: ReturnType<typeof setInterval>
   startedAt: number
+  /** The loudest reading since the waveform last asked. */
+  peak: number
   segment?: Segment
 }
 
@@ -256,6 +264,13 @@ export class VoiceInput {
     this.set(IDLE)
   }
 
+  /** The loudest level since the last call, for the waveform; 0 with no recording. */
+  level(): number {
+    const peak = this.live?.peak ?? 0
+    if (this.live) this.live.peak = 0
+    return peak
+  }
+
   private set(patch: Partial<VoiceSnapshot>): void {
     this.snapshot = patch === IDLE ? IDLE : { ...this.snapshot, ...patch }
     for (const listener of this.listeners) listener()
@@ -286,7 +301,7 @@ export class VoiceInput {
         }
         meter.attach(stream)
         const now = Date.now()
-        this.live = { stream, meter, timer: setInterval(() => this.tick(), TICK_MS), startedAt: now }
+        this.live = { stream, meter, timer: setInterval(() => this.tick(), TICK_MS), startedAt: now, peak: 0 }
         try {
           this.openSegment()
         } catch {
@@ -366,7 +381,9 @@ export class VoiceInput {
     const segment = live?.segment
     if (!live || !segment) return
     const now = Date.now()
-    if (live.meter.level() >= VOICE_LEVEL_THRESHOLD) {
+    const level = live.meter.level()
+    live.peak = Math.max(live.peak, level)
+    if (level >= VOICE_LEVEL_THRESHOLD) {
       segment.spoke = true
       segment.lastLoud = now
     }

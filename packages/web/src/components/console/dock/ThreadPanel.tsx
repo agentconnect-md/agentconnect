@@ -13,7 +13,7 @@ import { usePgDraft, usePgDraftHasText, usePlayground } from '@/components/conso
 import { taskStateKey, taskTone, useTaskStops } from '@/components/console/task-list'
 import { StateIcon } from '@/components/console/StateIcon'
 import { SendButton } from '@/components/console/SendButton'
-import { VoiceInputButton, VoiceInputMessage } from '@/components/console/VoiceInputButton'
+import { VoiceInputButton, VoiceInputMessage, VoiceWaveform } from '@/components/console/VoiceInputButton'
 import { useVoiceInput, useVoiceOpen } from '@/lib/use-voice-input'
 import { QueuedTurns } from '@/components/console/QueuedTurns'
 import { taskStopKey } from '@/components/console/follow-up'
@@ -975,8 +975,15 @@ export function ThreadComposer({
               </button>
             </>
           ) : null}
-          {runtime}
-          <span className="flex-1" />
+          {/* A recording puts its waveform where the runtime's settings were. */}
+          {held ? (
+            <VoiceWaveform voice={recorder} className="flex-1" />
+          ) : (
+            <>
+              {runtime}
+              <span className="flex-1" />
+            </>
+          )}
           {context}
           {voice ? (
             <VoiceInputButton

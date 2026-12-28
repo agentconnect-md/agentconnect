@@ -2,7 +2,7 @@
 
 // The composer's microphone: one toggle that dictates into the draft, and the line that says what a recording did (webchat-voice-input.md §1, §6).
 
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
@@ -12,7 +12,7 @@ import { fetchProviderKeys } from '@/lib/api'
 import { featureFlagEnabled } from '@/lib/feature-flags'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
-import { useVoiceSnapshot, type VoiceError, type VoiceInput, type VoiceNote } from '@/lib/use-voice-input'
+import { useVoiceSnapshot, voiceBar, type VoiceError, type VoiceInput, type VoiceNote } from '@/lib/use-voice-input'
 import {
   browserCanRecord,
   insertPhrase,
@@ -49,6 +49,52 @@ function Elapsed({ since }: { since: number }) {
     <span className="mono flex-none text-[12px] leading-normal text-(--text-secondary) tabular-nums">
       {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
     </span>
+  )
+}
+
+// ponytail: a fixed count clipped at the left edge, so no width is measured; 200 bars cover a 1000px row.
+const WAVE_BARS = 200
+const WAVE_STEP_MS = 60
+const WAVE_HEIGHT = 22
+
+/** The microphone's level scrolling leftwards while a recording is open: dots in silence, bars in speech; still once it stops and for a person who asked for less motion. */
+export function VoiceWaveform({ voice, className = '' }: { voice: VoiceInput; className?: string }) {
+  const { state } = useVoiceSnapshot(voice)
+  const row = useRef<HTMLDivElement>(null)
+  const bars = useRef<number[]>([])
+  useEffect(() => {
+    const paint = (): void => {
+      const marks = row.current?.children
+      if (!marks) return
+      for (let i = 0; i < marks.length; i++) {
+        const share = bars.current[i] ?? 0
+        ;(marks[i] as HTMLElement).style.height = `${Math.max(2, Math.round(share * WAVE_HEIGHT))}px`
+      }
+    }
+    if (state === 'requesting') {
+      bars.current = []
+      paint()
+    }
+    if (state !== 'recording' || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const timer = window.setInterval(() => {
+      // The newest bar is the last child, so a short history sits at the right edge.
+      bars.current = [...Array<number>(WAVE_BARS).fill(0), ...bars.current, voiceBar(voice.level())].slice(-WAVE_BARS)
+      paint()
+    }, WAVE_STEP_MS)
+    return () => window.clearInterval(timer)
+  }, [state, voice])
+  if (state !== 'requesting' && state !== 'recording' && state !== 'finishing') return null
+  return (
+    <div
+      ref={row}
+      aria-hidden="true"
+      data-voice-wave={state}
+      className={`flex h-[30px] min-w-0 items-center justify-end gap-[3px] overflow-hidden ${state === 'recording' ? 'text-(--text-secondary)' : 'text-(--text-tertiary)'} ${className}`}
+    >
+      {Array.from({ length: WAVE_BARS }, (_, i) => (
+        <span key={i} className="h-[2px] w-[2px] flex-none rounded-full bg-current" />
+      ))}
+    </div>
   )
 }
 
@@ -147,14 +193,14 @@ export function VoiceInputButton({
         aria-pressed={recording}
         title={recording ? t('stop') : t('name')}
         disabled={disabled || snapshot.state === 'requesting' || snapshot.state === 'finishing'}
-        className="inline-flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-(--text-tertiary) transition-colors hover:enabled:bg-(--surface-hover) hover:enabled:text-(--text-secondary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:size-10"
+        className={`inline-flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 text-(--text-tertiary) transition-colors hover:enabled:text-(--text-secondary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:size-10 ${recording ? 'bg-(--surface-active)' : 'bg-transparent hover:enabled:bg-(--surface-hover)'}`}
         onClick={() => {
           if (!recording) return voice.start()
           voice.stop()
           textareaRef.current?.focus()
         }}
       >
-        {recording ? <span className="size-[10px] rounded-[2px] bg-(--status-error)" /> : <Icon name="mic" size={15} />}
+        {recording ? <span className="size-[10px] rounded-[2px] bg-(--text-primary)" /> : <Icon name="mic" size={15} />}
       </button>
       <span role="status" aria-live="polite" className="sr-only">
         {recording ? t('recording') : snapshot.state === 'finishing' ? t('finishing') : ''}

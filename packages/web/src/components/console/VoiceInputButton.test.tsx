@@ -26,7 +26,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ getPgRelayFeatures: () => mocks.relayFeatures, pgTranscribe: mocks.transcribe })
 }))
 
-const { VoiceInputButton, VoiceInputMessage } = await import('./VoiceInputButton')
+const { VoiceInputButton, VoiceInputMessage, VoiceWaveform } = await import('./VoiceInputButton')
 
 class FakeRecorder implements VoiceRecorder {
   mimeType = 'audio/webm;codecs=opus'
@@ -72,6 +72,8 @@ const setDraft = vi.fn((text: string) => {
 const settle = (ms = 60) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))))
 const button = () => host.querySelector<HTMLButtonElement>('button[data-voice-input]')
 const message = () => host.querySelector('[data-voice-message]')!
+const wave = () => host.querySelector<HTMLElement>('[data-voice-wave]')
+const lastBar = () => (wave()!.lastElementChild as HTMLElement).style.height
 const byText = (text: string) =>
   [...host.querySelectorAll('button')].find((candidate) => candidate.textContent === text)
 
@@ -80,6 +82,7 @@ async function render(scope = 'draft-1') {
     root.render(
       <>
         <VoiceInputMessage voice={voice} />
+        <VoiceWaveform voice={voice} />
         <VoiceInputButton
           voice={voice}
           sessionId={session}
@@ -159,6 +162,41 @@ describe('where the microphone shows', () => {
     delete window.__AC_ENV
     await render()
     expect(mocks.swrKeys.every((key) => key === null)).toBe(true)
+  })
+})
+
+describe('the waveform', () => {
+  it('is absent until a recording opens, draws the level while it runs and stays still once it stops', async () => {
+    let answer!: (outcome: VoiceOutcome) => void
+    mocks.transcribe.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await render()
+    expect(wave()).toBeNull()
+    await act(async () => button()!.click())
+    await settle(200)
+    expect(wave()?.getAttribute('data-voice-wave')).toBe('recording')
+    expect(wave()?.getAttribute('aria-hidden')).toBe('true')
+    expect(lastBar()).toBe('22px')
+    expect((wave()!.firstElementChild as HTMLElement).style.height).toBe('2px')
+
+    await act(async () => button()!.click())
+    await settle()
+    expect(wave()?.getAttribute('data-voice-wave')).toBe('finishing')
+    expect(lastBar()).toBe('22px')
+
+    await act(async () => answer({ ok: true, text: 'on Friday' }))
+    await settle()
+    expect(wave()).toBeNull()
+  })
+
+  it('does not move for a person who asked for less motion', async () => {
+    const matchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({ matches: query.includes('reduce') })) as typeof window.matchMedia
+    await render()
+    await act(async () => button()!.click())
+    await settle(200)
+    expect(wave()?.getAttribute('data-voice-wave')).toBe('recording')
+    expect(lastBar()).toBe('2px')
+    window.matchMedia = matchMedia
   })
 })
 
