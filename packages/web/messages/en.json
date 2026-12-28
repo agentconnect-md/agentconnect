@@ -717,7 +717,8 @@
       "noteLimit": "Recording stopped at the five-minute limit.",
       "noteBehind": "Recording stopped because transcription was not keeping up.",
       "noteTooLong": "A part of the recording was too long to transcribe and was left out.",
-      "noteHidden": "Recording stopped because the page was hidden."
+      "noteHidden": "Recording stopped because the page was hidden.",
+      "noteLost": "Recording stopped because the microphone was disconnected."
     },
     "rename": {
       "forbidden": "You can’t rename this session.",

@@ -664,7 +664,18 @@ in the composer that a part of the recording was too long to transcribe, and goe
 the segments behind it; the gap falls after the last phrase inserted. To keep this rare, a
 recording ends as if Stop had been clicked when the page is hidden: a hidden page's timers
 and recorder are no longer dependable, and that is where the oversized chunk comes from.
-The composer says that the recording stopped because the page was hidden.
+The composer says that the recording stopped because the page was hidden. The page is
+watched from the moment the microphone is asked for, not from the moment it is given: a
+user who switches tabs while the browser's permission prompt is open gets no recording
+behind the tab, and a microphone that arrives then is released at once.
+
+**A microphone that goes away.** A headset unplugged or a device revoked ends the tracks,
+and the browser then stops the recorder by itself, with its last data and one stop event.
+Each recorder's stop is therefore handled from the moment the recorder is made. A stop
+nobody asked for ends the recording as Stop does: what was said is still sent, the
+microphone is released, and the composer says that it was disconnected. Waiting for that
+stop only when a segment is closed would wait for an event that had already come, and
+Send would stay disabled behind a queue that never drains.
 
 **Queue.** Segments are sent in the order they were cut, one at a time, each through
 `pgTranscribe` (§6.3). That is also what the relay and the daemon allow: one waiting

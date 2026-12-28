@@ -33,7 +33,8 @@ const NOTE_KEY = {
   limit: 'noteLimit',
   behind: 'noteBehind',
   'too-long': 'noteTooLong',
-  hidden: 'noteHidden'
+  hidden: 'noteHidden',
+  lost: 'noteLost'
 } as const satisfies Record<VoiceNote, string>
 
 function Elapsed({ since }: { since: number }) {

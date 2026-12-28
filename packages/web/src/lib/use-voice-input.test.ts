@@ -21,11 +21,19 @@ class FakeRecorder implements VoiceRecorder {
   constructor(private readonly index: number) {}
   start(): void {}
   stop(): void {
+    // As the browser's recorder does: one that has stopped refuses a second stop.
+    if (this.stopped) throw new DOMException('the recorder is inactive', 'InvalidStateError')
     this.stopped = true
     queueMicrotask(() => {
       this.feed(new Uint8Array([this.index]))
       this.onstop?.()
     })
+  }
+  /** The microphone went away: the browser stops the recorder by itself, with its last data and one stop event. */
+  disconnect(): void {
+    this.stopped = true
+    this.feed(new Uint8Array([this.index]))
+    this.onstop?.()
   }
   feed(bytes: Uint8Array<ArrayBuffer>): void {
     this.ondataavailable?.({ data: new Blob([bytes]) })
@@ -42,7 +50,12 @@ function setup(options: { seen?: boolean; answer?: VoiceOutcome; stream?: () => 
   const recorders: FakeRecorder[] = []
   const track = { stop: vi.fn() }
   const meterClose = vi.fn()
-  const state = { level: 0, seen: options.seen ?? true, hidden: undefined as (() => void) | undefined }
+  const state = {
+    level: 0,
+    seen: options.seen ?? true,
+    isHidden: false,
+    hidden: undefined as (() => void) | undefined
+  }
   const env: VoiceEnv = {
     getStream: options.stream ?? (async () => ({ getTracks: () => [track] })),
     recorder: () => {
@@ -51,6 +64,7 @@ function setup(options: { seen?: boolean; answer?: VoiceOutcome; stream?: () => 
       return recorder
     },
     meter: () => ({ attach: () => undefined, level: () => state.level, close: meterClose }),
+    hidden: () => state.isHidden,
     onHidden: (listener) => {
       state.hidden = listener
       return () => (state.hidden = undefined)
@@ -264,6 +278,63 @@ describe('ending a recording', () => {
     expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', note: 'hidden' })
     expect(t.track.stop).toHaveBeenCalled()
     expect(t.calls).toHaveLength(1)
+  })
+
+  it('does not start recording when the page is hidden while the microphone is being asked for', async () => {
+    const t = setup()
+    t.voice.start()
+    expect(t.voice.getSnapshot().state).toBe('requesting')
+    t.state.hidden?.()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', note: 'hidden' })
+    await flush()
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.recorders).toHaveLength(0)
+    expect(t.voice.getSnapshot().state).toBe('idle')
+    // Nothing watches a page that is not recording.
+    expect(t.state.hidden).toBeUndefined()
+  })
+
+  it('does not start recording when the microphone arrives on a page that is already hidden', async () => {
+    const t = setup()
+    t.state.isHidden = true
+    await t.begin()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', note: 'hidden' })
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.meterClose).toHaveBeenCalled()
+    expect(t.recorders).toHaveLength(0)
+  })
+
+  it('ends the recording and still sends what was said when the microphone goes away', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    t.recorders[0]!.disconnect()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', note: 'lost' })
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.recorders).toHaveLength(1)
+    expect(t.calls).toHaveLength(1)
+    t.calls[0]!.answer({ ok: true, text: 'before it went' })
+    await flush()
+    expect(t.inserted).toEqual(['before it went'])
+    expect(t.voice.getSnapshot().state).toBe('idle')
+    expect(t.voice.isOpen()).toBe(false)
+  })
+
+  it('leaves Send free when the microphone goes away before anything was said', async () => {
+    const t = setup()
+    await t.begin()
+    await t.quiet(500)
+    t.recorders[0]!.disconnect()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', note: 'lost', pending: 0 })
+    expect(t.voice.isOpen()).toBe(false)
+    expect(t.calls).toHaveLength(0)
+    // A recording started afterwards drains its own queue.
+    await t.begin()
+    await t.phrase()
+    expect(t.calls).toHaveLength(1)
+    t.voice.reset()
   })
 
   it('releases the microphone when it arrives after the request was cancelled', async () => {

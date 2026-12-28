@@ -28,7 +28,7 @@ const NOTICE_KEY = 'ac.voice-notice'
 export type VoiceState = 'idle' | 'requesting' | 'recording' | 'finishing' | 'error'
 export type VoiceError = 'denied' | 'no-microphone' | VoiceReason
 /** Why a recording ended by itself, or what it left out. */
-export type VoiceNote = 'limit' | 'behind' | 'too-long' | 'hidden'
+export type VoiceNote = 'limit' | 'behind' | 'too-long' | 'hidden' | 'lost'
 
 export interface VoiceSnapshot {
   state: VoiceState
@@ -66,6 +66,7 @@ export interface VoiceEnv {
   getStream(): Promise<VoiceStream>
   recorder(stream: VoiceStream): VoiceRecorder
   meter(): VoiceMeter
+  hidden(): boolean
   onHidden(listener: () => void): () => void
   noticeSeen(): boolean
   markNoticeSeen(): void
@@ -84,12 +85,15 @@ interface Segment {
   startedAt: number
   lastLoud: number
   spoke: boolean
+  /** The recorder stopped, by request or because the microphone went away. */
+  ended: boolean
+  /** The segment's file, there once the recorder has stopped. */
+  cut: Promise<Blob>
 }
 interface Live {
   stream: VoiceStream
   meter: VoiceMeter
   timer: ReturnType<typeof setInterval>
-  unhide: () => void
   startedAt: number
   segment?: Segment
 }
@@ -137,6 +141,7 @@ const browserEnv: VoiceEnv = {
       audioBitsPerSecond: 16_000
     }) as unknown as VoiceRecorder,
   meter: browserMeter,
+  hidden: () => document.hidden,
   onHidden(listener) {
     const onChange = (): void => {
       if (document.hidden) listener()
@@ -182,6 +187,8 @@ export class VoiceInput {
   // Raised whenever held audio is dropped, so an answer that comes later is ignored.
   private generation = 0
   private attempt = 0
+  // Watches for the page being hidden from the request for the microphone until the recording is released.
+  private unwatch: (() => void) | undefined
 
   constructor(private readonly env: VoiceEnv = browserEnv) {}
 
@@ -265,22 +272,21 @@ export class VoiceInput {
     const attempt = ++this.attempt
     this.snapshot = IDLE
     this.set({ state: 'requesting' })
+    // Watched before the microphone is asked for: a page hidden while the browser's prompt is open must not start recording behind it.
+    this.stopWatching()
+    this.unwatch = this.env.onHidden(() => this.end('hidden'))
     this.env.getStream().then(
       (stream) => {
-        if (attempt !== this.attempt) {
+        const hidden = attempt === this.attempt && this.env.hidden()
+        if (attempt !== this.attempt || hidden) {
           meter.close()
           for (const track of stream.getTracks()) track.stop()
+          if (hidden) this.end('hidden')
           return
         }
         meter.attach(stream)
         const now = Date.now()
-        this.live = {
-          stream,
-          meter,
-          timer: setInterval(() => this.tick(), TICK_MS),
-          unhide: this.env.onHidden(() => this.end('hidden')),
-          startedAt: now
-        }
+        this.live = { stream, meter, timer: setInterval(() => this.tick(), TICK_MS), startedAt: now }
         try {
           this.openSegment()
         } catch {
@@ -292,6 +298,7 @@ export class VoiceInput {
       (error: unknown) => {
         meter.close()
         if (attempt !== this.attempt) return
+        this.stopWatching()
         const name = (error as { name?: unknown } | null)?.name
         const denied = name === 'NotAllowedError' || name === 'SecurityError'
         this.set({ state: 'error', error: denied ? 'denied' : 'no-microphone' })
@@ -304,7 +311,25 @@ export class VoiceInput {
     if (!live) return
     const recorder = this.env.recorder(live.stream)
     const now = Date.now()
-    const segment: Segment = { recorder, chunks: [], bytes: 0, startedAt: now, lastLoud: now, spoke: false }
+    let settle!: (blob: Blob) => void
+    const cut = new Promise<Blob>((resolve) => (settle = resolve))
+    const segment: Segment = {
+      recorder,
+      chunks: [],
+      bytes: 0,
+      startedAt: now,
+      lastLoud: now,
+      spoke: false,
+      ended: false,
+      cut
+    }
+    // Set when the recorder is made, not when it is asked to stop: a microphone that goes away stops it unasked, and that stop is the only one it sends.
+    recorder.onstop = () => {
+      if (segment.ended) return
+      segment.ended = true
+      settle(new Blob(segment.chunks, { type: recorder.mimeType.split(';')[0] }))
+      if (this.live?.segment === segment) this.end('lost')
+    }
     recorder.ondataavailable = (event) => {
       if (!event.data.size) return
       segment.chunks.push(event.data)
@@ -320,14 +345,11 @@ export class VoiceInput {
     const segment = this.live?.segment
     if (!this.live || !segment) return
     this.live.segment = undefined
-    const type = segment.recorder.mimeType.split(';')[0]
-    const cut = new Promise<Blob>((resolve) => {
-      segment.recorder.onstop = () => resolve(new Blob(segment.chunks, { type }))
-    })
-    segment.recorder.stop()
+    // A recorder that already stopped refuses a second stop and sends no second event.
+    if (!segment.ended) segment.recorder.stop()
     // A segment in which the level never reached the threshold is silence and is not sent.
     if (!keep || !segment.spoke) return
-    this.queue.push(cut)
+    this.queue.push(segment.cut)
     this.set({ pending: this.queue.length })
     void this.pump()
   }
@@ -357,7 +379,8 @@ export class VoiceInput {
   private end(note?: VoiceNote): void {
     if (this.snapshot.state === 'requesting') {
       this.attempt++
-      return this.set({ state: 'idle' })
+      this.stopWatching()
+      return this.set({ state: 'idle', ...(note ? { note } : {}) })
     }
     if (this.snapshot.state !== 'recording') return
     this.closeSegment(true)
@@ -371,14 +394,19 @@ export class VoiceInput {
 
   /** Every way out of a recording stops the tracks, so the browser's indicator never outlives it. */
   private release(): void {
+    this.stopWatching()
     const live = this.live
     if (!live) return
     this.live = undefined
     clearInterval(live.timer)
-    live.unhide()
     live.meter.close()
     for (const track of live.stream.getTracks()) track.stop()
     if (recording === this) recording = null
+  }
+
+  private stopWatching(): void {
+    this.unwatch?.()
+    this.unwatch = undefined
   }
 
   private discard(): void {

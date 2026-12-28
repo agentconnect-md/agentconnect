@@ -717,7 +717,8 @@
       "noteLimit": "录音已达到五分钟上限并停止。",
       "noteBehind": "转写跟不上，录音已停止。",
       "noteTooLong": "有一段录音过长，无法转写，已略过。",
-      "noteHidden": "页面被隐藏，录音已停止。"
+      "noteHidden": "页面被隐藏，录音已停止。",
+      "noteLost": "麦克风已断开，录音已停止。"
     },
     "rename": {
       "forbidden": "你无权重命名此会话。",

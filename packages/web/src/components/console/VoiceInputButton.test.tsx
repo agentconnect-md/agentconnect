@@ -48,6 +48,7 @@ const env: VoiceEnv = {
   recorder: () => new FakeRecorder(),
   // Always above the threshold, so the segment in progress holds speech.
   meter: () => ({ attach: () => undefined, level: () => 1, close: () => undefined }),
+  hidden: () => false,
   onHidden: () => () => undefined,
   noticeSeen: () => noticeSeen.value,
   markNoticeSeen: () => (noticeSeen.value = true)
