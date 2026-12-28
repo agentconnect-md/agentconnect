@@ -1,14 +1,14 @@
 'use client'
 
 // A meeting's recording page (google-meeting-service.md §8.4): the stable link in its notes, signing fresh URLs on every visit.
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
 import { transcribedOnly } from '@/lib/meeting-sound'
 import { useOrgs } from '@/lib/org-context'
-import { SoundLoading, useMeetingRecording } from '@/components/console/RecordingAudio'
+import { useMeetingRecording } from '@/components/console/RecordingAudio'
 import { RecordingPlayer, SharedScreenFiles, type RenewRecording } from '@/components/console/RecordingPlayer'
 import { SoundLine } from '@/components/console/notes/NotesRecording'
 import { useCrumbSlot } from '@/components/console/Shell'
@@ -81,7 +81,8 @@ export function MeetingRecordingBody({
           {[
             ended ? t('endedAt', { when: ended }) : null,
             recording.invitedBy ? t('invitedBy', { name: recording.invitedBy }) : null,
-            nothing ? null : recording.kept ? t('kept') : t('temporary')
+            nothing ? null : recording.kept ? t('kept') : t('temporary'),
+            recording.files.length === 1 ? megabytes(recording.files[0]!.bytes) : null
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -106,6 +107,7 @@ export function MeetingRecordingBody({
             key={file.part}
             file={file}
             label={recording.files.length > 1 ? t('part', { n: file.part }) : name}
+            named={recording.files.length > 1}
             screens={recording.screens}
             renew={onExpired}
           />
@@ -138,27 +140,26 @@ export function MeetingRecordingBody({
 function RecordingPart({
   file,
   label,
+  named,
   screens,
   renew
 }: {
   file: MeetingRecordingDto['files'][number]
   label: string
+  /** Shows the label and the size, where several parts are told apart. */
+  named: boolean
   screens: MeetingRecordingDto['screens']
   renew: RenewRecording
 }) {
-  const t = useTranslations('MeetingRecording')
-  const [loading, setLoading] = useState(false)
   return (
     <li className="flex flex-col gap-2 px-4 py-3" data-recording-part={file.part}>
-      <div className="flex items-center gap-3">
-        <span className="flex-1 font-sans text-[13px] font-medium leading-normal">{label}</span>
-        <SoundLoading on={loading} />
-        <span className="font-mono text-[12px] text-(--text-tertiary)">{megabytes(file.bytes)}</span>
-        <a className="dsbtn xs dsbtn-secondary no-underline" href={file.url} download>
-          {t('download')}
-        </a>
-      </div>
-      <RecordingPlayer file={file} screens={screens} label={label} renew={renew} onLoading={setLoading} />
+      {named ? (
+        <div className="flex items-center gap-3">
+          <span className="flex-1 font-sans text-[13px] font-medium leading-normal">{label}</span>
+          <span className="font-mono text-[12px] text-(--text-tertiary)">{megabytes(file.bytes)}</span>
+        </div>
+      ) : null}
+      <RecordingPlayer file={file} screens={screens} label={label} renew={renew} />
     </li>
   )
 }

@@ -1,9 +1,9 @@
 'use client'
 
 // One part of a meeting's recording: its sound, and above it what was shared on screen at that moment (google-meeting-service.md §7.6). The sound leads.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { useTranslations } from 'next-intl'
-import { RecordingAudio, type RecordingHandle } from '@/components/console/RecordingAudio'
+import { RecordingAudio, SoundLoading, type RecordingHandle } from '@/components/console/RecordingAudio'
 import { Button, Icon } from '@/components/ui'
 import { Dialog, DialogBody, DialogHeader } from '@/components/ui/Dialog'
 import { Segmented } from '@/components/ui/Segmented'
@@ -12,18 +12,17 @@ import { silencesOf, type Stretch } from '@/lib/meeting-sound'
 import {
   followSound,
   playTime,
-  presenterRows,
   shareFileAt,
   shareNumber,
   sharesAt,
   sharesOf,
+  shareStretches,
   type Share
 } from '@/lib/shared-screens'
 import { isMobileViewport } from '@/lib/use-is-mobile'
 
 /** How often the picture is held against the sound. */
 const FOLLOW_MS = 200
-const ROW_COLORS = [1, 2, 3, 4, 5, 6].map((n) => `var(--chart-${n})`)
 const POSITION_EVENTS = ['timeupdate', 'seeking', 'seeked'] as const
 const STATE_EVENTS = [
   'play',
@@ -45,6 +44,12 @@ const isSmallViewport = () => isMobileViewport() || window.matchMedia('(max-heig
 type RecordingFile = MeetingRecordingDto['files'][number]
 /** Reads the recording again, for a file whose URL no longer works. */
 export type RenewRecording = () => Promise<MeetingRecordingDto | undefined> | void
+
+/** A stretch of one file, in its seconds. */
+interface Span {
+  from: number
+  to: number
+}
 
 const screenKey = (file: MeetingScreenFileDto) => `${file.part}:${file.share}:${file.startMs}`
 
@@ -112,7 +117,7 @@ export function RecordingPlayer({
   renew: RenewRecording
   label: string
   onSpan?: (state: 'playing' | 'paused' | 'over') => void
-  onLoading: (loading: boolean) => void
+  onLoading?: (loading: boolean) => void
   /** The picture takes the whole phone, or no longer does: a page laid out by its width must not remove the player when the phone is turned. */
   onFull?: (full: boolean) => void
   ref?: Ref<RecordingHandle>
@@ -122,6 +127,7 @@ export function RecordingPlayer({
   const playback = usePlayback(audio)
   const { at, duration } = playback
   const [chosen, setChosen] = useState<string>()
+  const [loading, setLoading] = useState(false)
   const [enlarged, setEnlarged] = useState<'dialog' | 'full'>()
   const enlarge = (to: 'dialog' | 'full' | undefined) => {
     setEnlarged(to)
@@ -195,19 +201,24 @@ export function RecordingPlayer({
       {t('screens.nobody')}
     </div>
   )
-  const silences = silencesOf(file, partStart + length * 1000)
-  const bar =
-    shares.length > 0 || file.sound ? (
-      <PlayBar
-        shares={shares}
-        silences={silences}
-        partStart={partStart}
-        length={length}
-        playback={playback}
-        label={label}
-        onToggle={() => (audio?.paused ? void audio.play().catch(() => undefined) : audio?.pause())}
-      />
-    ) : undefined
+  const span = ({ startMs, endMs }: Stretch): Span => ({
+    from: Math.max(0, (startMs - partStart) / 1000),
+    // The file's own length differs a little from the end it is given.
+    to: endMs >= (file.endMs ?? Infinity) ? length : Math.min(length, (endMs - partStart) / 1000)
+  })
+  const download = <DownloadAudio url={file.url} />
+  const bar = (
+    <PlayBar
+      screens={shareStretches(shares).map(span)}
+      silences={silencesOf(file, partStart + length * 1000).map(span)}
+      length={length}
+      playback={playback}
+      loading={loading}
+      label={label}
+      download={download}
+      onToggle={() => (audio?.paused ? void audio.play().catch(() => undefined) : audio?.pause())}
+    />
+  )
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -234,9 +245,13 @@ export function RecordingPlayer({
         label={label}
         onRenew={async () => (await renew())?.files.find((f) => f.part === file.part)?.url}
         onSpan={onSpan}
-        onLoading={onLoading}
+        onLoading={(on) => {
+          setLoading(on)
+          onLoading?.(on)
+        }}
         onElement={setAudio}
         bar={bar}
+        download={download}
       />
       {enlarged === 'dialog' ? (
         <Dialog onClose={close} dismissOnBackdrop className="desktop:max-w-[min(1280px,94vw)]">
@@ -337,118 +352,63 @@ function useShareNames(shares: readonly Share[]): Map<string, { short: string; f
   )
 }
 
+/** The console's ghost button, larger under a thumb. */
+const CONTROL = 'dsbtn dsbtn-ghost h-8 flex-none px-0 max-desktop:h-9'
+const ICON_CONTROL = `${CONTROL} w-8 max-desktop:w-9`
+
+function DownloadAudio({ url }: { url: string }) {
+  const t = useTranslations('MeetingRecording')
+  return (
+    <a className={ICON_CONTROL} href={url} download aria-label={t('downloadAudio')} title={t('downloadAudio')}>
+      <Icon name="download" size={15} />
+    </a>
+  )
+}
+
 function PlayBar({
-  shares,
+  screens,
   silences,
-  partStart,
   length,
   playback,
+  loading,
   label,
+  download,
   onToggle
 }: {
-  shares: Share[]
-  /** Where the track is pale: nothing was recorded there. */
-  silences: Stretch[]
-  partStart: number
+  /** Where a screen was shared, in seconds of this file. */
+  screens: Span[]
+  /** Where no audio was recorded. */
+  silences: Span[]
   length: number
   playback: ReturnType<typeof usePlayback>
+  loading: boolean
   label: string
+  download: ReactNode
   onToggle: () => void
 }) {
   const t = useTranslations('MeetingRecording')
   const { at, playing, seek, speed, setSpeed, volume, setVolume, toggleMuted } = playback
-  const rows = useMemo(() => presenterRows(shares), [shares])
-  const time = 'flex-none font-mono text-[12px] leading-7 text-(--text-secondary) tabular-nums'
   return (
-    <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-1" data-recording-bar="">
-      <div className="flex min-w-0 items-start gap-2">
+    <div role="group" aria-label={label} className="flex min-w-0 flex-col" data-recording-bar="">
+      <div className="flex min-w-0 items-center gap-1">
         <button
           type="button"
-          className="iconbtn flex-none"
+          className="dsbtn dsbtn-primary mr-1 h-8 w-8 flex-none rounded-full p-0 max-desktop:h-9 max-desktop:w-9"
           aria-label={playing ? t('pause') : t('play')}
           onClick={onToggle}
         >
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
-        <span className={time}>{playTime(at)}</span>
-        <Slider
-          max={Math.max(1, Math.ceil(length))}
-          step={1}
-          value={Math.min(at, length)}
-          end={length}
-          ariaLabel={t('position')}
-          ariaValueText={playTime(at)}
-          onChange={(to) => seek(Math.min(to, length))}
-          pale={silences.map(({ startMs, endMs }) => ({
-            from: (startMs - partStart) / 1000,
-            to: (endMs - partStart) / 1000
-          }))}
-          className="min-w-0 flex-1"
+        <span
+          className="flex-none font-sans text-[13px] leading-normal text-(--text-primary) tabular-nums"
+          data-recording-time=""
         >
-          <div className="pointer-events-none px-2 pt-7" aria-hidden="true">
-            {rows.map((row, i) => (
-              <div
-                key={row.presenter ?? ''}
-                className="relative mb-[3px] h-[6px]"
-                data-screen-marks={row.presenter ?? ''}
-              >
-                {row.files.map((file) => (
-                  <span
-                    key={screenKey(file)}
-                    className="absolute h-full min-w-[3px] rounded-full"
-                    style={{
-                      background: ROW_COLORS[i % ROW_COLORS.length],
-                      left: `${percent((file.startMs - partStart) / 1000, length)}%`,
-                      width: `${percent((file.endMs - file.startMs) / 1000, length)}%`
-                    }}
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
-        </Slider>
-        <span className={time}>{playTime(length)}</span>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-9">
-        <ul className="m-0 flex min-w-0 list-none flex-wrap gap-x-3 gap-y-1 p-0">
-          {rows.map((row, i) => (
-            <li
-              key={row.presenter ?? ''}
-              className="flex min-w-0 items-center gap-[6px] font-sans text-[12px] leading-normal text-(--text-tertiary)"
-            >
-              <span
-                className="h-[6px] w-[14px] flex-none rounded-full"
-                style={{ background: ROW_COLORS[i % ROW_COLORS.length] }}
-              />
-              <span className="truncate">
-                {row.presenter ? t('screens.of', { name: row.presenter }) : t('screens.unnamed')}
-              </span>
-            </li>
-          ))}
-        </ul>
-        <div className="ml-auto flex flex-none items-center gap-2">
-          <select
-            className="h-[30px] cursor-pointer rounded-[7px] border border-(--border-default) bg-(--surface-card) px-1 font-sans text-[12px] leading-normal text-(--text-secondary)"
-            aria-label={t('speed')}
-            title={t('speed')}
-            value={speed}
-            onChange={(event) => setSpeed(Number(event.target.value))}
-          >
-            {SPEEDS.map((s) => (
-              <option key={s} value={s}>
-                {s}×
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="iconbtn flex-none"
-            aria-label={t(volume ? 'mute' : 'unmute')}
-            title={t(volume ? 'mute' : 'unmute')}
-            onClick={toggleMuted}
-          >
-            <Icon name={volume ? 'volume-2' : 'volume-x'} size={14} />
-          </button>
+          {playTime(at)} <span className="text-(--text-tertiary)">/ {playTime(length)}</span>
+        </span>
+        <div className="flex min-w-0 flex-1 pl-1">
+          <SoundLoading on={loading} />
+        </div>
+        <div className="group/volume flex flex-none items-center">
           {/* A phone has its own keys for this, and an iPhone lets no page set it. */}
           <Slider
             max={1}
@@ -456,15 +416,181 @@ function PlayBar({
             value={volume}
             ariaLabel={t('volume')}
             onChange={setVolume}
-            className="h-7 w-[72px] max-desktop:hidden"
+            className="h-7 w-0 opacity-0 transition-[width,opacity] group-focus-within/volume:w-14 group-focus-within/volume:opacity-100 group-hover/volume:w-14 group-hover/volume:opacity-100 max-desktop:hidden"
           />
+          <button
+            type="button"
+            className={ICON_CONTROL}
+            aria-label={t(volume ? 'mute' : 'unmute')}
+            title={t(volume ? 'mute' : 'unmute')}
+            onClick={toggleMuted}
+          >
+            <Icon name={volume ? 'volume-2' : 'volume-x'} size={15} />
+          </button>
         </div>
+        <select
+          className={`${CONTROL} appearance-none px-1 text-center font-medium [&>option]:bg-(--surface-card) [&>option]:text-(--text-primary)`}
+          aria-label={t('speed')}
+          title={t('speed')}
+          value={speed}
+          onChange={(event) => setSpeed(Number(event.target.value))}
+        >
+          {SPEEDS.map((s) => (
+            <option key={s} value={s}>
+              {s}×
+            </option>
+          ))}
+        </select>
+        {download}
       </div>
+      <TimeBar screens={screens} silences={silences} length={length} at={at} seek={seek} />
     </div>
   )
 }
 
-/** A range drawn by hand, as browsers draw theirs differently; `children` go under its track. */
+/** The bar of the whole recording: thick where a screen was shared, dashed where audio was off. */
+function TimeBar({
+  screens,
+  silences,
+  length,
+  at,
+  seek
+}: {
+  screens: Span[]
+  silences: Span[]
+  length: number
+  at: number
+  seek: (to: number) => void
+}) {
+  const t = useTranslations('MeetingRecording')
+  const range = ({ from, to }: Span) => ({ from: playTime(from), to: playTime(to) })
+  const screenName = (span: Span) => t('screens.during', range(span))
+  const silenceName = (span: Span) => t('audioOffDuring', range(span))
+  const place = ({ from, to }: Span) => ({
+    left: `${percent(from, length)}%`,
+    width: `${percent(to - from, length)}%`
+  })
+  const played = ({ from, to }: Span) => (
+    <span className="block h-full bg-(--brand)" style={{ width: `${percent(at - from, to - from)}%` }} />
+  )
+  const stretch = 'absolute top-1/2 min-w-[3px] -translate-y-1/2'
+  return (
+    <>
+      {/* The thumb's half stands out on both sides, so the track itself is as wide as the row above. */}
+      <Slider
+        max={Math.max(1, Math.ceil(length))}
+        step={1}
+        value={Math.min(at, length)}
+        end={length}
+        ariaLabel={t('position')}
+        ariaValueText={playTime(at)}
+        onChange={(to) => seek(Math.min(to, length))}
+        className="-mx-2 h-7"
+        track={
+          <>
+            {spansBetween(silences, length).map((span) => (
+              <span
+                key={span.from}
+                className={`${stretch} h-1 overflow-hidden rounded-full bg-(--border-default)`}
+                style={place(span)}
+              >
+                {played(span)}
+              </span>
+            ))}
+            {silences.map((span) => (
+              <span
+                key={span.from}
+                className={`${stretch} h-3 text-(--text-tertiary)`}
+                style={place(span)}
+                title={silenceName(span)}
+                data-stretch="no-sound"
+              >
+                <Dashes />
+              </span>
+            ))}
+            {screens.map((span) => (
+              <span
+                key={span.from}
+                className={`${stretch} h-[10px] overflow-hidden rounded-[3px] bg-(--border-default)`}
+                style={place(span)}
+                title={screenName(span)}
+                data-stretch="screen"
+              >
+                {played(span)}
+              </span>
+            ))}
+            {screens.flatMap((screen) =>
+              silences.flatMap((silence) => {
+                const both = { from: Math.max(screen.from, silence.from), to: Math.min(screen.to, silence.to) }
+                return both.from < both.to ? (
+                  <span
+                    key={`${screen.from}:${silence.from}`}
+                    className={`${stretch} h-[10px] text-(--text-tertiary)`}
+                    style={place(both)}
+                    title={`${screenName(screen)}\n${silenceName(silence)}`}
+                    data-stretch="screen-no-sound"
+                  >
+                    <Dashes />
+                    <span
+                      className="absolute inset-y-0 left-0 overflow-hidden bg-(--brand) text-white"
+                      style={{ width: `${percent(at - both.from, both.to - both.from)}%` }}
+                    >
+                      <Dashes />
+                    </span>
+                  </span>
+                ) : (
+                  []
+                )
+              })
+            )}
+          </>
+        }
+      />
+      {screens.length + silences.length > 0 ? (
+        <ul className="sr-only">
+          {[
+            ...screens.map((span) => ({ at: span.from, name: screenName(span) })),
+            ...silences.map((span) => ({ at: span.from, name: silenceName(span) }))
+          ]
+            .sort((a, b) => a.at - b.at)
+            .map(({ name }) => (
+              <li key={name}>{name}</li>
+            ))}
+        </ul>
+      ) : null}
+    </>
+  )
+}
+
+const Dashes = () => (
+  <span className="absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2 bg-[repeating-linear-gradient(90deg,currentColor_0_3px,transparent_3px_7px)]" />
+)
+
+/** What `spans`, in their order, leave of a recording this long. */
+function spansBetween(spans: readonly Span[], length: number): Span[] {
+  const rest: Span[] = []
+  let from = 0
+  for (const span of [...spans, { from: length, to: length }]) {
+    if (span.from > from) rest.push({ from, to: span.from })
+    from = Math.max(from, span.to)
+  }
+  return rest
+}
+
+/** Opens the tooltip of the stretch under the pointer, which the slider's unseen input covers. */
+function pointAtStretch({ currentTarget: input, clientX, pointerType, buttons }: PointerEvent<HTMLInputElement>) {
+  if (pointerType !== 'mouse' || buttons) return
+  const under = [...input.parentElement!.querySelectorAll('[data-stretch]')]
+    .filter((el) => {
+      const { left, right } = el.getBoundingClientRect()
+      return left <= clientX && clientX <= right
+    })
+    .at(-1)
+  const over = new window.PointerEvent('pointerover', { bubbles: true, pointerType, relatedTarget: input })
+  ;(under ?? input).dispatchEvent(over)
+}
+
+/** A range drawn by hand, as browsers draw theirs differently. */
 function Slider({
   max,
   step,
@@ -473,9 +599,8 @@ function Slider({
   ariaLabel,
   ariaValueText,
   onChange,
-  pale = [],
   className,
-  children
+  track
 }: {
   max: number
   step: number
@@ -485,13 +610,13 @@ function Slider({
   ariaLabel: string
   ariaValueText?: string
   onChange: (value: number) => void
-  /** Stretches of the track drawn pale. */
-  pale?: { from: number; to: number }[]
   className: string
-  children?: ReactNode
+  /** Drawn in place of the plain track. */
+  track?: ReactNode
 }) {
+  const at = `${percent(value, end)}%`
   return (
-    // The input itself is unseen and lies over all of it, so dragging on a mark below the track goes there.
+    // The input itself is unseen and lies over all of it, so a drag can start anywhere on it.
     <div className={`relative ${className}`}>
       <input
         type="range"
@@ -502,27 +627,23 @@ function Slider({
         aria-label={ariaLabel}
         aria-valuetext={ariaValueText}
         onChange={(event) => onChange(Number(event.target.value))}
+        onPointerMove={track ? pointAtStretch : undefined}
         className="peer absolute inset-0 z-[1] m-0 h-full w-full cursor-pointer opacity-0"
       />
       <div
-        className="pointer-events-none absolute inset-x-2 top-3 h-1 rounded-full bg-(--border-default) peer-focus-visible:[&>i]:shadow-[0_0_0_3px_var(--brand-ring)]"
+        className="pointer-events-none absolute inset-x-2 inset-y-0 peer-focus-visible:[&>i]:shadow-(--focus-ring)"
         aria-hidden="true"
       >
-        <div className="h-full rounded-full bg-(--brand)" style={{ width: `${percent(value, end)}%` }} />
-        {pale.map(({ from, to }) => (
-          <span
-            key={from}
-            className="absolute inset-y-0 bg-(--surface-card) opacity-65"
-            style={{ left: `${percent(from, end)}%`, width: `${percent(to - from, end)}%` }}
-            data-no-sound=""
-          />
-        ))}
+        {track ?? (
+          <span className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-(--border-default)">
+            <span className="block h-full rounded-full bg-(--brand)" style={{ width: at }} />
+          </span>
+        )}
         <i
           className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--brand)"
-          style={{ left: `${percent(value, end)}%` }}
+          style={{ left: at }}
         />
       </div>
-      {children}
     </div>
   )
 }

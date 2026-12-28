@@ -5,10 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui'
 import { Segmented } from '@/components/ui/Segmented'
-import { SoundLoading, useMeetingRecording, type RecordingHandle } from '@/components/console/RecordingAudio'
+import { useMeetingRecording, type RecordingHandle } from '@/components/console/RecordingAudio'
 import { RecordingPlayer, SharedScreenFiles } from '@/components/console/RecordingPlayer'
 import { ApiError, type MeetingRecordingDto } from '@/lib/api'
-import { soundIn, transcribedOnly } from '@/lib/meeting-sound'
+import { allSilent, transcribedOnly } from '@/lib/meeting-sound'
 import { recordingSpan } from '@/lib/notes'
 
 interface Clip {
@@ -93,7 +93,7 @@ export type NotesRecordingRead = ReturnType<typeof useNotesRecording>
 
 export function NotesRecording({ recording }: { recording: NotesRecordingRead }) {
   const t = useTranslations('MeetingRecording')
-  const { read, status, part, show, players, loading, setFull, onSpan, onLoading, forget } = recording
+  const { read, status, part, show, players, setFull, onSpan, onLoading, forget } = recording
   const { data, mutate } = read
   // A phone's other tab takes the players away, and new ones know no paused segment.
   useEffect(() => forget, [forget])
@@ -101,7 +101,6 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
   if (!data && status === 404) return null
 
   const files = data?.files ?? []
-  const file = files.find((f) => f.part === part)
   const screensPartial = data?.screens?.partial ? <Line state="screens-partial">{t('screens.partial')}</Line> : null
   let body
   if (!data && status === undefined) body = <Line state="loading">{t('loading')}</Line>
@@ -129,26 +128,16 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
   else
     body = (
       <>
-        <div className="flex min-w-0 items-center gap-3">
-          {files.length > 1 ? (
-            <Segmented
-              ariaLabel={t('recording')}
-              size="sm"
-              value={String(part)}
-              onChange={(next) => show(Number(next))}
-              options={files.map((f) => ({ value: String(f.part), label: t('part', { n: f.part }) }))}
-              className="min-w-0 overflow-x-auto"
-            />
-          ) : (
-            <span className="font-sans text-[13px] font-medium leading-normal">{t('recording')}</span>
-          )}
-          <SoundLoading on={loading !== null && loading === part} />
-          {file ? (
-            <a className="lnk ml-auto flex-none font-sans text-[12px]" href={file.url} download>
-              {t('download')}
-            </a>
-          ) : null}
-        </div>
+        {files.length > 1 ? (
+          <Segmented
+            ariaLabel={t('recording')}
+            size="sm"
+            value={String(part)}
+            onChange={(next) => show(Number(next))}
+            options={files.map((f) => ({ value: String(f.part), label: t('part', { n: f.part }) }))}
+            className="max-w-full self-start overflow-x-auto"
+          />
+        ) : null}
         {/* Every part stays mounted, so each keeps its place when another is shown. */}
         {files.map((f) => (
           <div key={f.part} hidden={f.part !== part} data-notes-recording-part={f.part}>
@@ -184,12 +173,10 @@ export function NotesRecording({ recording }: { recording: NotesRecordingRead })
   )
 }
 
-/** Says that audio was off for a part of the meeting, or for all of it. */
+/** Says that a recording has no audio at all. */
 export function SoundLine({ files }: { files: MeetingRecordingDto['files'] }) {
   const t = useTranslations('MeetingRecording')
-  const sound = soundIn(files)
-  if (sound === 'all') return null
-  return <Line state={`sound-${sound}`}>{t(sound === 'some' ? 'audioOff' : 'noAudio')}</Line>
+  return allSilent(files) ? <Line state="sound-none">{t('noAudio')}</Line> : null
 }
 
 function Line({ state, children }: { state: string; children: string }) {

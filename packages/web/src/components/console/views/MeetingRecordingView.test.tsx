@@ -74,7 +74,9 @@ describe('the recording page', () => {
       )
     )
     expect(host.querySelector('h1')!.textContent).toBe('Recording of Weekly sync')
-    expect(host.textContent).toContain(' · Invited by Dana Example · Kept for as long as the meeting notes exist.')
+    expect(host.textContent).toContain(
+      ' · Invited by Dana Example · Kept for as long as the meeting notes exist. · 2.0 MB'
+    )
     const audio = host.querySelector('audio')!
     expect(audio.getAttribute('src')).toBe('https://store.example.test/part-1?sig=1')
     expect(host.querySelector('a[download]')!.getAttribute('href')).toBe('https://store.example.test/part-1?sig=1')
@@ -148,7 +150,7 @@ describe('the recording page', () => {
     expect(host.textContent).not.toMatch(/Kept for as long|Deleted with|No recording/)
   })
 
-  it('goes by what was kept and not by how the meeting started, and says where audio was off', async () => {
+  it('goes by what was kept and not by how the meeting started, and says where nothing has audio', async () => {
     const show = (more: Partial<MeetingRecordingDto>) =>
       act(async () =>
         root.render(<MeetingRecordingBody recording={recording(more)} renewing={false} onExpired={() => {}} />)
@@ -158,12 +160,14 @@ describe('the recording page', () => {
     const file = { ...recording().files[0]!, startMs: 0, endMs: 60_000 }
     const part = { ...file, sound: [{ startMs: 20_000, endMs: 60_000 }] }
     await show({ record: 'none', audioKept: true, files: [part] })
-    expect(host.textContent).toContain('Audio was off for part of this meeting.')
+    expect(host.querySelector('[data-stretch="no-sound"]')?.getAttribute('title')).toBe('Audio off 0:00 – 0:20')
+    expect(host.textContent).not.toMatch(/Audio was off|has no audio/)
     expect(host.textContent).not.toContain('transcribed only')
     await show({ audioKept: false, files: [{ ...file, sound: [] }] })
     expect(host.textContent).toContain('This recording has no audio.')
     await show({ files: [file] })
-    expect(host.textContent).not.toMatch(/Audio was off|has no audio/)
+    expect(host.querySelector('[data-stretch]')).toBeNull()
+    expect(host.textContent).not.toContain('has no audio')
   })
 
   it.each([

@@ -17,6 +17,7 @@ import {
 import {
   NOTES_SOURCE_PAGE_SIZE,
   recordingSpan,
+  saidWhileOff,
   transcriptFilePage,
   transcriptTimeline,
   type TranscriptItem
@@ -178,7 +179,8 @@ export function NotesTranscript({
                   clock={clock}
                   playing={clip === item.segment.seq}
                   loading={waits && clip === item.segment.seq}
-                  {...(files && playable(files, item.segment, clock) ? { onPlay: recording!.toggle } : {})}
+                  {...(files && held(recordingSpan, files, item.segment, clock) ? { onPlay: recording!.toggle } : {})}
+                  silent={!!files && held(saidWhileOff, files, item.segment, clock)}
                 />
               )
             )}
@@ -203,10 +205,15 @@ export function NotesTranscript({
   )
 }
 
-/** Whether the recording holds this segment: a chat message, or anything else that takes no time, was not said. */
-function playable(files: Parameters<typeof recordingSpan>[0], segment: NotesTranscriptSegmentDto, clock: number) {
+/** What `read` finds of this segment in the recording: a chat message, or anything else that takes no time, was not said. */
+function held(
+  read: typeof recordingSpan | typeof saidWhileOff,
+  files: Parameters<typeof recordingSpan>[0],
+  segment: NotesTranscriptSegmentDto,
+  clock: number
+): boolean {
   const [from, to] = [Date.parse(segment.at) - clock, Date.parse(segment.endAt) - clock]
-  return !segment.chat && to > from && recordingSpan(files, from, to) !== null
+  return !segment.chat && to > from && !!read(files, from, to)
 }
 
 const Empty = ({ text }: { text: string }) => (
@@ -218,6 +225,7 @@ const Item = memo(function Item({
   clock = 0,
   playing = false,
   loading = false,
+  silent = false,
   onPlay
 }: {
   item: TranscriptItem
@@ -225,6 +233,8 @@ const Item = memo(function Item({
   playing?: boolean
   /** It was asked to play and its sound has not arrived. */
   loading?: boolean
+  /** It was said while audio was off. */
+  silent?: boolean
   /** Plays or pauses this segment; absent where the recording has nothing of it. */
   onPlay?: NotesRecordingRead['toggle']
 }) {
@@ -288,6 +298,11 @@ const Item = memo(function Item({
               className={loading ? 'animate-spin' : undefined}
             />
           </button>
+        ) : silent ? (
+          <span className="flex flex-none items-center gap-1" data-transcript-no-audio="">
+            <Icon name="volume-x" size={12} />
+            {t('noAudio')}
+          </span>
         ) : null}
       </div>
       <p className="m-0 mt-[2px] whitespace-pre-wrap break-words font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)">

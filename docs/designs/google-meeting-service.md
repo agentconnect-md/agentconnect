@@ -1350,9 +1350,10 @@ later get the same line (§6).
 
 - **The notes** are written, saved and kept as any meeting's (§8.4). `ready` needs no recording, and
   `keepRecording` keeps what there is.
-- **The page.** Where only a part has sound, the bar of the player is pale over the stretches without it, and a line
-  below says "Audio was off for part of this meeting." It plays through them, as a shared screen can be there. A line of the
-  transcript has a play button when some of it was recorded. Where no audio was ever kept and no screen was recorded, there is no
+- **The page.** Where only a part has sound, the bar of the player is a dashed line over the stretches without it, and a
+  tooltip there says when audio was off. It plays through them, as a shared screen can be there. A line of the
+  transcript has a play button when some of it was recorded, and says "No audio" in its place when it was said while audio was
+  off. Where no audio was ever kept and no screen was recorded, there is no
   player, and in its place it says "This meeting was transcribed only; no audio was saved.", also on the recording page. With screens
   alone the player shows them, and the line says "This recording has no audio."
 - **In the tools.** `getMeeting` says with `audio.on` whether audio is recorded now. `recording` is `none`, which is not a fault,
@@ -1584,15 +1585,17 @@ screen is above the player, in step with it and without sound of its own.
 - The picture appears by itself when the position is inside a share, and goes away when nobody shares.
 - When several people share at that moment, a switch above the picture names each presenter. The one who started
   last is shown. A choice made by hand stays until that share ends.
-- Marks under the progress bar show when each presenter shared. Dragging there goes to it.
+- The progress bar is thicker where a screen was shared, and a tooltip there says when. Shares that overlap or touch
+  are one stretch, and the bar does not tell presenters apart (the owner, 2026-12-28). Where audio was off during a share, the
+  thick bar has the dashes of §7.5 inside. A screen reader finds all stretches in a list after the bar.
 - A transcript segment's button plays the sound and the picture together, and stops both at its end.
 - The picture can be enlarged, as the panel is narrow. On a phone it then takes the whole screen, turned on its side
   while the phone is held upright, with the switch and the bar on top of it until a tap hides them.
 - The recording page shows the same. The loading, missing, failed and cannot-play states apply to the picture
   and do not stop the sound. Each video can be downloaded, with its sound; without any audio file the videos are listed to download.
-- A part of the recording with a shared screen has the console's own play button and progress bar, since the browser's
-  give no place for the marks, and beside them the speed and the volume. A phone gets only a mute button for the
-  volume, since it has keys for it. A part without a shared screen keeps the browser's.
+- Every recording has the console's own controls, since the browser's give no place for these stretches: one row with
+  play, the time, the volume, the speed and the download, and the bar below it over the full width. The volume's slider opens
+  on hover or keyboard focus. A phone gets only a mute button for the volume, since it has keys for it.
 - Safari plays AV1 only on Apple devices with a decoder for it. On the others the picture says that it cannot be
   played, and the file can be downloaded.
 - The picture is moved when it is more than a second away from the sound, and otherwise catches up by its speed.
