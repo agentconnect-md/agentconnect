@@ -73,6 +73,9 @@ describe('the shared screens of a recording', () => {
     ])
     const inside = sharesOf([file(1, 0, 90_000, 'Ada'), file(2, 10_000, 20_000, 'Grace'), file(3, 90_000, 95_000)], 1)
     expect(shareStretches(inside)).toEqual([{ startMs: 0, endMs: 95_000 }])
+    // Between two shares there is no picture, however short that is.
+    const apart = sharesOf([file(1, 0, 10_000, 'Ada'), file(2, 10_800, 20_000, 'Grace')], 1)
+    expect(shareStretches(apart)).toHaveLength(2)
   })
 })
 
