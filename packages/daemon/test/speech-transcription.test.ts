@@ -38,7 +38,7 @@ describe('one clip to the transcription endpoint', () => {
   })
 
   it('reports no figure for an endpoint that sends none, or one that is not a count', async () => {
-    for (const usage of [undefined, {}, { seconds: '12' }, { seconds: -1 }, { seconds: Number.NaN }]) {
+    for (const usage of [undefined, {}, { seconds: '12' }, { seconds: -1 }, { seconds: 0 }, { seconds: Number.NaN }]) {
       const { fetcher } = endpoint({ text: 'hello', ...(usage ? { usage } : {}) })
       const clip = { credentials: KEY, model: 'gpt-transcribe', audio: Buffer.from('x'), fetcher }
       expect(await transcribeClip(clip)).toEqual({ text: 'hello' })

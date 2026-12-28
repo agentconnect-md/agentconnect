@@ -179,6 +179,94 @@ describe('webchat voice — budgets over a rolling hour (§5.2)', () => {
   })
 })
 
+describe('webchat voice — what the budgets must not let through', () => {
+  it('holds an agent whose organization is unknown to an organization budget all the same', async () => {
+    const { ask } = setup({
+      config: { enabled: true, userSecondsPerHour: 1_000, orgSecondsPerHour: 25 },
+      orgOf: () => undefined
+    })
+    for (const userId of ['a', 'b', 'c']) expect((await ask({ userId })).ok).toBe(true)
+    expect(await ask({ userId: 'd' })).toEqual({ ok: false, reason: 'limited' })
+  })
+
+  it('answers every call limited under a budget of zero, and asks for no credential', async () => {
+    const { ask, credentials } = setup({ config: { enabled: true, userSecondsPerHour: 0, orgSecondsPerHour: 100 } })
+    expect(await ask()).toEqual({ ok: false, reason: 'limited' })
+    expect(credentials).not.toHaveBeenCalled()
+  })
+
+  it('counts a call that timed out or faulted after it left, at the estimate, so failures cannot run without end', async () => {
+    // 20 000 bytes are ten seconds at the estimate: three failures fill this user's 30.
+    for (const fault of [
+      new TranscriptionError('transient', 'The OpenAI endpoint answered 500.'),
+      new Error('aborted')
+    ]) {
+      const transcribe = vi.fn(async () => Promise.reject(fault))
+      const { ask } = setup({ transcribe })
+      for (let i = 0; i < 3; i++) expect(await ask({ clip: clip(20_000) })).toEqual({ ok: false, reason: 'failed' })
+      expect(await ask({ clip: clip(20_000) })).toEqual({ ok: false, reason: 'limited' })
+      expect(transcribe).toHaveBeenCalledTimes(3)
+    }
+  })
+
+  it('does not count a call the provider refused outright, which it did not bill', async () => {
+    for (const kind of ['refused', 'chunk'] as const) {
+      const transcribe = vi.fn(async () => Promise.reject(new TranscriptionError(kind, 'x')))
+      const { ask } = setup({ transcribe })
+      for (let i = 0; i < 6; i++) expect((await ask({ clip: clip(20_000) })).ok).toBe(false)
+      expect(transcribe).toHaveBeenCalledTimes(6)
+    }
+  })
+
+  it('counts a call with no user against its conversation, and another conversation apart', async () => {
+    const { ask } = setup()
+    const elsewhere = '44444444-4444-4444-8444-444444444444'
+    for (let i = 0; i < 3; i++) expect((await ask({ userId: undefined })).ok).toBe(true)
+    expect(await ask({ userId: undefined })).toEqual({ ok: false, reason: 'limited' })
+    expect((await ask({ userId: undefined, conversationId: elsewhere })).ok).toBe(true)
+  })
+})
+
+describe('webchat voice — what the log says of a failure', () => {
+  it("names the provider's status, a timeout and a fault by its code, and still no content", async () => {
+    const coded = Object.assign(new Error('the frame that failed: secret text'), {
+      name: 'WireError',
+      code: 'SCOPE_DENIED'
+    })
+    const cases: [Partial<WebchatVoiceDeps>, string][] = [
+      [
+        {
+          transcribe: async () =>
+            Promise.reject(new TranscriptionError('refused', 'The OpenAI endpoint answered 401 to transcription.'))
+        },
+        '→ unavailable (refused: The OpenAI endpoint answered 401 to transcription.) in'
+      ],
+      [{ credentials: async () => Promise.reject(coded) }, '→ failed (WireError SCOPE_DENIED) in'],
+      [
+        { transcribe: async () => Promise.reject(new DOMException('timed out', 'TimeoutError')) },
+        '→ failed (TimeoutError) in'
+      ]
+    ]
+    for (const [over, expected] of cases) {
+      const { ask, lines } = setup(over)
+      await ask()
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain(expected)
+      expect(lines[0]).not.toContain('secret text')
+    }
+  })
+
+  it('logs an answer it could not send rather than leave a rejection unhandled', async () => {
+    const { voice, call, lines } = setup()
+    voice.start(call(), () => {
+      throw new Error('socket gone')
+    })
+    await vi.waitFor(() => expect(lines.at(-1)).toBe(`webchat voice: ${CONV} answer not sent (Error)`))
+    // The caller's place was freed before the answer was tried.
+    expect(voice.start(call(), () => undefined)).toBe(true)
+  })
+})
+
 describe('webchatVoiceConfig', () => {
   it('is off unless the operator turns it on, with the default budgets', () => {
     expect(webchatVoiceConfig({})).toEqual({
@@ -192,13 +280,15 @@ describe('webchatVoiceConfig', () => {
       expect(webchatVoiceConfig({ WEBCHAT_VOICE_ENABLED: off }).enabled).toBe(false)
   })
 
-  it("reads the operator's budgets and keeps the default for a value that is not a positive number", () => {
+  it("reads the operator's budgets, zero included, and keeps the default for a value that is not a count", () => {
     const set = webchatVoiceConfig({
       WEBCHAT_VOICE_USER_SECONDS_PER_HOUR: '600',
       WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: ' 7200 '
     })
     expect([set.userSecondsPerHour, set.orgSecondsPerHour]).toEqual([600, 7_200])
-    for (const bad of ['0', '-5', 'many', ' ']) {
+    // Zero is a budget an operator can mean: nobody may dictate.
+    expect(webchatVoiceConfig({ WEBCHAT_VOICE_USER_SECONDS_PER_HOUR: '0' }).userSecondsPerHour).toBe(0)
+    for (const bad of ['-5', 'many', ' ']) {
       expect(webchatVoiceConfig({ WEBCHAT_VOICE_USER_SECONDS_PER_HOUR: bad }).userSecondsPerHour).toBe(
         VOICE_USER_SECONDS_PER_HOUR
       )

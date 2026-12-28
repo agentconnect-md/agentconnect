@@ -1376,11 +1376,14 @@ describe('voice input — the transcribe op (webchat-voice-input.md §4)', () =>
   })
 
   it('still answers a bare error for a frame that names no call', async () => {
-    const { transport } = build()
-    transport.feed(frame({ callId: 'not-a-uuid' }))
-    await tick()
-    expect(answered(transport)).toEqual([])
-    expect(transport.last('error')).toEqual({ type: 'error', message: 'unrecognized frame' })
+    // The second looks like a UUID and is not one the protocol takes, so an answer on it would not decode as a turn id.
+    for (const callId of ['not-a-uuid', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']) {
+      const { transport } = build()
+      transport.feed(frame({ callId }))
+      await tick()
+      expect(answered(transport)).toEqual([])
+      expect(transport.last('error')).toEqual({ type: 'error', message: 'unrecognized frame' })
+    }
   })
 
   it('answers a second call failed without forwarding it while one waits', async () => {

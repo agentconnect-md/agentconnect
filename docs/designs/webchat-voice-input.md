@@ -72,11 +72,12 @@ What the user sees:
 - **Inline bytes already ride that socket.** A webchat image travels in the `turn` frame as
   base64, at most `WEBCHAT_IMAGE_MAX_BYTES` (160 KiB), under the 256 KiB `MAX_FRAME_BYTES`
   cap that every browser, relay and daemon frame shares.
-- **The daemon already transcribes.** `transcribeChunk` in `daemon/src/meetings/transcription.ts`
-  posts one standalone audio file to `{endpoint}/audio/transcriptions` with the
-  organization's `openai` connection — its key, endpoint and headers — and returns the text
-  ([meeting-notetaker.md](meeting-notetaker.md) §4.3, D3). It accepts Ogg Opus and WebM Opus
-  today.
+- **The daemon already transcribes.** `transcribeChunk`, in `daemon/src/meetings/` before
+  phase 1 moved it (§5), posts one standalone audio file to
+  `{endpoint}/audio/transcriptions` with the organization's `openai` connection — its key,
+  endpoint and headers — and returns the text
+  ([meeting-notetaker.md](meeting-notetaker.md) §4.3, D3). It accepted Ogg Opus and WebM
+  Opus then.
 - **A speech seam is drafted, not built.** [voice-meeting-participation.md](voice-meeting-participation.md)
   §5.1 describes a daemon-side `SpeechToText` with a one-file `transcribe(bytes, mimeType)`
   beside its live stream. No code declares that interface yet;
@@ -491,9 +492,12 @@ are conditions of phase 2 turning the default on (§8.3, §9 Q4 and Q5).
 
 **The unit is the second the provider bills.** A transcription answer reports them
 (§10.1), and `transcribeClip` returns that figure beside the text. Where an endpoint
-reports none, the daemon counts the clip's bytes at the 16 kbit/s the console records at.
-That undercounts a client that encodes lower; reading the length from the container would
-close it, and is left until an endpoint without the figure is in use.
+reports none, or reports zero, the daemon counts the clip's bytes at the 16 kbit/s the
+console records at. That undercounts a client that encodes lower; reading the length from
+the container would close it, and is left until an endpoint without the figure is in use.
+A call that times out or faults after it has left is counted at the same estimate, since
+the provider may have served it and a caller could otherwise fail without end. A call the
+provider refused outright is not counted.
 
 **Two budgets, each over a rolling hour.**
 
@@ -509,7 +513,12 @@ dollar. An operator sets either with `WEBCHAT_VOICE_USER_SECONDS_PER_HOUR` and
 conversation where there is none, as in step 2 of §5. The organization is the one the
 op's agent belongs to, which the daemon already knows for every agent it serves. That is
 the organization whose key is spent; the webchat message itself names an agent and no
-organization.
+organization. An agent whose organization the daemon cannot name shares one bucket with
+every other such agent, so the organization budget always binds. A budget of zero answers
+every call `limited`.
+
+A call with no `userId` has no user to bound it, so each conversation it opens gets a
+user's budget of its own. What bounds such a caller is the organization budget alone.
 
 **Where it is checked.** After the ack and before the credential request. A call from a
 user or an organization that has used its budget is answered `limited` (§4.2) and reaches

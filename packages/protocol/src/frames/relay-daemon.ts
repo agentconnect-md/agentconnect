@@ -27,6 +27,7 @@ import {
   WebchatPromptSuggestion,
   WebchatThreadId,
   WEBCHAT_VOICE_FEATURE,
+  WebchatVoiceCallId,
   WebchatVoiceClip,
   TurnThreadId
 } from './webchat.js'
@@ -440,11 +441,10 @@ export const RelayWebchatOp = z.discriminatedUnion('op', [
     appId: z.string().min(1).max(200),
     agentId: z.string().uuid().optional()
   }),
-  // One dictated clip to transcribe (webchat-voice-input.md §4.1). `callId` is the RELAY's own id on this hop,
-  // never the browser's: the daemon answers a `transcribe_result` under it and the relay puts the browser's back.
+  // One dictated clip to transcribe (webchat-voice-input.md §4.1); `callId` is the RELAY's own id on this hop, which the daemon answers under.
   z.object({
     op: z.literal('transcribe'),
-    callId: z.string().uuid(),
+    callId: WebchatVoiceCallId,
     audio: WebchatVoiceClip,
     // Stamped by the RELAY from its verified verdict, as a `turn`'s are; the daemon counts use against them.
     user: z.string().optional(),

@@ -175,6 +175,9 @@ export const WEBCHAT_VOICE_TEXT_MAX = 16_000
 export const WEBCHAT_VOICE_REASONS = ['unavailable', 'refused', 'failed', 'limited'] as const
 export type WebchatVoiceReason = (typeof WEBCHAT_VOICE_REASONS)[number]
 
+/** A voice call's id: a UUID, since its answer rides it as a turn id. */
+export const WebchatVoiceCallId = z.string().uuid()
+
 /** One dictated clip. The container list is closed: a peer that does not know one refuses it. */
 export const WebchatVoiceClip = z.object({
   mimeType: z.enum(['audio/webm', 'audio/ogg', 'audio/mp4']),
@@ -702,7 +705,7 @@ export const WebchatEvent = z.discriminatedUnion('kind', [
     outcome: McpAppRpcResult
   }),
   // One dictated clip's answer (webchat-voice-input.md §4.2); the relay hands it to the asking connection alone, never to the conversation.
-  z.object({ kind: z.literal('transcribe_result'), callId: z.string().uuid(), outcome: WebchatVoiceOutcome }),
+  z.object({ kind: z.literal('transcribe_result'), callId: WebchatVoiceCallId, outcome: WebchatVoiceOutcome }),
   // A shared image, already committed to the transcript; later original changes arrive as `image_update`.
   SharedImage.extend({
     kind: z.literal('image'),

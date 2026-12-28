@@ -8475,6 +8475,11 @@ export class Daemon {
   }
 
   /** azure-devops-integration.md §6.1, §11.9: the provider and its hooks, advertised together exactly while the credential proxy carries them. */
+  /** The relay capabilities a running facet holds: Azure DevOps service hooks go only to a daemon advertising both strings (§11.9), a `transcribe` op only where voice input is on. */
+  private relayFacetCapabilities(): string[] {
+    return [...this.azureDevOpsFeatures(), ...(this.webchatVoice ? [RD_WEBCHAT_VOICE_V1] : [])]
+  }
+
   private azureDevOpsFeatures(): string[] {
     return this.credentialProxy ? [AZURE_DEVOPS_V1_FEATURE, AZURE_DEVOPS_HOOKS_V1_FEATURE] : []
   }
@@ -38244,8 +38249,7 @@ export class Daemon {
       apiKey: () => cpKey,
       ...(this.clusterIdentityToken ? { clusterIdentityToken: this.clusterIdentityToken } : {}),
       daemonId: () => this.cfg.daemonId,
-      // The relay dispatches Azure DevOps service hooks only to a daemon advertising both strings (§11.9), and a `transcribe` op only where voice input is on.
-      capabilities: () => [...this.azureDevOpsFeatures(), ...(this.webchatVoice ? [RD_WEBCHAT_VOICE_V1] : [])],
+      capabilities: () => this.relayFacetCapabilities(),
       clock: systemClock,
       connect: (relayUrl) =>
         ClientTransport.dial(relayUrl, {

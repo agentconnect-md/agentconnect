@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   RD_WEBCHAT_VOICE_V1,
+  WEBCHAT_VOICE_FEATURE,
   buildRelayDaemonFrame,
   decodeRelayDaemonFrame,
   type RdChatEvent
@@ -22,6 +23,7 @@ const daemons: Daemon[] = []
 
 afterEach(async () => {
   delete process.env.WEBCHAT_VOICE_ENABLED
+  vi.unstubAllGlobals()
   for (const daemon of daemons.splice(0)) await daemon.stop()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -73,6 +75,9 @@ describe('the transcribe op at the daemon', () => {
   it('is refused, and the capability not advertised, while the operator has not turned it on', async () => {
     const { internal, op, chat } = await start()
     expect(internal.webchatVoice).toBeUndefined()
+    // Neither half is advertised: the feature the console reads from the Control Plane, nor the capability the relay reads from the hello.
+    expect(internal.registrationFeatures()).not.toContain(WEBCHAT_VOICE_FEATURE)
+    expect(internal.relayFacetCapabilities()).not.toContain(RD_WEBCHAT_VOICE_V1)
     expect(await op({ op: 'transcribe', callId, audio })).toEqual({
       msgId: 'msg-1',
       accepted: false,
@@ -85,6 +90,8 @@ describe('the transcribe op at the daemon', () => {
     process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, op, chat, relayed } = await start()
     expect(internal.webchatVoice).toBeInstanceOf(WebchatVoice)
+    expect(internal.registrationFeatures()).toContain(WEBCHAT_VOICE_FEATURE)
+    expect(internal.relayFacetCapabilities()).toContain(RD_WEBCHAT_VOICE_V1)
     // No control plane is connected here, so the credential cannot be asked for: the call fails after its ack.
     expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toEqual({ msgId: 'msg-1', accepted: true })
     await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
@@ -133,6 +140,35 @@ describe('the transcribe op at the daemon', () => {
     })
   })
 
+  it('sends the provider the clip and the model and no prompt, as the daemon itself wires it', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, op, chat, relayed } = await start()
+    internal.cpClient = {
+      requestProviderCredentials: async () => ({ credentials: { apiKey: 'sk-test', endpoint: null, headers: {} } })
+    }
+    const seen: Request[] = []
+    vi.stubGlobal('fetch', async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push(new Request(url, init))
+      return Response.json({ text: 'hello', usage: { type: 'duration', seconds: 2 } })
+    })
+    try {
+      expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({ accepted: true })
+      await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
+    } finally {
+      internal.cpClient = undefined
+    }
+    const requests = seen.filter((request) => request.url.endsWith('/audio/transcriptions'))
+    expect(requests).toHaveLength(1)
+    const form = await requests[0]!.formData()
+    expect(form.has('prompt')).toBe(false)
+    expect([...form.keys()].sort()).toEqual(['file', 'model', 'response_format'])
+    expect(form.get('model')).toBe('gpt-transcribe')
+    expect((form.get('file') as File).name).toBe('chunk.webm')
+    expect(relayed()[0]).toMatchObject({
+      frame: { payload: { event: { output: { event: { outcome: { ok: true, text: 'hello' } } } } } }
+    })
+  })
+
   it('answers a frame sent again from its ack memory: one accepted ack and one provider call', async () => {
     process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, chat } = await start()
@@ -161,7 +197,30 @@ describe('the transcribe op at the daemon', () => {
     await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
   })
 
-  it('names the capability it sends the relay only while voice input is on', () => {
-    expect(RD_WEBCHAT_VOICE_V1).toBe('webchat-voice-v1')
+  it('joins a frame sent again while its admission is still in flight: neither copy is refused as a second call', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, chat } = await start()
+    const transcribe = vi.fn(() => new Promise<never>(() => undefined))
+    internal.webchatVoice = new WebchatVoice({
+      config: { enabled: true, userSecondsPerHour: 1_800, orgSecondsPerHour: 14_400 },
+      credentials: async () => ({ apiKey: 'sk-test', endpoint: null, headers: {} }),
+      transcribe,
+      orgOf: () => 'org-a',
+      now: () => Date.now(),
+      log: { info: () => undefined }
+    })
+    const msg = {
+      source: 'webchat',
+      agentId,
+      sessionKey: chatId,
+      msgId: 'voice-msg-2',
+      chatId,
+      payload: { op: 'transcribe', callId, audio, userId: 'user-1' }
+    }
+    // Both copies are in before either ack is out, which is what a relay's resend during a slow admission looks like.
+    const acks = await Promise.all([internal.handleRelayMsg(msg, chat), internal.handleRelayMsg(msg, chat)])
+    expect(acks[0]).toMatchObject({ msgId: 'voice-msg-2', accepted: true })
+    expect(acks[1]).toEqual(acks[0])
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
   })
 })

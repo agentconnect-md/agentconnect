@@ -36,6 +36,7 @@ import {
   WEBCHAT_VOICE_FEATURE,
   CONTINUATION_THREADS_FEATURE,
   WebchatTimeZone,
+  WebchatVoiceCallId,
   type WebchatPost,
   type WebchatRemoteMcpEntitlement,
   type WebchatVoiceOutcome,
@@ -135,7 +136,9 @@ function frameShape(frame: unknown): string {
 function voiceCallIdOf(frame: unknown): string | undefined {
   if (typeof frame !== 'object' || frame === null) return undefined
   const m = frame as Record<string, unknown>
-  return m.type === 'transcribe' && typeof m.callId === 'string' && UUID_RE.test(m.callId) ? m.callId : undefined
+  // The protocol's own check, not a looser one: the answer rides this id as a turn id the browser decodes.
+  const callId = m.type === 'transcribe' ? WebchatVoiceCallId.safeParse(m.callId) : undefined
+  return callId?.success ? callId.data : undefined
 }
 
 /** Parse a browser envelope into a webchat op (+ targeting), or null if unrecognized. */
@@ -485,7 +488,10 @@ export class RelayBrowserConnection implements ChatSink, VoiceCallSink {
     if (!op) {
       // A voice call that fails the schema is answered under its `callId`: a bare error names no call, and the console would pin it on the running turn.
       const callId = voiceCallIdOf(parsed)
-      if (callId !== undefined) return this.onVoiceResult(callId, { ok: false, reason: 'refused' })
+      if (callId !== undefined) {
+        this.deps.log.warn(`webchat: refused a voice clip in ${this.deps.chatId} (${frameShape(parsed)})`)
+        return this.onVoiceResult(callId, { ok: false, reason: 'refused' })
+      }
       this.deps.log.warn(`webchat: unrecognized frame in ${this.deps.chatId} (${frameShape(parsed)})`)
       this.send({ type: 'error', message: 'unrecognized frame' })
       return

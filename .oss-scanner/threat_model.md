@@ -740,8 +740,10 @@ and operator control of deployment secrets.
   daemon, which sends it to the provider behind the organization's `openai` connection. Anyone who may send a
   message on that webchat connection may call it, a token minted for an API key included. A daemon serves it
   only where its operator set `WEBCHAT_VOICE_ENABLED`; otherwise it neither advertises `webchat-voice-v1` nor
-  admits the op. The spend is bounded by one call in flight for a caller and by the daemon's budget of billed
-  seconds for a user and for an organization over a rolling hour, answered `limited` beyond it. Those counts
+  admits the op. The spend is bounded by one call in flight for a user and by the daemon's budget of billed
+  seconds for a user and for an organization over a rolling hour, answered `limited` beyond it. A token that
+  names no user is counted by its conversation, so only the organization budget bounds what it spends across
+  conversations. Those counts
   are in one daemon's memory, so a restart empties them and a pool's ceiling is the budget times its members;
   that is stated, not a finding. The text is a draft for the one connection that asked. The relay forwards the
   op under an id it mints, never the browser's `callId`, and hands a `transcribe_result` to a browser only when

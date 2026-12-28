@@ -99,7 +99,8 @@ export async function transcribeClip(req: TranscribeRequest): Promise<Transcript
   if (typeof text !== 'string') throw new TranscriptionError('transient', 'The OpenAI endpoint answered with no text.')
   // `usage: { type: 'duration', seconds }` on OpenAI's endpoint; another compatible one may send none.
   const seconds = (body as { usage?: { seconds?: unknown } }).usage?.seconds
-  const billed = typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0
+  // A figure of zero is no figure: the caller's own estimate must not be switched off by an endpoint that reports nothing real.
+  const billed = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
   return { text: text.trim(), ...(billed ? { billedSeconds: seconds } : {}) }
 }
 
