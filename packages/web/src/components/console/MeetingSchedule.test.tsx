@@ -289,6 +289,26 @@ describe('Upcoming', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('moves on to the next start when the one it was opened with is over, and refuses a past one that was typed', async () => {
+    mocks.schedules.mockResolvedValue({ schedules: [weekly] })
+    await render()
+    await menuOf(upcoming()[0]!)
+    await pick('Edit')
+    vi.setSystemTime(Date.parse(weekly.nextAt) + 60_000)
+    mocks.update.mockRejectedValue(new ApiError('past', 400, 'MEETING_TIME_PAST'))
+    await submit()
+    expect(dialog()!.textContent).toContain('Choose a time in the future.')
+    const next = { ...weekly, date: '2027-01-19', nextAt: '2027-01-19T10:00:00.000Z' }
+    mocks.schedules.mockResolvedValue({ schedules: [next] })
+    await submit()
+    expect(dialog()!.textContent).toContain('This meeting started while you were editing')
+    expect(field('Date').value).toBe('2027-01-19')
+    await fill('Date', '2027-01-05')
+    await submit()
+    expect(mocks.update).toHaveBeenCalledTimes(2)
+    expect(dialog()!.textContent).toContain('Choose a time in the future.')
+  })
+
   it('shows the schedule as it is now when its meeting started during the edit, and says when it is gone', async () => {
     mocks.schedules.mockResolvedValue({ schedules: [weekly] })
     await render()

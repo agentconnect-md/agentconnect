@@ -631,6 +631,8 @@ function JoinMeetingDialog({
   const offered: Record<MeetingRecord, boolean> = { audio: true, screen: screens, none: transcribeOnly }
   const options = (['audio', 'screen', 'none'] as const).filter((option) => offered[option] || record === option)
 
+  const untouched = (at: MeetingWhen) => at.date === editing?.date && at.time === editing.time
+
   /** Saves the scheduled join; one whose occurrence started meanwhile is shown as it is now. */
   const save = async (ask: MeetingJoinInput, at: MeetingWhen) => {
     try {
@@ -639,9 +641,13 @@ function JoinMeetingDialog({
       void onScheduled()
       onClose()
     } catch (cause) {
-      const why = scheduleRefusalOf(cause, editing !== undefined)
+      const answered = scheduleRefusalOf(cause, editing !== undefined)
       const read = await onScheduled()
-      const now = why === 'passed' && read ? read.find((row) => row.id === editing?.id) : undefined
+      const current = read?.find((row) => row.id === editing?.id)
+      // A start nobody touched is past because the schedule moved on during the edit.
+      const movedOn = answered === 'past' && read && untouched(at) && current?.nextAt !== editing?.nextAt
+      const why = movedOn ? 'passed' : answered
+      const now = why === 'passed' ? current : undefined
       if (now) {
         setEditing(now)
         setValue(meetUrl(now.code))
@@ -659,7 +665,7 @@ function JoinMeetingDialog({
     if (inFlight.current) return
     const url = meetingLink(value)
     if (!url) return setRefused('invalidLink')
-    if (when && (startOf(when) ?? 0) <= Date.now()) return setRefused('past')
+    if (when && (startOf(when) ?? 0) <= Date.now() && !untouched(when)) return setRefused('past')
     inFlight.current = true
     setSending(true)
     setRefused(null)
