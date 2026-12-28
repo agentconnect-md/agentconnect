@@ -644,7 +644,8 @@ first. On current Chrome, Firefox and Safari, desktop and mobile:
   between two of them.
 - Send segments of each container to the transcription endpoint and confirm they are
   accepted, MP4 in particular, and compare the text of a cut recording with the text of the
-  same speech sent whole.
+  same speech sent whole. No browser run so far records MP4, so §10.6 sent segments
+  encoded as MP4 by other means, and the endpoint took them.
 - Time each of those calls from the end of its segment to its text, for segments across the
   range of §6.2, and set it beside the second or two §1 aims at. The earlier runs sent
   whole sentences, not segments: about three seconds for synthesized ones of five and nine
@@ -1356,13 +1357,22 @@ Two remedies were tried on the same recording, and neither is taken up:
   number wrong. It added errors of its own: English terms the speaker said came back
   translated into Mandarin, one phrase was dropped, and others were changed.
 
+Every browser run so far records WebM, so the other container the op admits (§4.1) was
+tried from the same recording. Its 23 segments at 600 milliseconds were encoded again as
+AAC in MP4, at 48 kbit/s, once as a plain file and once fragmented, which is how a
+browser's recorder writes one. The endpoint took all 46 under the `.mp4` name, in 0.5 to
+1.9 seconds a call, and billed them the 114 seconds it billed the WebM segments. The text
+had the same weak places and differed in a few words either way, as two sendings of the
+same WebM segments do.
+
 What they did not show:
 
 - One speaker, one microphone, and a passage read aloud, not dictation thought up as it is
   spoken. One call for each segment in each of the four ways.
 - No script to count against. A word the whole recording got wrong and a segment got
   right is not counted in a segment's favour.
-- The segments cut again were encoded by another encoder than the browser's.
+- The segments cut again, the MP4 ones included, were encoded by another encoder than a
+  browser's. What Safari on iOS writes is not known.
 - The glossary of §5.1. The words that went wrong are the kind it would hold, product
   names above all, but only where the speaker had typed them. §10.7 measures it.
 
