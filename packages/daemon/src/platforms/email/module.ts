@@ -9,7 +9,7 @@ import {
   type WireEmailCalendar,
   type WireEmailAdapterExt as EmailExt
 } from '@agentconnect.md/protocol'
-import { emailParticipants, renderEmailHeaderBlock } from '@agentconnect.md/message'
+import { emailCancelsEvent, emailParticipants, renderEmailHeaderBlock } from '@agentconnect.md/message'
 import type { ReadAsker } from '../../assistant/place-access.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import type { EmailMessages } from '../../store/email-messages.js'
@@ -158,6 +158,8 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
       const replying = ext.tag !== undefined || ext.inReplyTo !== undefined || ext.references.length > 0
       const answering = !sender?.allowed && !anyone && replying && isOutsider(sender)
       if (!sender?.allowed && !anyone && !answering) return 'rejected'
+      // An automatic mail is read for the event it cancels and nothing else, before it could be recorded, run or answered (§4 step 1).
+      if (ext.automatic) return answering ? 'rejected' : await settleAutomatic(host, msg, normalized, ext, anyone)
       let placement
       try {
         placement = await placeEmail(ext, conn.address, conn)
@@ -261,6 +263,33 @@ export function emailRelayIngress(host: EmailModuleHost): RelayIngressStrategy {
     // The relay settles a redelivery from the admission, so the ack waits for the durable row (§5.5).
     requireDurable: true,
     receiptId: emailDeliveryReceiptId
+  }
+}
+
+// Whatever the meetings path makes of the cancellation, the mail is done with; it keeps no index row, so no reply ever goes to it.
+async function settleAutomatic(
+  host: EmailModuleHost,
+  msg: RdMsgIm,
+  message: NormalizedMessage,
+  ext: EmailExt,
+  outsider: boolean
+): Promise<'settled' | 'retry'> {
+  const { calendar } = ext
+  if (!calendar || !host.invite || !emailCancelsEvent(calendar)) return 'settled'
+  try {
+    const member = outsider ? undefined : await host.members.consoleUser(msg.agentId, ext.from.address)
+    await host.invite({
+      agentId: msg.agentId,
+      integrationId: msg.integrationId,
+      message,
+      calendar,
+      requester: member ? { kind: 'console', userId: member } : null,
+      requesterName: member ? ext.from.name : undefined
+    })
+    return 'settled'
+  } catch (err) {
+    host.warn(`email: reading a cancellation failed (${(err as Error).message}); it is retried`)
+    return 'retry'
   }
 }
 

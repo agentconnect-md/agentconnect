@@ -41,7 +41,10 @@ function mail(over: Record<string, unknown> = {}): WireEmailAdapterExt {
   } as WireEmailAdapterExt
 }
 
-function ingress(invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>) {
+function ingress(
+  invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>,
+  whoMayWrite: 'members' | 'anyone' = 'anyone'
+) {
   const conn = { address: AGENT } as unknown as EmailConnection
   const members = new EmailMembers({
     ask: async (_agent, addresses) => ({
@@ -63,7 +66,7 @@ function ingress(invite: (mail: EmailInvite) => Promise<'consumed' | 'ordinary'>
     connection: () => conn,
     members,
     placeExternal: () => {},
-    whoMayWrite: () => 'anyone',
+    whoMayWrite: () => whoMayWrite,
     store: () => ({ emailMessages: { record, get } as never }),
     invite: received,
     now: () => 5,
@@ -138,5 +141,54 @@ describe('an invite in an admitted mail', () => {
     const stored = JSON.parse((record.mock.calls[0] as unknown as [{ mail: string }])[0].mail)
     expect(stored.calendar).toBeUndefined()
     expect(stored.subject).toBe('Invitation: Release planning')
+  })
+})
+
+describe('an automatic mail that cancels an event', () => {
+  const CANCEL = { method: 'CANCEL', text: 'BEGIN:VCALENDAR\r\nMETHOD:CANCEL\r\nEND:VCALENDAR\r\n' }
+  const automatic = (over: Record<string, unknown> = {}) =>
+    delivery(mail({ automatic: true, calendar: CANCEL, ...over }))
+
+  it.each(['consumed', 'ordinary'] as const)(
+    'is settled with no record when the meetings path finds it %s',
+    async (found) => {
+      const { strategy, record, received } = ingress(async () => found)
+      const { msg, normalized } = automatic()
+      expect(await strategy.admit!(msg, normalized)).toBe('settled')
+      expect(received.mock.calls[0]![0]).toMatchObject({
+        calendar: CANCEL,
+        requester: { kind: 'console', userId: 'user-alice' }
+      })
+      expect(record).not.toHaveBeenCalled()
+    }
+  )
+
+  it('passes the same member check as any mail', async () => {
+    const stranger = { from: { address: 'eve@outside.example.test' }, inReplyTo: 'm1@corp.example.test' }
+    const members = ingress(async () => 'consumed', 'members')
+    const refused = automatic(stranger)
+    expect(await members.strategy.admit!(refused.msg, refused.normalized)).toBe('rejected')
+    expect(members.received).not.toHaveBeenCalled()
+    const anyone = ingress(async () => 'consumed')
+    const taken = automatic(stranger)
+    expect(await anyone.strategy.admit!(taken.msg, taken.normalized)).toBe('settled')
+    expect(anyone.received.mock.calls[0]![0]).toMatchObject({ requester: null })
+  })
+
+  it('schedules nothing, whatever else its calendar part says', async () => {
+    const { strategy, received } = ingress(async () => 'consumed')
+    for (const calendar of [{ method: 'CANCEL', text: 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n' }, undefined]) {
+      const { msg, normalized } = automatic({ calendar })
+      expect(await strategy.admit!(msg, normalized)).toBe('settled')
+    }
+    expect(received).not.toHaveBeenCalled()
+  })
+
+  it('comes again when the cancellation could not be kept', async () => {
+    const { strategy } = ingress(async () => {
+      throw new Error('store unavailable')
+    })
+    const { msg, normalized } = automatic()
+    expect(await strategy.admit!(msg, normalized)).toBe('retry')
   })
 })

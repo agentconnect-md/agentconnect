@@ -21355,6 +21355,7 @@ export class Daemon {
     const admit = await this.platformModules.get(normalized.platform)?.relayIngress?.admit?.(msg, normalized)
     if (admit === 'retry') return imRejected(msg.msgId, false, 'not_ready', true)
     if (admit === 'rejected') return imRejected(msg.msgId, false, 'rejected', false)
+    if (admit === 'settled') return imAdmitted(msg.msgId)
     this.platformModules.get(normalized.platform)?.relayIngress?.observe?.(msg, normalized)
     // Before the turn this message starts reads the place's trust level (assistant-mode.md §5.3).
     this.placeTrust.observe(normalized, [msg.integrationId])

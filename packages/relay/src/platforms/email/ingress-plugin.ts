@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import {
   canonicalEmailAddress,
   emailAutomaticReason,
+  emailCancelsEvent,
   emailParticipants,
   evaluateEmailAuthentication,
   normalizeEmailMessage,
@@ -10,6 +11,7 @@ import {
 } from '@agentconnect.md/message'
 import {
   EMAIL_PLATFORM,
+  RD_EMAIL_AUTOMATIC_CANCEL_V1,
   RD_EMAIL_CALENDAR_V1,
   WireEmailCall,
   WireEmailSendTicketCall,
@@ -32,7 +34,13 @@ import { readEmailMime } from './mime.js'
 import { registerEmailSendRoute } from './send-route.js'
 import { mintEmailTicket } from './ticket.js'
 import type { BotAssignment } from '../../bot-arbitration.js'
-import type { DemuxHints, HandledDelivery, RelayIngressHost, RelayPlatformIngressPlugin } from '../contract.js'
+import type {
+  DemuxHints,
+  HandledDelivery,
+  RelayIngressHost,
+  RelayIngressSidecar,
+  RelayPlatformIngressPlugin
+} from '../contract.js'
 
 /** How long after a registration an address no bot holds is answered for a retry: bot assignments are replayed behind the snapshot, with nothing marking their end. */
 export const EMAIL_ASSIGNMENT_SETTLE_MS = 30_000
@@ -148,9 +156,16 @@ export function createEmailIngressPlugin(deps: EmailIngressPluginDeps = {}): Ema
 
     async handle(ingest, post, host): Promise<HandledDelivery> {
       const { botId } = ingest
+      let automatic: ReturnType<typeof emailAutomaticReason> = undefined
       const reject = (reason: string, why: string): HandledDelivery => {
+        // Automatic mail is never answered, not even with a refusal.
+        if (automatic) return discard(`${automatic}; ${why}`)
         host.log.info(`relay-ingress(${botId}): mail rejected (${why})`)
         return { syncResponse: emailReject(reason) }
+      }
+      const discard = (why: string): HandledDelivery => {
+        host.log.info(`relay-ingress(${botId}): automatic mail discarded (${why})`)
+        return { syncResponse: emailAccepted }
       }
       // The snapshot left between the route's check and this one: nothing can be judged, so the sender's server tries again.
       if (!config) return { admission: { disposition: 'retry', reason: 'not_ready' } }
@@ -163,16 +178,15 @@ export function createEmailIngressPlugin(deps: EmailIngressPluginDeps = {}): Ema
       }
       const from = mail.from?.[0]?.address ?? ''
       // §4 step 1: automatic mail is accepted and discarded, so two automatic responders never answer each other.
-      const automatic = emailAutomaticReason({
+      automatic = emailAutomaticReason({
         headers: mail.headers,
         envelopeFrom: post.envelopeFrom,
         from,
         mailDomain
       })
-      if (automatic) {
-        host.log.info(`relay-ingress(${botId}): automatic mail discarded (${automatic})`)
-        return { syncResponse: emailAccepted }
-      }
+      // A calendar mails its cancellations so marked; one goes on, to a daemon that takes it without a turn or an answer.
+      const marked = automatic !== undefined && automatic !== 'null_sender' && automatic !== 'own_domain'
+      if (automatic && !(marked && !post.truncated && emailCancelsEvent(mail.calendar))) return discard(automatic)
       // §4 step 2: only the topmost `Authentication-Results`, which the receiving provider prepended, is believed.
       const authenticated = evaluateEmailAuthentication({ headers: mail.headers, authservId, from })
       if (!authenticated.ok) return reject(EMAIL_REJECT_REASONS.unauthenticated, `sender: ${authenticated.reason}`)
@@ -184,6 +198,7 @@ export function createEmailIngressPlugin(deps: EmailIngressPluginDeps = {}): Ema
       })
       if (normalized.kind === 'invalid') return reject(INVALID_REASONS[normalized.reason], normalized.reason)
       const ext = normalized.message.adapterExt![EMAIL_PLATFORM] as WireEmailAdapterExt
+      if (automatic && !ext.calendar) return discard(automatic)
       // A repeat of an admitted message is settled without a second forward; any other repeat is judged again (§5.5).
       const dedupKey = `${EMAIL_PLATFORM}:${botId}:${ext.messageId}`
       if (host.dedupPeek(dedupKey)) {
@@ -207,18 +222,25 @@ export function createEmailIngressPlugin(deps: EmailIngressPluginDeps = {}): Ema
         // The envelope's tag names a started thread to the daemon, which alone knows whether it minted one (§5.1).
         adapterExt: {
           ...normalized.message.adapterExt,
-          [EMAIL_PLATFORM]: { ...ext, ...(ticket ? { ticket } : {}), ...(post.agentTag ? { tag: post.agentTag } : {}) }
+          [EMAIL_PLATFORM]: {
+            ...ext,
+            ...(ticket ? { ticket } : {}),
+            ...(post.agentTag ? { tag: post.agentTag } : {}),
+            ...(automatic ? { automatic: true } : {})
+          }
         }
       }
       // A daemon that predates the calendar part gets the mail without it.
       const { calendar, ...plain } = message.adapterExt![EMAIL_PLATFORM] as WireEmailAdapterExt
-      const fallback = calendar
-        ? {
-            feature: RD_EMAIL_CALENDAR_V1,
-            payload: { ...message, adapterExt: { ...message.adapterExt, [EMAIL_PLATFORM]: plain } }
+      const sidecar: RelayIngressSidecar | undefined = automatic
+        ? { requires: RD_EMAIL_AUTOMATIC_CANCEL_V1 }
+        : calendar && {
+            fallback: {
+              feature: RD_EMAIL_CALENDAR_V1,
+              payload: { ...message, adapterExt: { ...message.adapterExt, [EMAIL_PLATFORM]: plain } }
+            }
           }
-        : undefined
-      const admission = await host.forwardStrict(botId, message, fallback ? { fallback } : undefined)
+      const admission = await host.forwardStrict(botId, message, sidecar)
       // A retry is neither marked nor counted: the same message comes again, and must be forwarded again.
       if (admission.disposition === 'retry') return { admission }
       rate.record(botId, ext.from.address, receivedAtMs)
@@ -226,11 +248,10 @@ export function createEmailIngressPlugin(deps: EmailIngressPluginDeps = {}): Ema
         host.dedupMark(dedupKey)
         return { syncResponse: emailAccepted, admission }
       }
-      host.log.info(`relay-ingress(${botId}): mail rejected (not admitted: ${admission.reason ?? 'rejected'})`)
       // No agent behind the address reads as an unknown address (§5.5); every other refusal is §4 step 3's, worded alike whatever the cause.
       const reason =
         admission.reason === 'no_agent' ? EMAIL_REJECT_REASONS.unknownAddress : EMAIL_REJECT_REASONS.notMember
-      return { syncResponse: emailReject(reason), admission }
+      return { ...reject(reason, `not admitted: ${admission.reason ?? 'rejected'}`), admission }
     }
   }
 }

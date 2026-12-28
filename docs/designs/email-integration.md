@@ -200,7 +200,16 @@ message:
    `no`, a `Precedence` of `bulk`, `list` or `junk`, a `List-Id` or
    `List-Unsubscribe` header, an empty envelope sender, or the deployment's own
    mail domain as its sender is accepted and discarded without an answer. This
-   is what keeps two automatic responders from answering each other.
+   is what keeps two automatic responders from answering each other. One kind is
+   read first: a calendar mails the cancellation of an event as automatic mail,
+   so a message with one of these headers whose calendar part has the method
+   `CANCEL` goes through steps 2 to 4 and to the daemon, which cancels the
+   meeting join it had scheduled ([meeting-notetaker.md](meeting-notetaker.md)
+   §7). It is still never answered: a refusal at any step discards it silently,
+   it starts no turn whether or not the event is known, and it leaves no record a
+   reply could go to. A daemon that does not list `email-automatic-cancel-v1` is
+   not sent it. Mail with an empty envelope sender or from the deployment's own
+   domain is discarded in every case.
 2. **The sender is authenticated.** The first `Authentication-Results` header
    must carry `mx.cloudflare.net` as its authserv-id and report `dmarc=pass`.
    Where the sender's domain publishes no DMARC record, a `dkim=pass` whose

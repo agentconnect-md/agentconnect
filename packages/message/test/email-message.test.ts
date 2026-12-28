@@ -14,6 +14,7 @@ import {
   emailAgentAddress,
   emailAttachmentNotes,
   emailAutomaticReason,
+  emailCancelsEvent,
   emailConversation,
   emailFallbackThreadKey,
   emailParticipants,
@@ -120,6 +121,17 @@ describe('email address canonicalization (§3)', () => {
 })
 
 describe('automatic mail (§4 step 1)', () => {
+  it('reads a cancellation from the calendar’s own method, else the part’s', () => {
+    const text = (method: string) => `BEGIN:VCALENDAR\r\n${method}VERSION:2.0\r\nEND:VCALENDAR\r\n`
+    expect(emailCancelsEvent({ text: text('METHOD:CANCEL\r\n') })).toBe(true)
+    expect(emailCancelsEvent({ method: 'cancel', text: text('') })).toBe(true)
+    // The reader schedules by the calendar's own line, so the part's parameter does not outvote it.
+    expect(emailCancelsEvent({ method: 'CANCEL', text: text('METHOD:REQUEST\r\n') })).toBe(false)
+    expect(emailCancelsEvent({ method: 'REPLY', text: text('') })).toBe(false)
+    expect(emailCancelsEvent({ method: 'CANCEL' })).toBe(false)
+    expect(emailCancelsEvent(undefined)).toBe(false)
+  })
+
   const reason = (headers: readonly EmailHeader[], over: { envelopeFrom?: string; from?: string } = {}) =>
     emailAutomaticReason({
       headers,

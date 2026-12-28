@@ -128,6 +128,8 @@ export interface RelayIngressSidecar {
   searchActionToken?: string
   /** The payload sent instead to a target daemon that does not list `feature`: the message without the member it would not read. */
   fallback?: { feature: string; payload: WireNormalizedMessage }
+  /** The message goes to no daemon that does not list this feature: it is refused there as `unsupported`. */
+  requires?: string
 }
 
 /** Core's verdict on one forwarded message: `accepted` (a daemon took it, or a deliberate gate consumed it), `retry` (no daemon took it and a resend can still land), or the terminal §6.2 `refused` (linear-integration.md: the session's grant was withdrawn). */
