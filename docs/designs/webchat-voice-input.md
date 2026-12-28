@@ -97,7 +97,7 @@ sequenceDiagram
     participant P as Transcription provider
     B->>B: record (MediaRecorder, mono, low bitrate), cut a segment at each pause
     Note over B,P: once per segment, in order, one at a time
-    B->>R: transcribe { callId, mimeType, data }
+    B->>R: transcribe { callId, audio }
     R->>D: RelayWebchatOp transcribe (user stamped from the relay's verdict)
     D-->>R: ack (admitted, before transcription starts)
     D->>P: POST {endpoint}/audio/transcriptions
@@ -135,9 +135,14 @@ z.object({
 })
 ```
 
+The browser sends a frame of `type: 'transcribe'` with the same `callId` and `audio`, as it
+sends `app_rpc` in a frame of `type: 'app_rpc'`; the relay builds the op from it and stamps
+the user.
+
 `audio.data` is validated the way `WebchatImageAttachment.data` is: canonical base64, a
 character bound, and a `refine` on the decoded size, so an oversized clip fails the schema at
-the relay instead of reaching a daemon.
+the relay instead of reaching a daemon. `mimeType` is a closed list on purpose: a relay or
+a daemon that does not know a container should refuse it, so a new one is a new capability.
 
 One op carries one clip. The console sends a recording as several short clips, one op
 each (§6.2); the contract neither knows nor cares that they belong together.
@@ -170,7 +175,7 @@ z.object({
   callId: z.string().uuid(),
   outcome: z.discriminatedUnion('ok', [
     z.object({ ok: z.literal(true), text: z.string().max(WEBCHAT_VOICE_TEXT_MAX) }),
-    z.object({ ok: z.literal(false), reason: z.enum(['unavailable', 'refused', 'failed']) })
+    z.object({ ok: z.literal(false), reason: z.string().min(1).max(32) }) // three defined below
   ])
 })
 ```
@@ -178,7 +183,13 @@ z.object({
 The `WebchatOutput` that carries it needs a turn id, and the schema requires a UUID there.
 The answer uses the `callId` itself. The relay decodes every `rd/chat` frame against that
 schema and forwards nothing that fails it, so an id made by prefixing the `callId` would
-never reach the browser.
+never reach the browser. Its `index` is 0, as an `app_rpc_result`'s is: the event belongs
+to no turn's sequence.
+
+`reason` is an open string so that a reason added later passes an older relay and an older
+console. A closed list would fail the relay's decode, and the relay forwards nothing that
+fails it, so a new reason would need a capability of its own on both. Three reasons are
+defined, and a receiver treats any other as `failed`.
 
 `WEBCHAT_VOICE_TEXT_MAX` is 16 000 characters, several times what 80 seconds of speech
 produces. A clip that yields more is answered `refused` by the daemon rather than sent: an
@@ -196,8 +207,9 @@ every sink subscribed to the conversation: another person's tab, a second tab of
 person, another client on the same conversation. `app_rpc_result` takes that path, and a
 card is shared content. A `transcribe_result` must not take it. The relay therefore keeps
 the waiting `callId` of each browser connection — set when it forwards the op, cleared on
-the answer, when the connection closes, and after 60 seconds — and delivers a
-`transcribe_result` only to the connection that holds its `callId`. The rule lives in the
+the answer, when the connection closes, when the daemon link the op went out on closes, and
+after 40 seconds — and delivers a `transcribe_result` only to the connection that holds its
+`callId`. The rule lives in the
 router's `deliver`, ahead of every kind of subscriber, so the chat route's turns, which
 buffer what they receive, never see the event either. A connection holds one waiting
 `callId` at a time: a second op while one waits is answered `failed` by the relay without
@@ -217,19 +229,28 @@ gets a bare `error` frame today, or nothing in a conversation with several parti
 neither names a `callId`. For this op the relay sends the `transcribe_result` itself, to
 the asking connection and with the op's `callId` as the turn id:
 
-| Case                                      | Reason        |
-| ----------------------------------------- | ------------- |
-| The daemon does not advertise the feature | `unavailable` |
-| The daemon is not connected               | `failed`      |
-| Delivery failed after the relay's retries | `failed`      |
-| The daemon refused the frame in its ack   | `failed`      |
+| Case                                                       | Reason        |
+| ---------------------------------------------------------- | ------------- |
+| The frame has a UUID `callId` and fails the schema besides | `refused`     |
+| The daemon does not advertise the feature                  | `unavailable` |
+| The daemon is not connected                                | `failed`      |
+| Delivery failed after the relay's retries                  | `failed`      |
+| The daemon refused the frame in its ack                    | `failed`      |
+| The daemon's link closes while the call waits              | `failed`      |
+| No answer has come in 40 seconds                           | `failed`      |
 
-The composer therefore always gets an answer or its own timeout (§6.3), never a frame it
-cannot match to a call.
+The first case is a clip over the byte bound, base64 that is not canonical, or a container
+off the list. Answered with a bare `error`, it would name no call, and the console would
+take it for a fault of the turn that is running. A frame with no UUID `callId` at all still
+gets the bare `error`: there is no call to answer, and the console never sends one. For
+every frame the console can send, the composer gets an answer or its own timeout (§6.3).
 
 Three clocks run on one call and are ordered on purpose: the daemon gives up at 30 seconds
-(§5), the console at 45 (§6.3), and the relay forgets the waiting `callId` at 60. The
-daemon's answer, when there is one, always arrives while the other two still wait for it.
+(§5), the relay at 40, and the console at 45 (§6.3). The daemon's answer, when there is
+one, arrives while the other two still wait for it. It can be lost: a daemon sends it once,
+and into nothing if its link has just dropped. The relay's own `failed` then reaches the
+composer before the console's limit, and it frees the connection's one waiting place, so a
+Retry is not refused by a relay still holding the call it replaces.
 
 ### 4.3 Capability
 
@@ -242,8 +263,9 @@ as the thread features are:
 - **The relay** lists it in `ready.features`. That list is the relay's own and says only that
   this relay parses and forwards the op. The relay checks the daemon's half per message, with
   the capability argument `deliverWebchatMsg` already takes, so the check follows a message
-  that is redirected to another member of a daemon set. An older daemon drops an op it does
-  not know without answering, which is why the relay must not forward one.
+  that is redirected to another member of a daemon set. A daemon that does not know
+  the op answers the frame with an error that names no `callId`, and a still older one
+  drops it, which is why the relay must not forward one.
 - **The console** shows the button only when both halves are present (§6.1).
 
 A daemon may advertise at most 32 relay capabilities, and a hello with more is refused
@@ -252,7 +274,9 @@ whole. A daemon sends up to 29 today, so this one fits.
 ## 5. Daemon
 
 The handler is a stateless request. It creates no session, starts no turn, reads no stored
-message, and writes no transcript row, store row or file.
+message, and writes no transcript row, store row or file. What comes before it is what
+every webchat op passes: on a managed pool, a member that does not hold the agent's duty
+claims it before it handles the frame. That state is the pool's, not the handler's.
 
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
@@ -445,7 +469,9 @@ goes away for that conversation.
 The console reads the features of the daemon that owns the page's agent, and the relay
 sends the op to the conversation's primary agent (§4.1). Where a page belongs to another
 participant whose daemon differs, the first attempt can answer `unavailable` although the
-button showed. That degrades the same way.
+button showed. So can a conversation whose recorded daemon is gone: the relay then sends
+the op by way of another member of the set, as it does a turn, and that member may not have
+the feature. Both degrade the same way.
 
 ### 6.2 Recording
 
@@ -534,13 +560,16 @@ browser and not per account.
 
 The `PlaygroundData` contract gains `pgTranscribe(id, clip, conversationId?)`, named and
 keyed as its other methods are. Like `pgAppRpc` it resolves to a result the caller can
-branch on, `{ ok: true, text }` or `{ ok: false, reason }` with the reasons of §4.2,
-because the button needs the reason: `unavailable` hides it and only `failed` offers Retry.
+branch on, `{ ok: true, text }` or `{ ok: false, reason }` with the reasons of §4.2 and
+any other reason read as `failed`, because the button needs the reason: `unavailable`
+hides it and only `failed` offers Retry.
 The webchat adapter uses the conversation's existing socket, mints the `callId`, and
 resolves from the matching `transcribe_result`. A closed socket, and
 `VOICE_CALL_TIMEOUT_MS`, 45 seconds, resolve as `failed`. That limit must stay above the
-daemon's 30 seconds so the daemon's answer, not the console's guess, decides the outcome;
-the 30 seconds the console waits for an `app_rpc` would tie with it. The AHP adapter
+relay's 40 seconds, which stays above the daemon's 30, so that an answer and not the
+console's guess decides the outcome, and so that the relay has let go of a call before the
+console replaces it; the 30 seconds the console waits for an `app_rpc` would tie with the
+daemon. The AHP adapter
 resolves as `unavailable`.
 
 The answer arrives on a turn id that has no stream cursor. The webchat adapter drops such an
@@ -630,6 +659,14 @@ never offers it.
 
 ### 8.1 Before phase 1 — measure the recorders
 
+**Status: run, Safari on iOS apart.** Chrome, Edge, Firefox and Safari on the desktop and
+Chrome on Android ran it (§10.5), with a dictation at a microphone (§10.6) and the glossary
+(§10.7). By the rules at the end of this section, §4.1 and §6.2 stand and the glossary is
+out. No iOS device was to hand. That does not hold phase 1: it merges with the operation
+off (§5), and the byte budget of §4.1 already holds a recorder at the 51 kbit/s desktop
+Safari produced, by the byte cut of §6.2. It does hold the default of phase 2 (§8.3). The
+rest of this section is kept as what was asked.
+
 `webchat-voice-v1` fixes the one-frame contract of §4.1 the moment a daemon advertises it,
 and §6.2 rests on a recorder that can be restarted mid-speech, so both have to be known
 first. On current Chrome, Firefox and Safari, desktop and mobile:
@@ -691,25 +728,31 @@ answered: the first release sends no glossary (§9).
 
 ### 8.2 Phase 1 — protocol, relay, daemon
 
-| Step | Where                                                                                             | Change                                                                                                                                                                                                                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `packages/protocol/src/frames/webchat.ts`                                                         | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                              |
-| 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                   |
-| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, keep each connection's one waiting `callId`, route a `transcribe_result` to its holder only in the router's `deliver`, and answer the four cases of §4.2 itself. |
-| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                   |
-| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; the feature in the registered features and in the relay capabilities.                                                                                                                          |
-| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party.                                                      |
+| Step | Where                                                                                             | Change                                                                                                                                                                                                                                                                                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/protocol/src/frames/webchat.ts`                                                         | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                       |
+| 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                    | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                            |
+| 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, keep each connection's one waiting `callId`, route a `transcribe_result` to its holder only in the router's `deliver`, and answer the cases of §4.2 itself, the 40-second limit and a closed daemon link among them.      |
+| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                   | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                            |
+| 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                         | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                        |
+| 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                       | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records that the relay matches an answer on its conversation and `callId`, not on the daemon it came from. |
 
 Tests: schema round-trips, the size bound and the UUID `callId` in `protocol`. In `relay`,
-forwarding with the stamped user, each of the four relay-made answers, a second op on a
-connection that already waits, a second subscriber on the same conversation that receives
-nothing when the first one's answer arrives, and an answer on another conversation that
-carries a waiting `callId` and is dropped. In `daemon`, a handler test over
+forwarding with the stamped user, each relay-made answer of §4.2, a frame over the byte
+bound answered `refused` under its `callId`, the waiting `callId` cleared when the
+connection closes, when the daemon's link closes and at 40 seconds, a reason the relay does
+not know passing its decoder, a second op on a connection that already waits, a second
+subscriber on the same conversation that receives nothing when the first one's answer
+arrives, and an answer on another conversation that carries a waiting `callId` and is
+dropped. In `daemon`, a handler test over
 `transcribeChunk`'s injectable `fetcher` covering success, each error mapping, the
 handler's own timeout, text over the limit, the missing credential, a failed credential
 request, the in-flight guard and its release after every one of those outcomes, and the ack
 arriving before the provider answers. One case checks that the outgoing request carries
-no prompt and that the handler reads no stored message. One test sends a
+no prompt and that the handler reads no stored message, one that an MP4 clip is uploaded
+under an `.mp4` name, and one that the daemon's hello still holds no more than 32
+capabilities. The tests that pin the relay's `ready.features` and the daemon's hello
+capabilities gain the new entry. One test sends a
 `transcribe_result` through the relay's real frame decoder, so the turn id is checked
 against the schema the relay enforces and not only against the handler's own types.
 
@@ -747,7 +790,9 @@ adapter's method: resolve, timeout, socket close, unknown `callId`, and an answe
 arrives with no stream cursor. The availability rule.
 
 This phase also turns the daemon's default on (§5), in the same release as the console and
-its first-recording notice. D2 (§9) is answered with the notice alone, so the phase adds no
+its first-recording notice, and not before Safari on iOS has run the measurement of §8.1
+on the test environment, where the page is a secure context and a phone's own microphone
+can be used. D2 (§9) is answered with the notice alone, so the phase adds no
 organization setting. The release notes say that an organization with an `openai`
 connection gets voice input with this daemon version, where the audio goes, and how an
 operator turns it off; [decisions.md](decisions.md) asks that of a
