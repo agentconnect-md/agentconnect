@@ -49,6 +49,8 @@ export function inviteIdempotencyKey(invite: Pick<MeetingInviteRow, 'uid' | 'cod
 export interface InviteMail {
   agentId: string
   calendar: { method?: string | undefined; text: string }
+  /** An automatic mail, which may cancel an event and never schedule one (email-integration.md §4 step 1). */
+  cancelOnly?: boolean | undefined
   /** The member who sent it; null for someone outside the organization under Anyone. */
   requester: ReadAsker | null
   requesterName?: string | undefined
@@ -120,6 +122,8 @@ export class MeetingInviteScheduler {
       this.deps.log.debug(`meetings: invite for ${agentId} not scheduled (${read.reason})`)
       return 'ordinary'
     }
+    const method = read.kind === 'series' ? read.method : read.invite.method
+    if (mail.cancelOnly && method !== 'CANCEL') return 'ordinary'
     if (!this.servedAny() || !this.deps.spec(agentId)) {
       // While Meetings are off a series still hears of its changes, so what was deleted meanwhile is not joined once they are on again.
       const uid = read.kind === 'series' ? read.uid : read.invite.uid

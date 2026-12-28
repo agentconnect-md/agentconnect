@@ -1063,7 +1063,7 @@ export class RelayIngressManager {
    * "Nothing to stop, only to drop" stopped being core's business here: it is
    * `RelayBotIngress.stop()`'s, and a pure decoder implements it as a no-op.
    */
-  /** Send one pre-addressed message or interaction, re-sent once to the duty holder a `not_holder` names (§4.4), each daemon getting the sidecar's fallback when it lacks its feature; an unresolved refusal is a counted drop, never a retry. */
+  /** Send one pre-addressed message or interaction, re-sent once to the duty holder a `not_holder` names (§4.4), each daemon getting the sidecar's fallback, or nothing, when it lacks its feature; an unresolved refusal is a counted drop, never a retry. */
   private async sendWithRendezvous(
     daemon: RelayDaemonConnection,
     rd: RdMsg,
@@ -1074,14 +1074,19 @@ export class RelayIngressManager {
     const fallback = sidecar?.fallback
     const fitted = (to: RelayDaemonConnection): RdMsg =>
       fallback && rd.source === 'im' && !to.supports(fallback.feature) ? { ...rd, payload: fallback.payload } : rd
-    const ack = await daemon.sendMsg(fitted(daemon))
+    const { requires } = sidecar ?? {}
+    const send = async (to: RelayDaemonConnection): Promise<RdAck> =>
+      requires && !to.supports(requires)
+        ? { msgId: rd.msgId, accepted: false, reason: 'unsupported', routeAdmission: 'rejected', recoverable: false }
+        : await to.sendMsg(fitted(to))
+    const ack = await send(daemon)
     if (ack.accepted || ack.reason !== RD_ACK_NOT_HOLDER) return ack
     const holderId = ack.holderDaemonId
     if (!holderId) return this.dropUnrouted(botId, `${context}: not_holder named no duty holder`, ack)
     const holder = this.deps.getDaemon(holderId)
     if (!holder) return this.dropUnrouted(botId, `${context}: duty holder ${holderId} is not on this relay`, ack)
     this.deps.log.info(`${context}: re-routing to duty holder ${holderId}`)
-    const second = await holder.sendMsg(fitted(holder))
+    const second = await send(holder)
     if (!second.accepted && second.reason === RD_ACK_NOT_HOLDER) {
       return this.dropUnrouted(botId, `${context}: duty holder ${holderId} refused in turn`, second)
     }

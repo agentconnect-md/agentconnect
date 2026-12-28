@@ -2423,6 +2423,25 @@ describe('RelayIngressManager thread affinity (report + pull-on-miss)', () => {
       expect(await strict('slack:C123:4')).toEqual({ disposition: 'rejected', reason: 'muted' })
     })
 
+    it('sends a message that requires a feature to no daemon without it', async () => {
+      const send = vi.fn(async (m: RdMsgIm): Promise<RdAck> => ({
+        msgId: m.msgId,
+        accepted: true,
+        routeAdmission: 'admitted'
+      }))
+      const requires = 'example-feature-v1'
+      const forward = async (supports: boolean) => {
+        const daemon = daemonWith(send, (c) => supports || c !== requires)
+        const internals = internalsOf(new RelayIngressManager(deps({ getDaemon: () => daemon })))
+        internals.router.upsert(channelOwned())
+        return await internals.ingressHost.forwardStrict(BOT_ID, mention(), { requires })
+      }
+      expect(await forward(false)).toEqual({ disposition: 'rejected', reason: 'unsupported' })
+      expect(send).not.toHaveBeenCalled()
+      expect(await forward(true)).toEqual({ disposition: 'admitted' })
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
     it('sends the sidecar’s fallback to each daemon that lacks its feature, the duty holder a refusal names included', async () => {
       const full = mention()
       const fallback = { feature: 'example-feature-v1', payload: { ...full, text: 'without the new member' } }

@@ -158,6 +158,9 @@ export const RD_EMAIL_ATTACHMENTS_V1 = 'email-attachments-v1'
 /** `email-calendar-v1`: this daemon reads `adapterExt.email.calendar`; the relay sends the member to no other daemon. */
 export const RD_EMAIL_CALENDAR_V1 = 'email-calendar-v1'
 
+/** `email-automatic-cancel-v1`: this daemon settles a mail marked `adapterExt.email.automatic` without a turn or an answer; the relay sends one to no other daemon. */
+export const RD_EMAIL_AUTOMATIC_CANCEL_V1 = 'email-automatic-cancel-v1'
+
 /** The fixed-text posts a relay can ask for; each is a daemon-authored constant, never wire text. */
 export const RdHookNotice = z.enum(['actor_not_trusted'])
 export type RdHookNotice = z.infer<typeof RdHookNotice>
@@ -1218,6 +1221,8 @@ export const WireEmailAdapterExt = z.object({
     .max(EMAIL_ATTACHMENTS_MAX),
   /** The mail's calendar part; sent only to a daemon listing `email-calendar-v1`. */
   calendar: WireEmailCalendar.optional(),
+  /** An automatic mail, forwarded only because its calendar part cancels an event (§4 step 1): never a turn, never answered. */
+  automatic: z.literal(true).optional(),
   /** The relay's ticket for the thread, which a reply is sent with; never set by the normalizer. */
   ticket: WireEmailTicket.optional(),
   /** The envelope recipient's subaddress tag, when it has the shape of one a daemon mints for a started mail (§5.1); set by the relay. */

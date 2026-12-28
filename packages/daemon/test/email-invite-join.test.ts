@@ -226,6 +226,20 @@ function delivery(text = GOOGLE_INVITE) {
 
 const im = async (daemon: Daemon, msg: unknown) => await (daemon as any).handleRelayIm(msg)
 
+/** The calendar's automatic mail about a cancellation, its text a command in a person's mail. */
+function automaticMail(text: string) {
+  const sent = delivery()
+  const messageId = 'calendar-cancel@google.example.test'
+  const ext = {
+    ...sent.payload.adapterExt.email,
+    messageId,
+    automatic: true as const,
+    calendar: { method: 'CANCEL', text }
+  }
+  const msgId = `email:${ADDRESS}:${messageId}`
+  return { ...sent, msgId, payload: { ...sent.payload, msgId, text: '!stop', adapterExt: { email: ext } } }
+}
+
 describe('a Google Calendar invite mailed to the agent', () => {
   it('is acked as admitted, scheduled without a turn, and joined from the Computer a minute before its start', async () => {
     const { daemon, clock, wakes, dispatches, store, runTo } = await boot()
@@ -258,6 +272,26 @@ describe('a Google Calendar invite mailed to the agent', () => {
     expect(clock.now()).toBe(START - 60_000)
   })
 
+  it('is not joined once its cancellation came as automatic mail, which starts no turn', async () => {
+    const { daemon, d, clock, wakes, dispatches, store } = await boot()
+    const cancellation = (method = 'METHOD:CANCEL') =>
+      automaticMail(GOOGLE_INVITE.replace('METHOD:REQUEST', method).replace('SEQUENCE:0', 'SEQUENCE:1'))
+    const recorded = vi.spyOn(d, 'recordChannelInbound')
+    const admitted = { msgId: cancellation().msgId, accepted: true, routeAdmission: 'admitted' }
+    // A folded line hides the calendar's REQUEST from the first check; the scheduler still refuses it.
+    expect(await im(daemon, cancellation('METHOD\r\n :REQUEST'))).toEqual(admitted)
+    expect(await store.meetingInvites.get(AGENT, UID)).toBeUndefined()
+    await im(daemon, delivery())
+    recorded.mockClear()
+    expect(await im(daemon, cancellation())).toEqual(admitted)
+    expect(recorded).not.toHaveBeenCalled()
+    expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('cancelled')
+    clock.advance(START - clock.now())
+    await d.meetingInvites.sweep()
+    expect([wakes, dispatches]).toEqual([[], []])
+    expect(await store.emailMessages.get(ADDRESS, 'calendar-cancel@google.example.test')).toBeUndefined()
+  })
+
   it('is joined on time by the pool member holding the agent, and by one taking it over within a minute', async () => {
     let holds = false
     const { daemon, wakes, store, runTo } = await boot({ pool: { holds: () => holds } })
@@ -283,6 +317,33 @@ describe('a Google Calendar invite mailed to the agent', () => {
     await vi.waitFor(() => expect(wakes).toHaveLength(1))
     expect(wakes[0]!.at).toBe(START - 60_000)
     expect(await store.meetingInvites.ofAgent(AGENT)).toMatchObject([{ startAt: START, state: 'joined' }])
+    expect(await store.meetingSeries.nextStart()).toBe(START + 7 * 24 * 60 * 60_000)
+  })
+
+  it('is not scheduled when its cancellation came first, as automatic mail', async () => {
+    const { daemon, dispatches, store } = await boot()
+    const text = GOOGLE_INVITE.replace('METHOD:REQUEST', 'METHOD:CANCEL').replace('SEQUENCE:0', 'SEQUENCE:1')
+    expect((await im(daemon, automaticMail(text))).routeAdmission).toBe('admitted')
+    expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
+    expect(await store.meetingInvites.ofAgent(AGENT)).toEqual([])
+    expect(dispatches).toEqual([])
+  })
+
+  it('that repeats skips an occurrence whose cancellation came as automatic mail, which schedules no series itself', async () => {
+    const { daemon, d, clock, wakes, dispatches, store } = await boot()
+    const weekly = GOOGLE_INVITE.replace('DTSTAMP:', 'RRULE:FREQ=WEEKLY;BYDAY=TH\nDTSTAMP:')
+    // A folded line hides the calendar's REQUEST from the first check.
+    await im(daemon, automaticMail(weekly.replace('METHOD:REQUEST', 'METHOD\n :REQUEST')))
+    expect(await store.meetingSeries.entries(AGENT, UID)).toEqual([])
+    await im(daemon, delivery(weekly))
+    const start = /DTSTART(;.*)/.exec(GOOGLE_INVITE)![1]
+    const skipped = GOOGLE_INVITE.replace('METHOD:REQUEST', 'METHOD:CANCEL')
+      .replace('STATUS:CONFIRMED', 'STATUS:CANCELLED')
+      .replace('DTSTAMP:', `RECURRENCE-ID${start}\nDTSTAMP:`)
+    expect((await im(daemon, automaticMail(skipped))).routeAdmission).toBe('admitted')
+    clock.advance(START - clock.now())
+    await d.meetingInvites.sweep()
+    expect([wakes, dispatches]).toEqual([[], []])
     expect(await store.meetingSeries.nextStart()).toBe(START + 7 * 24 * 60 * 60_000)
   })
 

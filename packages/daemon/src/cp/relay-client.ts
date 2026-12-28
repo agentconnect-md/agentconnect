@@ -52,6 +52,7 @@ import {
   RD_IM_ADMISSION_V1,
   RD_WEBCHAT_IMAGES_V1,
   RD_WEBCHAT_PROMPT_SUGGESTION_V1,
+  RD_EMAIL_AUTOMATIC_CANCEL_V1,
   RD_EMAIL_CALENDAR_V1,
   type WebchatImageUpdate,
   type WebchatPromptSuggestion,
@@ -124,7 +125,9 @@ const DAEMON_RD_CAPABILITIES: readonly string[] = [
   // Shared-image cards: `image` events, post images and `rd/webchat-image-update`.
   RD_WEBCHAT_IMAGES_V1,
   // The relay keeps a mail's calendar part only here, where a meeting invite is read (meeting-notetaker.md §7).
-  RD_EMAIL_CALENDAR_V1
+  RD_EMAIL_CALENDAR_V1,
+  // The relay forwards an automatic mail that cancels an event only here: an older daemon would start a turn for one it does not know.
+  RD_EMAIL_AUTOMATIC_CANCEL_V1
 ]
 
 export type RelayClientState = 'CONNECTING' | 'HELLO' | 'READY' | 'CLOSED' | 'DEGRADED'
