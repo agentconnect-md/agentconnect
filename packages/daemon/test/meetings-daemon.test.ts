@@ -157,7 +157,7 @@ describe('a failed meeting tells its conversation', () => {
     } as unknown as SessionRecord
     inner.agents.set(AGENT_ID, { id: AGENT_ID, integrations: [{ id: 'int-s', platform: 'slack' }] })
     inner.connByIntegration.set('int-s', { postMessage: vi.fn() })
-    inner.connByIntegration.set('int-email', { send: vi.fn() })
+    inner.emailConnByIntegration.set('int-email', { send: vi.fn() })
     inner.store = {
       getSession: vi.fn(async (k: string) => (k === key ? session : undefined)),
       meetingInvites: {

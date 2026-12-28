@@ -3681,11 +3681,23 @@ kept, and only what happens at the start time changes. §12.2 has the sequence.
    so the join is not left to the model. A grant the Control Plane cannot answer is retried
    until five minutes after the start and then refused.
 3. **A refusal** (`busy`, `already_joined`, `no_account`, a refused grant, or any failed join) goes through the scheduler's existing refusal path: a system turn in the mail
-   session, and the agent replies with the reason. `already_joined` tells the sender that the
-   organization's notetaker is already in that meeting from another conversation.
+   session, and the agent replies with the reason in one mail, and nothing else is sent. `already_joined` tells the sender
+   that the organization's notetaker is already in that meeting from another conversation. The daemon's log has the
+   refusal's code, never its message, which may hold a name or the meeting's code. When the event was cancelled while the
+   bot waited to be let in, a join that then fails is not told.
 4. **The result.** The meeting session keeps the notes. When they are finished the daemon **replies once on the invite's
-   mail thread**, to the person who sent the invite, with their link.
-5. **Who hosts** (§8.5). The daemon stores with the invite whether the event's organizer, by the address in the calendar
+   mail thread**, to the person who sent the invite, with their link. This holds also when the event was cancelled during
+   the meeting, which took place.
+   **Never twice:** each such turn leaves a receipt in the daemon's store that outlives it, so an event that comes
+   again and a last turn that runs again start no second one; and a turn the daemon started claims its one mail before it is sent, so a
+   turn that a crash cut after its mail does not mail again. A daemon that is stopping keeps the turn for its next start, or
+   for the agent's next holder. A turn that is not started is logged with its reason. The same turn tells any other
+   conversation that a join failed, by whichever connection its platform has.
+5. **Whose session it is.** The member who sent the invite owns the meeting's session, as after a join from the console
+   (§14): it is private to them, in the agent's recent meetings and in Sessions, and "Invited by" names them. That holds
+   whoever has written on the mail thread before. A mail session that a notice opens is theirs too. A session recorded before
+   this has no owner and stays visible to nobody; its notes are read as any meeting's.
+6. **Who hosts** (§8.5). The daemon stores with the invite whether the event's organizer, by the address in the calendar
    data, is a member now, and whether the link is the event's own conference. Both make the meeting ours.
 
 Unchanged: only a member's authenticated mail joins a meeting (§3.2), also where the address takes mail from

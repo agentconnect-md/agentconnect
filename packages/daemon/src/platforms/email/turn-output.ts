@@ -92,6 +92,8 @@ export interface EmailTurnHost<TTurn> {
   store(): { emailMessages: EmailMessages }
   /** The agent's name, shown beside its address in a reply's `From`. */
   agentName(agentId: string): string | undefined
+  /** Take the one send of a turn the daemon started, by its message id; false when an earlier run of the turn took it. */
+  claimSend(turn: TTurn, id: string): Promise<boolean>
   now(): number
   warn(message: string): void
 }
@@ -271,6 +273,11 @@ export async function applyEmailAction<TTurn extends EmailTurn>(
     return
   }
   state.sent = true
+  // A turn cut after its mail went is replayed; a person's mail is not held to this, whose lost answer is the worse fault.
+  if (state.message.source === 'system' && !(await host.claimSend(turn, state.message.msgId))) {
+    await host.recordReplySegment(turn, action.text)
+    return
+  }
   await deliverEmailReply(host, turn, state, action.text, action.attribution)
 }
 

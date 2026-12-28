@@ -254,8 +254,11 @@ describe('receiving an invite', () => {
     await h.scheduler.receive(mail(ics()))
     await h.scheduler.sweep()
     expect((await h.row())?.state).toBe('joined')
+    const { meetingId } = (await h.row())!
+    expect(meetingId).toBeTruthy()
     expect(await h.scheduler.receive(mail(ics({ method: 'CANCEL', sequence: 1 })))).toBe('consumed')
-    expect((await h.row())?.state).toBe('joined')
+    // It is still that meeting's row, and says that the event is off.
+    expect(await h.row()).toMatchObject({ state: 'cancelled', meetingId })
   })
 })
 
