@@ -59,6 +59,12 @@
       "import": "./dist/computer-browser.js",
       "default": "./dist/computer-browser.js"
     },
+    "./meeting-schedule": {
+      "development": "./src/meeting-schedule.ts",
+      "types": "./dist/meeting-schedule.d.ts",
+      "import": "./dist/meeting-schedule.js",
+      "default": "./dist/meeting-schedule.js"
+    },
     "./meetings": {
       "development": "./src/meetings.ts",
       "types": "./dist/meetings.d.ts",

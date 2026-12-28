@@ -23,6 +23,10 @@ import type {
   SetProviderKeyInput,
   MemoryTransactionReq,
   MemoryTransactionResult,
+  MeetingHost,
+  MeetingJoinMode,
+  MeetingRecord,
+  MeetingRepeat,
   DaemonLifecyclePhase,
   DaemonLifecycleProgress,
   RegisterReq,
@@ -4083,6 +4087,78 @@ export interface AgentMeetingIntegrationRepo {
   ): Promise<{ record: AgentMeetingIntegrationRecord; created: boolean } | 'notice_required' | 'not_found'>
   /** Removes it and bumps the agent's config revision; false when the agent had none. */
   remove(orgId: string, agentId: string): Promise<boolean>
+}
+
+/** What a scheduled join asks for, the same for every occurrence (google-meeting-service.md §14.1). */
+export interface MeetingScheduleAsk {
+  meetingCode: string
+  record: MeetingRecord
+  joinMode: MeetingJoinMode
+  hosted: MeetingHost | null
+  allowLookups: boolean
+}
+
+/** When it goes: a wall-clock start in a zone, how it repeats, and its next occurrence. */
+export interface MeetingScheduleTimes {
+  timezone: string
+  startTime: string
+  repeat: MeetingRepeat
+  nextDate: string
+  nextAt: Date
+}
+
+export interface MeetingScheduleRecord extends MeetingScheduleAsk, MeetingScheduleTimes {
+  id: string
+  orgId: string
+  agentId: string
+  /** The member who scheduled it, in whose name every occurrence is joined. */
+  userId: string
+}
+
+export type MeetingScheduleRunState = 'sending' | 'refused' | 'missed'
+
+/** One occurrence that is being sent or was not sent. */
+export interface MeetingScheduleRunRecord extends MeetingScheduleAsk {
+  id: string
+  sessionId: string
+  orgId: string
+  agentId: string
+  userId: string
+  startsAt: Date
+  state: MeetingScheduleRunState
+  reason: string | null
+  claim: string | null
+  tries: number
+}
+
+export interface MeetingScheduleRepo {
+  /** An agent's schedules by next start, without those of a suspended member. */
+  list(agentId: string): Promise<MeetingScheduleRecord[]>
+  get(agentId: string, id: string): Promise<MeetingScheduleRecord | null>
+  /** Null when the agent has `max` already, counted under a lock. */
+  create(row: Omit<MeetingScheduleRecord, 'id'>, max: number): Promise<MeetingScheduleRecord | null>
+  /** Null when its next occurrence is not the one at `was` any more. */
+  update(id: string, was: Date, row: MeetingScheduleAsk & MeetingScheduleTimes): Promise<MeetingScheduleRecord | null>
+  /** Leaves out the occurrence at `nextAt`; null when that is not its next one any more, or it does not repeat. */
+  skip(agentId: string, id: string, nextAt: Date): Promise<MeetingScheduleRecord | null>
+  remove(agentId: string, id: string): Promise<boolean>
+  /** Writes one run for each schedule due by `dueBy` and moves it on, in one transaction; the number of schedules taken. */
+  openDue(dueBy: Date, now: Date, limit: number): Promise<number>
+  /** Takes one run to send that nobody else holds, until `until`. */
+  claimRun(now: Date, until: Date): Promise<MeetingScheduleRunRecord | null>
+  /** The three ends of a claim; each does nothing once another try holds the run. */
+  releaseRun(run: MeetingScheduleRunRecord, retryAt: Date): Promise<void>
+  settleRun(
+    run: MeetingScheduleRunRecord,
+    state: Exclude<MeetingScheduleRunState, 'sending'>,
+    reason: string | null
+  ): Promise<void>
+  finishRun(run: MeetingScheduleRunRecord): Promise<void>
+  /** The member's own occurrences of this agent that were not sent, newest first. */
+  unsent(agentId: string, userId: string, limit: number): Promise<MeetingScheduleRunRecord[]>
+  /** When there is next something to open or to send. */
+  nextWork(leadMs: number): Promise<Date | null>
+  pruneRuns(before: Date): Promise<number>
 }
 
 export interface OrgSessionPolicyRepo {

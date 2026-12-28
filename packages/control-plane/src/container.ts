@@ -147,6 +147,7 @@ import {
   PgSessionUsageRepo,
   PgOrgSessionPolicyRepo,
   PgAgentMeetingIntegrationRepo,
+  PgMeetingScheduleRepo,
   PgAgentApiEntryRepo,
   PgWebchatConversationRepo,
   PgAhpSessionBindingRepo,
@@ -306,6 +307,8 @@ import { ComputerChannelGrants } from './registry/computerChannelGrants.js'
 import { MeetingGrants } from './meeting-service/grants.js'
 import { MeetingServiceKeys, rereadFile } from './meeting-service/keys.js'
 import { MEETING_EVENT_WAIT_MS, MeetingEventRelay } from './meeting-service/event-relay.js'
+import { MeetingJoiner } from './meeting-service/join.js'
+import { MeetingScheduleSender } from './meeting-service/schedule-sender.js'
 import { ComputerPool, COMPUTER_POOL_SWEEP_MS } from './registry/computerPool.js'
 import { KeyServerOrgStanding, type OrgStanding } from './key-server/org-standing.js'
 import { ConnectedPoolMembers } from './orchestrator/computerPoolMembers.js'
@@ -733,6 +736,7 @@ export function buildContainer(
     sessionUsage: new PgSessionUsageRepo(prisma),
     orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma, sessionPolicyOptions),
     agentMeetingIntegration: new PgAgentMeetingIntegrationRepo(prisma),
+    meetingSchedule: new PgMeetingScheduleRepo(prisma),
     agentApiEntry: new PgAgentApiEntryRepo(prisma),
     webchatConversation: new PgWebchatConversationRepo(prisma),
     ahpSessionBinding: new PgAhpSessionBindingRepo(prisma),
@@ -1647,6 +1651,25 @@ export function buildContainer(
         memberSets: repos.memberSet,
         daemon: (daemonId) => connReg.get(daemonId),
         send: (daemonId, orgId, event) => sender.sessionMeetingEvent(daemonId, orgId, event, MEETING_EVENT_WAIT_MS),
+        clock,
+        log: { info: (o, m) => http.log.info(o, m), warn: (o, m) => http.log.warn(o, m) }
+      })
+    : undefined
+  const meetingScheduleSender = meetingGrants
+    ? new MeetingScheduleSender({
+        schedules: repos.meetingSchedule,
+        joiner: new MeetingJoiner({
+          grants: meetingGrants,
+          conversations: repos.webchatConversation,
+          placementResolver,
+          daemon: (daemonId) => connReg.get(daemonId),
+          orgFeatures: planFeatures,
+          screens: config.MEETING_SCREEN_RECORDING_ENABLED
+        }),
+        grants: meetingGrants,
+        conversations: repos.webchatConversation,
+        agents: repos.agent,
+        users: repos.user,
         clock,
         log: { info: (o, m) => http.log.info(o, m), warn: (o, m) => http.log.warn(o, m) }
       })
@@ -3362,7 +3385,9 @@ export function buildContainer(
     usageWriter,
     ...(clusterWorkloadIdentity ? { clusterWorkloadIdentity } : {}),
     ...(meetingEventRelay ? { meetingEventRelay } : {}),
-    ...(meetingGrants ? { agentMeetingIntegration: repos.agentMeetingIntegration } : {}),
+    ...(meetingGrants
+      ? { agentMeetingIntegration: repos.agentMeetingIntegration, meetingSchedules: repos.meetingSchedule }
+      : {}),
     ...(meetingGrants
       ? {
           meetingJoin: meetingGrants.join.bind(meetingGrants),
@@ -4962,6 +4987,7 @@ export function buildContainer(
       httpDeps.extension?.startBackground?.()
       fileTransferBucket?.gate.start()
       cronRunReaper.start()
+      meetingScheduleSender?.start()
       releaseBroadcaster?.start()
       daemonRelease?.start()
       deferredLifecycleOpSweeper.start()
@@ -5017,6 +5043,7 @@ export function buildContainer(
     async shutdown() {
       fileTransferBucket?.gate.stop()
       cronRunReaper.stop()
+      meetingScheduleSender?.stop()
       daemonRelease?.stop()
       releaseBroadcaster?.stop()
       deferredLifecycleOpSweeper.stop()

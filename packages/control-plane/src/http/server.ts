@@ -105,6 +105,7 @@ import { internalSessionPolicyRoutes } from './routes/internal-session-policy.js
 import { internalMeetingServiceRoutes } from './routes/internal-meeting-service.js'
 import { agentMeetingIntegrationRoutes } from './routes/agent-meeting-integration.js'
 import { sessionMeetingRoutes } from './routes/session-meeting.js'
+import { meetingScheduleRoutes } from './routes/meeting-schedules.js'
 import { meetingApprovalRoutes } from './routes/meeting-approvals.js'
 import { streamRoutes } from './routes/stream.js'
 import { mcpRoutes } from './mcp/routes.js'
@@ -450,6 +451,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(integrationRoutes(deps))
           await scope.register(agentMeetingIntegrationRoutes(deps))
           await scope.register(sessionMeetingRoutes(deps))
+          await scope.register(meetingScheduleRoutes(deps))
           await scope.register(meetingApprovalRoutes(deps))
           // Org-scoped platform routes from the registry (§9 `installRoutes('org')`):
           // the install funnels' wizard endpoints and the per-user provider tooling
