@@ -61,7 +61,8 @@ export function TaskRuntimePicker({
     setSelection((current) => ({ ...current, ...patch }))
   }
   return (
-    <span data-task-runtime="" className="flex min-w-0 flex-none">
+    // Shrinks before the toolbar's buttons do: the trigger truncates its own label.
+    <span data-task-runtime="" className="flex min-w-0">
       <RuntimeModelSelect
         compact
         ariaLabel={t('model')}
