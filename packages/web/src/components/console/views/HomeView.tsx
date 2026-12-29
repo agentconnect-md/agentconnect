@@ -147,6 +147,7 @@ export default function HomeView() {
   const router = useRouter()
   const t = useTranslations('Home')
   const permissionT = useTranslations('Common.permissionModes')
+  const voiceT = useTranslations('Sessions.voice')
   const locale = useLocale()
   const clock = useScheduleTimeZone()
   const { user } = useProfile()
@@ -705,10 +706,11 @@ export default function HomeView() {
   return (
     <div
       {...(agent ? fileDrop.handlers : {})}
-      className="wrap relative max-w-[1000px] max-desktop:px-4 max-desktop:pt-4 max-desktop:pb-6"
+      className="group/home wrap relative max-w-[1000px] max-desktop:px-4 max-desktop:pt-4 max-desktop:pb-6"
     >
       {agent && fileDrop.over ? <FileDropOverlay /> : null}
-      <div className="mb-[18px] flex items-center justify-center gap-3 desktop:mb-[22px]">
+      {/* Where the microphone is offered the greeting keeps the height of the capsule that floats over the composer clear. */}
+      <div className="mb-[18px] flex items-center justify-center gap-3 group-has-[[data-voice-input]]/home:mb-8 desktop:mb-[22px] desktop:group-has-[[data-voice-input]]/home:mb-8 pointer-coarse:group-has-[[data-voice-input]]/home:mb-10">
         <span className="shrink-0">
           <LogoMark size={27} />
         </span>
@@ -954,19 +956,21 @@ export default function HomeView() {
             }
             onClick={send}
             title={
-              blocked === 'offline'
-                ? t('composer.offlineSend', { agent: agentLabel(agent!) })
-                : blocked === 'image'
-                  ? t('composer.imageBinaryMissing')
-                  : blocked === 'auth'
-                    ? t('composer.authSend', { placement: placementName || t('composer.theDaemon') })
-                    : notReadyMember
-                      ? !isOnline(notReadyMember)
-                        ? t('composer.offlineSend', { agent: agentLabel(notReadyMember) })
-                        : imageBinaryMissingFor(notReadyMember)
-                          ? t('composer.imageBinaryMissing')
-                          : t('composer.authMemberSend', { agent: agentLabel(notReadyMember) })
-                      : cantUseText || t('composer.send')
+              sendWaiting
+                ? voiceT('sendWaiting')
+                : blocked === 'offline'
+                  ? t('composer.offlineSend', { agent: agentLabel(agent!) })
+                  : blocked === 'image'
+                    ? t('composer.imageBinaryMissing')
+                    : blocked === 'auth'
+                      ? t('composer.authSend', { placement: placementName || t('composer.theDaemon') })
+                      : notReadyMember
+                        ? !isOnline(notReadyMember)
+                          ? t('composer.offlineSend', { agent: agentLabel(notReadyMember) })
+                          : imageBinaryMissingFor(notReadyMember)
+                            ? t('composer.imageBinaryMissing')
+                            : t('composer.authMemberSend', { agent: agentLabel(notReadyMember) })
+                        : cantUseText || t('composer.send')
             }
           />
         </div>

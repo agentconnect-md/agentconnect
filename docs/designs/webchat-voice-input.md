@@ -1203,6 +1203,11 @@ discarded when the page is left, so no empty entry stays in the session list; th
 coordinator's own session is never discarded. Send and Enter over a recording behave as in
 a conversation (§6.2).
 
+The capsule floats over the composer's top edge as it does in a conversation (§6.4). The
+greeting sits where the transcript would be, so where the microphone is offered the
+greeting keeps the capsule's height clear above the composer and the capsule covers none
+of it; a page with no microphone keeps its spacing.
+
 What a dictation that is never sent leaves behind: the Control Plane's conversation row,
 as opening a new session and sending nothing does, and on a pool the member's claim of
 the agent's duty where no member held it. A claim starts no pod and no runtime.
