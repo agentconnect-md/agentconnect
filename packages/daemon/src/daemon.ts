@@ -3468,6 +3468,7 @@ export class Daemon {
   // Agent detach waits these leases before archiving/closing the last connection.
   private activeDispatchesByAgent = new Map<string, Set<Promise<void>>>()
   private activeDispatchDoneByKey = new Map<string, Promise<void>>()
+  /** Turn and host-start admission held during a workspace mutation: by agent id, or by session key when only that session's directory goes. */
   private workspaceDispatchFences = new Map<string, Promise<void>>()
   /** Per-agent workspace work: mutations of the agent's roots run alone, isolated sessions prepare side by side, and admitted I/O stays registered until it settles. */
   private readonly workspacePreparations = new AgentWorkspaceScheduler(
@@ -10713,9 +10714,9 @@ export class Daemon {
     await this.workspacePreparations.idle(agentId)
   }
 
-  private async waitForWorkspaceDispatchFence(agentId: string): Promise<void> {
+  private async waitForWorkspaceDispatchFence(fenced: string): Promise<void> {
     while (true) {
-      const fence = this.workspaceDispatchFences.get(agentId)
+      const fence = this.workspaceDispatchFences.get(fenced)
       if (!fence) return
       await fence
     }
@@ -26504,21 +26505,28 @@ export class Daemon {
   }
 
   private async admitActiveDispatch(agentId: string, key: string): Promise<() => void> {
-    while (this.workspaceDispatchFences.has(agentId)) await this.workspaceDispatchFences.get(agentId)
+    while (this.workspaceDispatchFences.has(agentId) || this.workspaceDispatchFences.has(key)) {
+      await this.waitForWorkspaceDispatchFence(agentId)
+      await this.waitForWorkspaceDispatchFence(key)
+    }
     return this.beginActiveDispatch(agentId, key)
   }
 
   /** Publish a turn-admission fence synchronously, then serialize the mutation
    * with every other operation that can prepare or rewrite this agent's roots. */
   private withWorkspaceAdmissionFence<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
-    const run = this.enqueueAgentWorkspaceMutation(agentId, operation)
+    return this.fenceDispatchUntil(agentId, this.enqueueAgentWorkspaceMutation(agentId, operation))
+  }
+
+  /** Hold turns and host starts of an agent, or of one session by its key, until `run` settles. */
+  private fenceDispatchUntil<T>(fenced: string, run: Promise<T>): Promise<T> {
     const done = run.then(
       () => undefined,
       () => undefined
     )
-    this.workspaceDispatchFences.set(agentId, done)
+    this.workspaceDispatchFences.set(fenced, done)
     void done.then(() => {
-      if (this.workspaceDispatchFences.get(agentId) === done) this.workspaceDispatchFences.delete(agentId)
+      if (this.workspaceDispatchFences.get(fenced) === done) this.workspaceDispatchFences.delete(fenced)
     })
     return run
   }
@@ -32524,8 +32532,11 @@ export class Daemon {
     // kills an already-admitted cold turn.
     const admitStart = async (): Promise<void> => {
       assertStartAllowed()
-      while (this.workspaceDispatchFences.has(agentId)) {
-        await this.waitForWorkspaceDispatchFence(agentId)
+      const ownKey = hostKeySessionKey(key)
+      const fence = () =>
+        this.workspaceDispatchFences.get(agentId) ?? (ownKey && this.workspaceDispatchFences.get(ownKey))
+      for (let held = fence(); held; held = fence()) {
+        await held
         assertStartAllowed()
       }
     }
@@ -35060,7 +35071,7 @@ export class Daemon {
     if (!agent || (!this.sessionMayOwnDirectories(agent, rec) && !this.sessionMayOwnFiles(agent, rec))) {
       return { outcome: 'not_applicable' }
     }
-    return this.withWorkspaceAdmissionFence(rec.agentId, async (): Promise<SessionWorktreeCleanupResult> => {
+    const cleanup = async (): Promise<SessionWorktreeCleanupResult> => {
       // A turn may claim the session between the optimistic check above and this
       // queued mutation boundary. In that case it owns the worktree, so defer.
       if (await this.sessionRetentionActive(rec)) return { outcome: 'active' }
@@ -35094,7 +35105,13 @@ export class Daemon {
         }
       }
       return result
-    }).catch((err: unknown): SessionWorktreeCleanupResult => {
+    }
+    // A session's own clones are its alone: their removal queues as that session's work, not as an agent-wide mutation whose fence holds every host start behind the whole preparation queue. Only that session's turns wait, since a warm one would prompt in the directory going away.
+    const removal =
+      rec.workspaceIsolation === 'session' && !this.clusterConversionDue(agent)
+        ? this.fenceDispatchUntil(rec.key, this.workspacePreparations.shared(rec.agentId, rec.key, cleanup))
+        : this.withWorkspaceAdmissionFence(rec.agentId, cleanup)
+    return removal.catch((err: unknown): SessionWorktreeCleanupResult => {
       // Nothing was touched: the next pass judges it again.
       if (err instanceof WorkspacePreparationStalledError) return { outcome: 'failed', error: err.message }
       throw err

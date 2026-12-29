@@ -4245,7 +4245,35 @@ describe('Daemon session retention GC (#485)', () => {
     await daemon.stop()
   })
 
-  it('reports a workspace removal as failed while a stalled preparation may still write there', async () => {
+  it.each([
+    ['session', 'shared'],
+    ['shared', 'exclusive']
+  ])(
+    'reports the removal of a %s-isolated workspace as failed while a stalled preparation may still write there',
+    async (workspaceIsolation, admission) => {
+      const daemon = new Daemon({
+        slackAppFactory: fakeSlackAppFactory(),
+        root: scaffold({}, { retention: '7d' }),
+        hostFactory: () => quietHost() as any,
+        clock: new FakeClock()
+      })
+      await daemon.start()
+      const rec = { key: 'iso-1', agentId: 'bot-a', platform: 'slack', workspaceIsolation } as any
+      vi.spyOn(daemon as any, 'sessionRetentionActive').mockResolvedValue(false)
+      vi.spyOn(daemon as any, 'sessionMayOwnDirectories').mockReturnValue(true)
+      const judge = vi.spyOn(daemon as any, 'judgeSessionDirectories')
+      vi.spyOn((daemon as any).workspacePreparations, admission).mockRejectedValue(
+        new WorkspacePreparationStalledError('iso-1', 180_000)
+      )
+
+      await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'failed' })
+      expect(judge).not.toHaveBeenCalled()
+      vi.restoreAllMocks()
+      await daemon.stop()
+    }
+  )
+
+  it("removes a session-isolated workspace as that session's own work, without fencing the agent's host starts", async () => {
     const daemon = new Daemon({
       slackAppFactory: fakeSlackAppFactory(),
       root: scaffold({}, { retention: '7d' }),
@@ -4256,14 +4284,38 @@ describe('Daemon session retention GC (#485)', () => {
     const rec = { key: 'iso-1', agentId: 'bot-a', platform: 'slack', workspaceIsolation: 'session' } as any
     vi.spyOn(daemon as any, 'sessionRetentionActive').mockResolvedValue(false)
     vi.spyOn(daemon as any, 'sessionMayOwnDirectories').mockReturnValue(true)
-    const judge = vi.spyOn(daemon as any, 'judgeSessionDirectories')
-    vi.spyOn((daemon as any).workspacePreparations, 'exclusive').mockRejectedValue(
-      new WorkspacePreparationStalledError('iso-1', 180_000)
-    )
+    vi.spyOn(daemon as any, 'stopSessionHost').mockResolvedValue(undefined)
+    vi.spyOn(daemon as any, 'retireSessionFiles').mockResolvedValue(undefined)
+    const seen: Array<{ fenced: boolean; busy: boolean }> = []
+    let admitted = false
+    let own: Promise<void> | undefined
+    vi.spyOn(daemon as any, 'judgeSessionDirectories').mockImplementation(async () => {
+      if (!own) {
+        // A turn of this session waits until its directory is gone; another session's turn does not.
+        own = (daemon as any).admitActiveDispatch('bot-a', 'iso-1').then((release: () => void) => {
+          admitted = true
+          release()
+        })
+        ;(await (daemon as any).admitActiveDispatch('bot-a', 'iso-2'))()
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(admitted).toBe(false)
+      }
+      seen.push({
+        fenced: (daemon as any).workspaceDispatchFences.has('bot-a'),
+        busy: (daemon as any).workspacePreparations.busy('bot-a')
+      })
+      return { outcome: 'removed' }
+    })
 
-    await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'failed' })
-    expect(judge).not.toHaveBeenCalled()
-    vi.restoreAllMocks()
+    await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'removed' })
+    expect(seen).toEqual([{ fenced: false, busy: true }])
+    await own
+    expect(admitted).toBe(true)
+
+    seen.length = 0
+    await (daemon as any).cleanupSessionWorktree({ ...rec, key: 'shared-1', workspaceIsolation: 'shared' })
+    expect(seen).toEqual([{ fenced: true, busy: true }])
+
     await daemon.stop()
   })
 
