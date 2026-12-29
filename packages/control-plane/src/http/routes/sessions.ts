@@ -155,7 +155,7 @@ const SessionFilterQueryDto = z.object({
     .enum(['true'])
     .optional()
     .describe(
-      'Only the sessions the caller started or that are shared with them by name. Takes the place of `triggeredBy`.'
+      'Only the sessions the caller started or that are shared with them by name, without the sessions of meetings. Takes the place of `triggeredBy`.'
     ),
   githubRepoId: z
     .string()
@@ -1062,7 +1062,7 @@ export function sessionRoutes(deps: HttpDeps) {
           req.query,
           true
         )
-        // `mine` reads the caller's own sessions and those shared with them, the home's My chats.
+        // `mine` reads the caller's own sessions and those shared with them, but no meeting's: the home's My chats.
         const mine = req.query.mine === 'true'
         const kinds = requestedKinds(req.query)
         const triggeredBy = await triggeredByFilter(deps, orgOf(req), mine ? ctxOf(req).userId : req.query.triggeredBy)
@@ -1078,7 +1078,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ...(req.query.integration ? { integration: req.query.integration } : {}),
           ...(req.query.channel ? { channel: req.query.channel } : {}),
           ...(triggeredBy ? { triggeredBy } : {}),
-          ...(mine ? { orSharedWith: ctxOf(req).userId } : {}),
+          ...(mine ? { orSharedWith: ctxOf(req).userId, withoutMeetings: true as const } : {}),
           ...(kinds ? { kinds } : {}),
           codeHostHookIds,
           ...(repoHookIds ? { hookTriggerIds: repoHookIds } : {}),
@@ -1171,7 +1171,7 @@ export function sessionRoutes(deps: HttpDeps) {
           req.query,
           false
         )
-        // `mine` reads the caller's own sessions and those shared with them, the home's My chats.
+        // `mine` reads the caller's own sessions and those shared with them, but no meeting's: the home's My chats.
         const mine = req.query.mine === 'true'
         const kinds = requestedKinds(req.query)
         const triggeredBy = await triggeredByFilter(deps, orgOf(req), mine ? ctxOf(req).userId : req.query.triggeredBy)
@@ -1194,7 +1194,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ...(req.query.integration ? { integration: req.query.integration } : {}),
           ...(req.query.channel ? { channel: req.query.channel } : {}),
           ...(triggeredBy ? { triggeredBy } : {}),
-          ...(mine ? { orSharedWith: ctxOf(req).userId } : {}),
+          ...(mine ? { orSharedWith: ctxOf(req).userId, withoutMeetings: true as const } : {}),
           ...(req.query.activityState ? { activityState: req.query.activityState } : {}),
           ...(kinds ? { kinds } : {}),
           ...(Object.keys(codeHostHookIds).length > 0 ? { codeHostHookIds } : {}),

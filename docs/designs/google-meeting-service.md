@@ -3877,11 +3877,13 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   chat app's thread or a coordinator. Its meeting session stands under it as its child.
   Meeting sessions are in the Sessions list by default, and there is no filter for them: whatever thread one runs on
   and however it was started, by Join, a chat, a mail or a series, it is a conversation there, in the counts, the pages,
-  the filter options and Recent sessions, and never a task. A mail session that only carries the notes' link or
+  the filter options and the All tab of Recent sessions on Home, and never a task. A mail session that only carries the notes' link or
   a refusal is not a meeting's: it has no badge. A notice that opens it names it for the event, else for the mail's
   subject, and that name stays until somebody writes there, so no title shows the daemon's own words or an id.
   The session of a console join is opened by the daemon, and the Control Plane names its owner, the member who sent
-  the bot, as the person who started it: on the row, in the filter by person and in that member's own chats.
+  the bot, as the person who started it: on the row and in the filter by person.
+  My chats on Home leaves Meeting sessions out, however the meeting was started and whoever it is shared with: people
+  look at a meeting's notes, not at its conversation. The chat that asked for a join is an ordinary chat and stays there.
 - **The title of a Meeting session** is the title of its notes, wherever the console lists or heads the session, from the
   moment the notes have one of their own. The Control Plane works it out for each reader, by the rule of Recent meetings:
   who sees the session but may not open the notes never gets their title. A name given by hand stays

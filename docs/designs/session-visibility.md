@@ -1086,8 +1086,10 @@ the agent learned from it"); silence is not an option.
   starts private as any webchat session does; once each of its sessions exists,
   the console writes that list through §4.3 as its owner, waiting out the 404 a
   row not yet ingested returns (webchat-multi-agents.md §9.1). Home's My chats
-  lists the member's own web chats and those shared with them by name: the
-  session list's `mine=true`, which the partial `sharedWith` index serves.
+  lists the member's own web chats and those shared with them by name, but no
+  Meeting session, however the meeting was started
+  ([google-meeting-service.md](google-meeting-service.md) §14): the session
+  list's `mine=true`, which the partial `sharedWith` index serves.
 - Settings exposes owner-only provider access-sync switches, disabled by
   default. Slack follows current channel access (workspace access for public
   channels; conversation membership for restricted audiences); Feishu/Lark
