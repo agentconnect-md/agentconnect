@@ -699,7 +699,10 @@ leaves it alone.
 
 How much each browser slows a background page's timer, and whether it keeps giving the
 page audio there, has not been measured: the tabs the test tools open never leave the
-foreground. The rule assumes the worst of both.
+foreground. The rule assumes the worst of both. One person has tried it by hand, on
+2026-12-29 in one desktop browser on a local stack: about thirty seconds spoken behind
+another tab came back as complete text. The other browsers, a phone and a paused page
+have not been tried.
 
 The page is still watched while the microphone is being asked for: a user who switches
 tabs while the browser's permission prompt is open gets no recording behind the tab, and a
