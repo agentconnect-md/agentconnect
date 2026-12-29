@@ -2806,6 +2806,8 @@ export interface SessionMetaRecord {
   triggeredBy: string | null
   channelName: string | null
   triggeredByName: string | null
+  /** The member who sent the bot, on a console join's row (google-meeting-service.md §14): `triggeredBy` is then theirs, with no name. */
+  startedByOwner?: string
   /** Creation-time hook-kind snapshot, so a deleted hook cannot rewrite this session's
    *  source. Null on rows written before the column; those resolve through the live hook. */
   hookKind: HookKind | null
@@ -2982,6 +2984,8 @@ export interface SessionFacetRecord {
   triggeredBy: string | null
   channelName: string | null
   triggeredByName: string | null
+  /** The member who sent the bot, on a console join's row (google-meeting-service.md §14): `triggeredBy` is then theirs, with no name. */
+  startedByOwner?: string
   /** Creation-time hook-kind snapshot; null on rows written before it existed. */
   hookKind: HookKind | null
   lastActivityAt: Date
