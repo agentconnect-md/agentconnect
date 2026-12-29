@@ -235,7 +235,7 @@ describe('a recording', () => {
     noticeSeen.value = false
     await render()
     await act(async () => button()!.click())
-    expect(message().textContent).toContain('AgentConnect does not keep it')
+    expect(message().textContent).toContain('AgentConnect doesn’t keep it')
     expect(button()?.getAttribute('aria-pressed')).toBe('false')
     await act(async () => byText('Start recording')!.click())
     await settle()
@@ -320,11 +320,11 @@ describe('a recording', () => {
     thread.reset()
   })
 
-  it('discards what is not text yet from the capsule once the recording has stopped', async () => {
+  it('discards untranscribed audio from the capsule once the recording has stopped', async () => {
     let answer!: (outcome: VoiceOutcome) => void
     await dictate(new Promise((resolve) => (answer = resolve)))
     const discard = host.querySelector<HTMLButtonElement>('button[data-voice-discard]')!
-    expect(discard.getAttribute('aria-label')).toBe('Discard what is not text yet')
+    expect(discard.getAttribute('aria-label')).toBe('Discard untranscribed audio')
     await act(async () => discard.click())
     expect(button()?.getAttribute('data-voice-input')).toBe('idle')
     expect(wave()).toBeNull()
@@ -454,18 +454,18 @@ describe('a recording', () => {
     env.getStream = async () => ({ getTracks: () => [track] })
     expect(wave()).toBeNull()
     expect(message().querySelector('[role="status"]')?.textContent).toBe(
-      'Recording did not start because the page was hidden.'
+      'Recording didn’t start because the page was in the background.'
     )
     expect(message().querySelector('[aria-hidden="true"]')?.textContent).toBe(
-      'Recording did not start because the page was hidden.'
+      'Recording didn’t start because the page was in the background.'
     )
     await act(async () => void document.dispatchEvent(new Event('input')))
     expect(message().textContent).toBe('')
   })
 
-  it('says the limit lifts within the hour and offers no Retry', async () => {
+  it('says the limit resets within an hour and offers no Retry', async () => {
     await dictate({ ok: false, reason: 'limited' })
-    expect(message().textContent).toContain('lifts within the hour')
+    expect(message().textContent).toContain('resets within an hour')
     expect(byText('Retry')).toBeUndefined()
     expect(button()).not.toBeNull()
   })

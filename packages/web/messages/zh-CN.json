@@ -702,23 +702,23 @@
       "stop": "停止录音",
       "recording": "正在录音。",
       "finishing": "录音已停止，正在转写最后几句。",
-      "notice": "录音会发送给你所在组织配置的转写服务商以转成文字，AgentConnect 不会保存录音。",
+      "notice": "录音会发送给你所在组织配置的转写服务商转为文字，AgentConnect 不会保存。",
       "noticeStart": "开始录音",
       "noticeCancel": "取消",
       "retry": "重试",
       "dismiss": "关闭",
-      "discard": "放弃还没转成文字的部分",
+      "discard": "放弃未转写的录音",
       "sendWaiting": "最后几句转写完成后发送，按 Esc 取消。",
       "errorDenied": "麦克风权限被拒绝。请在浏览器的网站设置中允许后再使用语音输入。",
       "errorNoMicrophone": "没有可用的麦克风。",
       "errorUnavailable": "此组织无法使用语音输入。",
       "errorRefused": "这段录音无法转写。",
-      "errorFailed": "转写失败，已有文字会保留。",
+      "errorFailed": "转写失败，当前文字已保留。",
       "errorLimited": "语音输入已达到用量上限，一小时内会恢复。",
-      "noteLimit": "录音已达到五分钟上限并停止。",
-      "noteBehind": "转写跟不上，录音已停止。",
+      "noteLimit": "已达到 5 分钟上限，录音已停止。",
+      "noteBehind": "转写速度跟不上，录音已停止。",
       "noteTooLong": "有一段录音过长，无法转写，已略过。",
-      "noteHidden": "页面被隐藏，录音没有开始。",
+      "noteHidden": "页面处于后台，录音未开始。",
       "noteLost": "麦克风已断开，录音已停止。"
     },
     "rename": {
@@ -5870,7 +5870,7 @@
       "title": "语音输入",
       "note": "按 UTC 自然日统计",
       "minutes": "转写分钟数",
-      "clips": "{count, plural, other {已听写 # 个片段}}"
+      "clips": "{count, plural, other {已转写 # 个片段}}"
     },
     "computers": {
       "title": "电脑",
