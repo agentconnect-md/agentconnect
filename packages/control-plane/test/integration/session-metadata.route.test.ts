@@ -989,6 +989,97 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     ])
   })
 
+  it('names the member who sent the notetaker from the console, on the row, in the filter and in their own chats', async () => {
+    const OTHER = 'user-morgan'
+    const [mine, theirs, chat, slack, asked] = ['join-mine', 'join-theirs', 'chat-mine', 'slack-note', 'asked'] as const
+    await prisma.user.create({ data: { id: OTHER, email: 'morgan@corp.example.test', displayName: 'Morgan Example' } })
+    await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: OTHER, role: 'collaborator' } })
+    await prisma.user.update({ where: { id: DEFAULT_OWNER_ID }, data: { displayName: 'Dana Example' } })
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const conversations = new PgWebchatConversationRepo(prisma)
+    const report = async (sessionId: string, minute: number, userId: string, over: Record<string, unknown> = {}) => {
+      const channel = randomUUID()
+      await conversations.create({
+        conversationId: channel,
+        orgId: OrgId(DEFAULT_ORG_ID),
+        agentId: AgentId(AGENT),
+        userId
+      })
+      await reportSession({
+        sessionId,
+        agentId: AGENT,
+        phase: 'start',
+        platform: 'webchat',
+        channel,
+        thread: `webchat:${channel}`,
+        // As the daemon opens a meeting's session: with a message of its own.
+        triggeredBy: 'meeting',
+        triggeredByName: 'AgentConnect',
+        meeting: true,
+        ts: `2026-07-05T00:0${minute}:00.000Z`,
+        lastActivityAt: `2026-07-05T00:0${minute}:00.000Z`,
+        ...over
+      })
+    }
+    await report(chat, 0, DEFAULT_OWNER_ID, {
+      triggeredBy: DEFAULT_OWNER_ID,
+      triggeredByName: 'Dana Example',
+      meeting: false
+    })
+    await report(mine, 1, DEFAULT_OWNER_ID)
+    await report(theirs, 2, OTHER)
+    // The daemon's own words elsewhere, and a meeting some conversation asked for, stay as they were.
+    await report(slack, 3, DEFAULT_OWNER_ID, { platform: 'slack', channel: 'C1', thread: '1700000000.000100' })
+    await report(asked, 4, DEFAULT_OWNER_ID, { thread: 'call:one', parentSessionId: chat })
+    await prisma.sessionMeta.update({ where: { id: theirs }, data: { visibility: 'org' } })
+    running = buildHttpApp(prisma)
+    const read = async <T>(path: string): Promise<T> =>
+      (await running!.app.inject({ method: 'GET', url: `${ORG}/sessions${path}` })).json() as T
+    type Row = {
+      sessionId: string
+      triggeredBy: string | null
+      triggeredByName: string | null
+      triggeredByUserId?: string
+    }
+    const list = async (query: string) => (await read<{ sessions: Row[] }>(`?view=flat${query}`)).sessions
+
+    const rows = new Map((await list('')).map((row) => [row.sessionId, row]))
+    const dana = { triggeredBy: DEFAULT_OWNER_ID, triggeredByName: 'Dana Example', triggeredByUserId: DEFAULT_OWNER_ID }
+    const morgan = { triggeredBy: OTHER, triggeredByName: 'Morgan Example', triggeredByUserId: OTHER }
+    const system = { triggeredBy: 'meeting', triggeredByName: 'AgentConnect' }
+    expect(rows.get(mine)).toMatchObject(dana)
+    expect(rows.get(theirs)).toMatchObject(morgan)
+    expect(rows.get(slack)).toMatchObject(system)
+    expect(rows.get(asked)).toMatchObject(system)
+    expect(await read(`/${theirs}`)).toMatchObject(morgan)
+
+    const ids = async (query: string) => (await list(query)).map((row) => row.sessionId)
+    expect(await ids(`&triggeredBy=${DEFAULT_OWNER_ID}`)).toEqual([mine, chat])
+    expect(await ids(`&triggeredBy=${OTHER}`)).toEqual([theirs])
+    // AgentConnect's own option leaves out what its rows no longer show as its.
+    expect(await ids('&triggeredBy=meeting')).toEqual([asked, slack])
+    expect(await ids('&platform=webchat&mine=true')).toEqual([mine, chat])
+
+    const { triggers } = await read<{ triggers: { value: string; name: string | null; userId?: string }[] }>('/facets')
+    expect(triggers.map(({ value, name }) => [value, name]).sort()).toEqual(
+      [
+        [DEFAULT_OWNER_ID, 'Dana Example'],
+        [OTHER, 'Morgan Example'],
+        ['meeting', 'AgentConnect']
+      ].sort()
+    )
+
+    // Only what is shown changed: the stored row and its owner are as the daemon and the ingest left them.
+    expect(await prisma.sessionMeta.findUnique({ where: { id: theirs } })).toMatchObject({
+      ...system,
+      ownerIdentity: `user:${OTHER}`
+    })
+
+    await prisma.membership.deleteMany({ where: { userId: OTHER } })
+    expect(await read(`/${theirs}`)).toMatchObject(morgan)
+  })
+
   it('404s for an unknown session', async () => {
     running = buildHttpApp(prisma)
     const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions/${randomUUID()}` })

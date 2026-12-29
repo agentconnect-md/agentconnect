@@ -755,6 +755,7 @@ export function sessionRoutes(deps: HttpDeps) {
         platform: string | null
         triggeredBy: string | null
         triggeredByName: string | null
+        startedByOwner?: string
       }[]
     ): Promise<Map<string, TriggerUser>> => {
       const byPlatform = new Map<string, string[]>()
@@ -771,15 +772,22 @@ export function sessionRoutes(deps: HttpDeps) {
       )
       const users = new Map<string, TriggerUser>()
       const unnamed = new Set<string>()
+      const owners = new Set<string>()
       for (const row of rows) {
-        const userId = row.platform && row.triggeredBy ? who.get(row.platform)?.get(row.triggeredBy)?.userId : undefined
+        const sender = row.platform && row.triggeredBy ? who.get(row.platform)?.get(row.triggeredBy) : undefined
+        const userId = row.startedByOwner ?? sender?.userId
         if (!userId) continue
+        if (row.startedByOwner) owners.add(userId)
         users.set(row.id, { userId })
         if (!row.triggeredByName) unnamed.add(userId)
       }
       // A name that cannot be read leaves its rows unnamed and fails nothing.
       const members = await Promise.all(
-        [...unnamed].map((userId) => deps.repos.user.activeMember(orgOf(req), userId).catch(() => null))
+        [...unnamed].map(async (userId) => {
+          const member = await deps.repos.user.activeMember(orgOf(req), userId).catch(() => null)
+          // A console chat keeps the name of a member who has left, so a console join does too.
+          return member ?? (owners.has(userId) ? await deps.repos.user.getProfile(userId).catch(() => null) : null)
+        })
       )
       const names = new Map(members.flatMap((m) => (m ? [[m.userId, m.displayName ?? m.email] as const] : [])))
       for (const user of users.values()) {

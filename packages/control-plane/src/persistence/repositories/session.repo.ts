@@ -103,6 +103,21 @@ function presentedTitle(s: Pick<SessionMeta, 'title' | 'manualTitle'>): string |
   return s.manualTitle ?? s.title
 }
 
+/** The sender the daemon opens a meeting's session as (daemon `SYSTEM_SENDERS.meeting`). */
+const MEETING_SENDER = 'meeting'
+const USER_IDENTITY_PREFIX = 'user:'
+
+/** Who started a row: a console join is opened by the daemon and started by the member who owns it (google-meeting-service.md §14). Keep in step with `consoleJoinSql`. */
+function starterOf(
+  s: Pick<SessionMeta, 'platform' | 'parentSessionId' | 'triggeredBy' | 'triggeredByName' | 'ownerIdentity'>
+): Pick<SessionMetaRecord, 'triggeredBy' | 'triggeredByName' | 'startedByOwner'> {
+  const consoleJoin = s.platform === 'webchat' && s.triggeredBy === MEETING_SENDER && s.parentSessionId === null
+  if (!consoleJoin || !s.ownerIdentity?.startsWith(USER_IDENTITY_PREFIX))
+    return { triggeredBy: s.triggeredBy, triggeredByName: s.triggeredByName }
+  const owner = s.ownerIdentity.slice(USER_IDENTITY_PREFIX.length)
+  return { triggeredBy: owner, triggeredByName: null, startedByOwner: owner }
+}
+
 function toRecord(s: SessionMeta): SessionMetaRecord {
   return {
     id: SessionId(s.id),
@@ -120,9 +135,8 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     title: presentedTitle(s),
     status: s.status,
     lastActivityAt: s.lastActivityAt,
-    triggeredBy: s.triggeredBy,
+    ...starterOf(s),
     channelName: s.channelName,
-    triggeredByName: s.triggeredByName,
     hookKind: s.hookKind ? fromDbHookKind(s.hookKind) : null,
     threadUrl: s.threadUrl,
     runtime: s.runtime,
@@ -294,6 +308,16 @@ function queryAgentIds(q: SessionQuery): string[] {
 // row, so every builder takes the alias as a parameter.
 const S = Prisma.raw('s')
 
+/** Whether a row is a console join its member owns, as `starterOf` reads it; literals, since DISTINCT ON and ORDER BY must match. */
+const consoleJoinSql = (a: Prisma.Sql): Prisma.Sql => Prisma.sql`(
+  ${a}."triggeredBy" = 'meeting' AND ${a}."platform" = 'webchat'
+  AND ${a}."parentSessionId" IS NULL AND ${a}."ownerIdentity" LIKE 'user:%'
+)`
+
+/** `starterOf`'s `triggeredBy`, in SQL. */
+const starterSql = (a: Prisma.Sql): Prisma.Sql =>
+  Prisma.sql`CASE WHEN ${consoleJoinSql(a)} THEN substr(${a}."ownerIdentity", 6) ELSE ${a}."triggeredBy" END`
+
 function platformSql(platform: Platform, a: Prisma.Sql = S): Prisma.Sql {
   return platform === 'slack'
     ? Prisma.sql`(${a}."platform" = 'slack' OR ${a}."platform" IS NULL)`
@@ -445,7 +469,15 @@ function pageWhereSql(
   const integration = integrationSql(q, a)
   if (integration) filters.push(integration)
   if (q.channel) filters.push(Prisma.sql`${a}."channel" = ${q.channel}`)
-  const startedBy = q.triggeredBy?.length ? [Prisma.sql`${a}."triggeredBy" IN (${Prisma.join(q.triggeredBy)})`] : []
+  // Two arms rather than `starterSql`, so the trigger index serves the first.
+  const startedBy = q.triggeredBy?.length
+    ? [
+        Prisma.sql`(${a}."triggeredBy" IN (${Prisma.join(q.triggeredBy)}) AND ${consoleJoinSql(a)} IS NOT TRUE)`,
+        Prisma.sql`(${consoleJoinSql(a)} AND ${a}."ownerIdentity" IN (${Prisma.join(
+          q.triggeredBy.map((id) => `${USER_IDENTITY_PREFIX}${id}`)
+        )}))`
+      ]
+    : []
   // The partial GIN index on non-empty lists serves this arm.
   const sharedWith = q.orSharedWith
     ? [Prisma.sql`(${a}."sharedWith" <> '{}' AND ${a}."sharedWith" @> ARRAY[${q.orSharedWith}]::text[])`]
@@ -534,6 +566,8 @@ type SessionFacetDbRow = {
   startedAt: Date
 }
 
+type SessionTriggerFacetDbRow = SessionFacetDbRow & Pick<SessionMeta, 'parentSessionId' | 'ownerIdentity'>
+
 type SessionAgentFacetDbRow = { agentId: string }
 
 type ResolvedSessionClassification = {
@@ -556,6 +590,14 @@ type ResolvedSessionClassification = {
   classifiedPolicyRev: bigint | null
   /** The schedule a `schedule` row follows; a delegation child copies its parent's (§4.6). */
   cronId: string | null
+}
+
+function toTriggerFacetRecord({
+  parentSessionId,
+  ownerIdentity,
+  ...row
+}: SessionTriggerFacetDbRow): SessionFacetRecord {
+  return { ...toFacetRecord(row), ...starterOf({ ...row, parentSessionId, ownerIdentity }) }
 }
 
 function toFacetRecord(row: SessionFacetDbRow): SessionFacetRecord {
@@ -1798,19 +1840,20 @@ export class PgSessionRepo implements SessionRepo {
         ) AS latest
         ORDER BY "lastActivityAt" DESC, "startedAt" DESC, "id" DESC
       `),
-      this.db.$queryRaw<SessionFacetDbRow[]>(Prisma.sql`
+      this.db.$queryRaw<SessionTriggerFacetDbRow[]>(Prisma.sql`
         SELECT
           "id", "agentId", "platform", "channel", "triggeredBy",
-          "channelName", "triggeredByName", "hookKind", "lastActivityAt", "startedAt"
+          "channelName", "triggeredByName", "hookKind", "lastActivityAt", "startedAt",
+          "parentSessionId", "ownerIdentity"
         FROM (
-          SELECT DISTINCT ON (s."triggeredBy")
+          SELECT DISTINCT ON (${starterSql(S)})
             s."id", s."agentId", s."platform", s."channel", s."triggeredBy",
-            s."channelName", s."triggeredByName", s."hookKind", s."lastActivityAt", s."startedAt"
+            s."channelName", s."triggeredByName", s."hookKind", s."parentSessionId", s."ownerIdentity", s."lastActivityAt", s."startedAt"
           FROM "session_meta" AS s
           ${pageWhereSql(triggerQuery, false)}
             AND s."triggeredBy" IS NOT NULL
             AND s."triggeredBy" <> ''
-          ORDER BY s."triggeredBy", s."lastActivityAt" DESC, s."startedAt" DESC, s."id" DESC
+          ORDER BY ${starterSql(S)}, s."lastActivityAt" DESC, s."startedAt" DESC, s."id" DESC
         ) AS latest
         ORDER BY "lastActivityAt" DESC, "startedAt" DESC, "id" DESC
       `)
@@ -1819,7 +1862,7 @@ export class PgSessionRepo implements SessionRepo {
       agents: agents.map((row) => AgentId(row.agentId)),
       integrations: integrations.map(toFacetRecord),
       channels: channels.map(toFacetRecord),
-      triggers: triggers.map(toFacetRecord)
+      triggers: triggers.map(toTriggerFacetRecord)
     }
   }
 
