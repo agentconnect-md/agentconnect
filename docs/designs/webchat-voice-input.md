@@ -762,7 +762,10 @@ become text yet.
 - An `Esc` that belongs to an input method, which uses it to close its candidates, is left
   to it: a person correcting earlier text while the last phrases arrive loses nothing. The
   recorder marks its own `Esc` handled, so a drawer around the composer does not close on
-  the same press.
+  the same press. With two composers on a page, one whose recording was ended by the
+  other's start may still be waiting for its last phrases: `Esc` then goes to the composer
+  that holds the microphone, and the other's phrases go on arriving. A second `Esc`
+  discards those.
 - Phrases already inserted stay in both cases. Once inserted they are ordinary draft text,
   which the user may have edited since, and removing them would destroy those edits. `Esc`
   stops the listening; it does not undo. The composer's own undo removes inserted text.

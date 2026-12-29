@@ -193,6 +193,11 @@ async function clipOf(blob: Blob): Promise<VoiceClip> {
 
 // One recording runs at a time on a page, whichever composer started it.
 let recording: VoiceInput | null = null
+/** The recorder that holds the microphone or is asking for it; Escape is its before it is one's that is only finishing. */
+export function capturingVoice(): VoiceInput | null {
+  const state = recording?.getSnapshot().state
+  return state === 'requesting' || state === 'recording' ? recording : null
+}
 
 export class VoiceInput {
   private snapshot: VoiceSnapshot = IDLE

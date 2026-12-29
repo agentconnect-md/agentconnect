@@ -278,6 +278,48 @@ describe('a recording', () => {
     await settle()
   })
 
+  it('gives Escape to the composer that holds the microphone before one that is only finishing', async () => {
+    let answer!: (outcome: VoiceOutcome) => void
+    mocks.transcribe.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const thread = new VoiceInput(env)
+    const props = { sessionId: session, daemonFeatures: mocks.daemonFeatures, textareaRef: boxRef, setDraft }
+    // The conversation's composer mounts first, so its Escape listener runs first.
+    await act(async () =>
+      root.render(
+        <>
+          <span data-composer="conversation">
+            <VoiceInputButton voice={voice} scope="draft-1" {...props} />
+          </span>
+          <span data-composer="thread">
+            <VoiceInputButton voice={thread} scope="thread-1" {...props} />
+          </span>
+        </>
+      )
+    )
+    const toggle = (composer: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-composer="${composer}"] button[data-voice-input]`)!
+    await act(async () => toggle('conversation').click())
+    await settle()
+    // Starting in the thread ends the conversation's recording as Stop does: its phrase is still on its way.
+    await act(async () => toggle('thread').click())
+    await settle()
+    expect(voice.getSnapshot().state).toBe('finishing')
+    expect(thread.getSnapshot().state).toBe('recording')
+    track.stop.mockClear()
+
+    await act(
+      async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    )
+    expect(thread.getSnapshot().state).toBe('idle')
+    expect(track.stop).toHaveBeenCalled()
+    expect(voice.getSnapshot().state).toBe('finishing')
+    await act(async () => answer({ ok: true, text: 'kept' }))
+    await settle()
+    expect(setDraft).toHaveBeenCalledWith('kept')
+
+    thread.reset()
+  })
+
   it('gives the draft focus when the notice is answered', async () => {
     noticeSeen.value = false
     await render()

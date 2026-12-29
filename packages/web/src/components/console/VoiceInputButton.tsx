@@ -12,7 +12,14 @@ import { featureFlagEnabled } from '@/lib/feature-flags'
 import { isImeKey } from '@/lib/ime'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
-import { useVoiceSnapshot, voiceBar, type VoiceError, type VoiceInput, type VoiceNote } from '@/lib/use-voice-input'
+import {
+  capturingVoice,
+  useVoiceSnapshot,
+  voiceBar,
+  type VoiceError,
+  type VoiceInput,
+  type VoiceNote
+} from '@/lib/use-voice-input'
 import {
   browserCanRecord,
   insertPhrase,
@@ -223,6 +230,9 @@ export function VoiceInputButton({
     // After the pickers and dialogs, which take their own Escape and mark it handled; an input method's Escape closes its candidates and is not ours.
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return
+      // Another composer's recording holds the microphone: the key is its, and this one's last phrases go on arriving.
+      const capturing = capturingVoice()
+      if (capturing && capturing !== voice) return
       // Marked handled in turn, so a drawer around the composer does not close on the same press.
       event.preventDefault()
       voice.cancel()
