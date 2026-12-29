@@ -375,6 +375,18 @@ const CoreConfigShape = {
   // recommendation). Unset ⇒ iss=GITHUB_APP_ID (still supported).
   GITHUB_APP_CLIENT_ID: z.string().optional(),
   GITHUB_APP_CLIENT_SECRET: z.string().optional(),
+  // Agents (comma-separated ids) whose own GitHub tokens are read-only whatever their repository tier.
+  // Reviews and replies still publish: the control plane mints those separately and the runtime never holds them.
+  GITHUB_READ_ONLY_AGENT_IDS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+    .pipe(z.array(z.uuid())),
   // ── GitLab OAuth application (gitlab-com-integration.md §18.3, §24.1) ──
   // Both must be set to enable the GitLab integration; either unset ⇒ the
   // gitlab module is not assembled and its routes 404. Plain env is the

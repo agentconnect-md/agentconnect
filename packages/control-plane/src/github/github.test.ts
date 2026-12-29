@@ -1204,6 +1204,79 @@ describe('GithubService.mintForAgent — capabilities forwarding (P2.5)', () => 
     expect(bodies.at(-1)!.permissions).not.toHaveProperty('checks')
     expect(bodies.at(-1)!.permissions).not.toHaveProperty('statuses')
   })
+
+  it('keeps a read-only agent’s own token at read on a write tier, while its review still publishes', async () => {
+    const clock = new FakeClock(1_700_000_000_000)
+    const bodies: Array<Record<string, unknown>> = []
+    const service = (permissions: Record<string, string>) => {
+      const installation = {
+        id: 'row-1',
+        orgId: 'org-a',
+        installationId: 42n,
+        accountLogin: 'acme',
+        accountType: 'Organization',
+        repositorySelection: 'all',
+        permissions,
+        suspendedAt: null,
+        revokedAt: null,
+        createdAt: new Date(0)
+      }
+      return new GithubService({
+        cfg: cfg(),
+        clock,
+        installations: { get: async () => installation, liveByOrgAndAccount: async () => installation } as never,
+        installState: { put: async () => {}, consume: async () => true },
+        repoAuths: {
+          listForAgent: async () => [
+            {
+              provider: 'github',
+              repoId: 7n,
+              repoFullName: 'acme/infra',
+              access: 'write',
+              attestedAt: new Date(clock.now())
+            }
+          ]
+        } as never,
+        readOnlyAgentIds: new Set(['reviewer']),
+        signingSecret: 'p'.repeat(32),
+        fetchImpl: async (url: string, init?: RequestInit) => {
+          if (!url.includes('/access_tokens')) return Response.json({ id: 7, full_name: 'acme/infra', private: true })
+          bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+          return Response.json(
+            { token: 'ghs_x', expires_at: new Date(clock.now() + 3_600_000).toISOString() },
+            { status: 201 }
+          )
+        }
+      })
+    }
+    const agent = (id: string) => ({ id, orgId: 'org-a', workspace: { mode: 'scratch' } }) as never
+    const GH_ASK = ['contents', 'issues', 'pull_requests', 'actions'] as const
+    const reviewApp = { contents: 'write', issues: 'write', pull_requests: 'write' }
+
+    const svc = service(reviewApp)
+    await svc.mintForAgent(agent('reviewer'), 'd1', GH_ASK, 'acme/infra')
+    expect(bodies.at(-1)!.permissions).toEqual({
+      metadata: 'read',
+      contents: 'read',
+      issues: 'read',
+      pull_requests: 'read'
+    })
+    // Asking for write does not lift the limit.
+    await svc.mintForAgent(agent('reviewer'), 'd1', ['contents'], 'acme/infra', 'write')
+    expect(bodies.at(-1)!.permissions).toEqual({ metadata: 'read', contents: 'read' })
+
+    await svc.mintReviewForAgent(agent('reviewer'), 7n, 'acme/infra', 'APPROVE')
+    expect(bodies.at(-1)!.permissions).toMatchObject({ pull_requests: 'write' })
+    expect(bodies.at(-1)!.permissions).not.toHaveProperty('contents')
+
+    // An App that holds Actions lets the agent read them.
+    await service({ ...reviewApp, actions: 'write' }).mintForAgent(agent('reviewer'), 'd1', GH_ASK, 'acme/infra')
+    expect(bodies.at(-1)!.permissions).toMatchObject({ actions: 'read' })
+
+    // Every other agent keeps its tier.
+    await svc.mintForAgent(agent('coder'), 'd1', ['contents'], 'acme/infra')
+    expect(bodies.at(-1)!.permissions).toMatchObject({ contents: 'write' })
+  })
 })
 
 describe('GithubService.mintForAgent — additional repos (issue #457)', () => {

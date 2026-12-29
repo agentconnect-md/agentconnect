@@ -122,6 +122,8 @@ export interface GithubServiceDeps {
   skillSources?: Pick<SkillSourceRepo, 'getByName'>
   /** Optional lazy repair of the workspace's rename-proof numeric repo id. */
   agents?: Pick<AgentRepo, 'setWorkspaceRepoId'>
+  /** Agents whose own tokens never exceed read, whatever tier their repositories are authorized at. */
+  readOnlyAgentIds?: ReadonlySet<string>
   onInstallationFactsChanged?: (installationId: bigint, orgId: OrgId) => void | Promise<void>
   /** Organization GitHub Apps; absent ⇒ every installation is signed with the built-in App. */
   appRegistry?: Pick<GithubAppRegistry, 'configForInstallation'>
@@ -771,9 +773,12 @@ export class GithubService {
     const tier = REPO_ACCESS_LEVELS[resolved.access]
     const wanted = capabilities ?? (['contents'] as const)
     const levels: AgentGrantLevels = {}
+    const readOnly = this.deps.readOnlyAgentIds?.has(agent.id) ?? false
     for (const cap of new Set(wanted)) {
       const level = tier[cap]
-      if (level) levels[cap] = requestedAccess === 'read' ? 'read' : level
+      // GitHub 422s the whole mint for one scope the App lacks, and a review App has no reason to hold Actions.
+      if (!level || (readOnly && cap === 'actions' && !grantsRead(resolved.installation.permissions?.actions))) continue
+      levels[cap] = readOnly || requestedAccess === 'read' ? 'read' : level
     }
     if (levels.pull_requests) Object.assign(levels, ciReadLevels(resolved.installation))
     try {
@@ -1500,12 +1505,15 @@ function isInstallationFactsDenial(error: GithubApiError): boolean {
   return error.status === 401 || error.status === 403 || error.status === 422
 }
 
+function grantsRead(permission: string | undefined): boolean {
+  return permission === 'read' || permission === 'write'
+}
+
 // Who may read a pull request may read its CI results; only scopes the installation grants, since GitHub 422s the whole mint otherwise.
 function ciReadLevels(installation: GithubInstallationRecord): Pick<AgentGrantLevels, 'checks' | 'statuses'> {
-  const grants = (permission: string | undefined) => permission === 'read' || permission === 'write'
   return {
-    ...(grants(installation.permissions?.checks) ? { checks: 'read' as const } : {}),
-    ...(grants(installation.permissions?.statuses) ? { statuses: 'read' as const } : {})
+    ...(grantsRead(installation.permissions?.checks) ? { checks: 'read' as const } : {}),
+    ...(grantsRead(installation.permissions?.statuses) ? { statuses: 'read' as const } : {})
   }
 }
 

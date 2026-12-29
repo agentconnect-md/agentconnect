@@ -1887,6 +1887,7 @@ export function buildContainer(
         installationAuths: repos.agentInstallationAuth,
         skillSources: repos.skillSource,
         agents: repos.agent,
+        readOnlyAgentIds: new Set(config.GITHUB_READ_ONLY_AGENT_IDS),
         onInstallationFactsChanged: async (installationId, orgId) => {
           await wakeGithubReviewProjections(installationId, orgId)
           await codeHostConnected(orgId, 'github', null)
