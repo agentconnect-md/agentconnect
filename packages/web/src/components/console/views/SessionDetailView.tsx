@@ -1787,6 +1787,7 @@ export default function SessionDetailView() {
   const [dockTab, setDockTab] = useState<string | null>(null)
   // A closed drawer leaves its panels mounted, so the Computer viewer must hear that it is off screen and hand control back.
   const [dockVisible, setDockVisible] = useState(true)
+  const [dockCovers, setDockCovers] = useState(false)
   // The thread open in the side panel, a task's or a root's, held for the session it was opened in; expanding one opens its own page.
   const [taskThread, setTaskThread] = useState<{
     scope: string
@@ -4803,6 +4804,8 @@ export default function SessionDetailView() {
                   busy={sessionBusy}
                 />
               ) : null}
+              <VoiceWaveform voice={voice} textareaRef={composerBoxRef} />
+              <VoiceInputMessage voice={voice} textareaRef={composerBoxRef} />
               <div
                 className="relative min-w-0 rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)"
                 inert={resumeDisabled}
@@ -4813,7 +4816,6 @@ export default function SessionDetailView() {
                   setComposerMenuOpen(null)
                 }}
               >
-                <VoiceWaveform voice={voice} textareaRef={composerBoxRef} />
                 {resumeDisabled && (
                   <textarea
                     className={`${COMPOSER_TEXT} absolute inset-0 z-10 block h-full min-h-[92px] w-full resize-none rounded-[13px] border-0 bg-(--surface-sunken) text-(--text-tertiary) outline-none placeholder:text-(--text-tertiary) disabled:cursor-not-allowed`}
@@ -4867,7 +4869,6 @@ export default function SessionDetailView() {
                   loadEarlier={loadEarlierConversation}
                   loadedRows={visibleMsgs?.length ?? 0}
                 />
-                <VoiceInputMessage voice={voice} textareaRef={composerBoxRef} />
                 <div className="relative flex items-end gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
                   {attachmentsEnabled && (
                     <div className="flex-none self-start">
@@ -5071,6 +5072,7 @@ export default function SessionDetailView() {
                     scope={session.id}
                     textareaRef={composerBoxRef}
                     setDraft={(text) => setPgInput(session.id, text)}
+                    unreachable={paneTaken || resumeDisabled || dockCovers}
                   />
                   <ComposerSendButton
                     sessionId={session.id}
@@ -5104,6 +5106,7 @@ export default function SessionDetailView() {
         revealKey={dockReveal}
         label={t('panels')}
         onVisibleChange={setDockVisible}
+        onModalChange={setDockCovers}
         stripHidden={dockTabKey === 'tasks' && threadOpen}
       >
         {/* Both panels stay mounted; only the active one draws. Sessions owns the verdict that sets its own tab status, and Files owns the tree, the filter and the scroll position a tab switch must not spend. */}

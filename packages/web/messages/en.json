@@ -706,6 +706,8 @@
       "noticeStart": "Start recording",
       "noticeCancel": "Cancel",
       "retry": "Retry",
+      "dismiss": "Dismiss",
+      "discard": "Discard what is not text yet",
       "sendHeld": "Wait for the last phrases, or press Esc to discard them.",
       "errorDenied": "Microphone access is blocked. Allow it in your browser’s site settings to dictate.",
       "errorNoMicrophone": "No microphone is available.",

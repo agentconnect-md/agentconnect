@@ -187,6 +187,7 @@ export function SessionDock({
   revealKey = 0,
   label = 'Panels',
   onVisibleChange,
+  onModalChange,
   stripHidden = false,
   suppressed = false,
   children
@@ -208,6 +209,8 @@ export function SessionDock({
   label?: string
   /** Whether a panel is on screen: always above `wide:`, only while the drawer is open below it; children stay mounted either way. */
   onVisibleChange?: (visible: boolean) => void
+  /** Whether the panel covers the page as a dialog, which it does only while open in the collapsed bands. */
+  onModalChange?: (modal: boolean) => void
   /** Drop the tab strip, for a panel that draws its own header in its place (a task's thread). */
   stripHidden?: boolean
   /** Something covers the page (an expanded task): the drawer closes and its floating trigger steps aside. */
@@ -341,6 +344,10 @@ export function SessionDock({
   useEffect(() => {
     onVisibleChange?.(visible)
   }, [visible, onVisibleChange])
+  const covering = !vacant && open && overlayBand
+  useEffect(() => {
+    onModalChange?.(covering)
+  }, [covering, onModalChange])
 
   // In the collapsed bands the overlay is a MODAL dialog: it takes focus, keeps it, gives it back, and answers Escape — as its own agent picker does.
   useEffect(() => {
@@ -438,7 +445,7 @@ export function SessionDock({
   const focusKey = active?.key ?? tabs[0]?.key
   const body = typeof children === 'function' ? children(width) : children
   // A dialog only where the panel is an OVERLAY: above `wide:` the same node is an ordinary column, and its close button and scrim are both `wide:hidden`.
-  const modal = !vacant && open && overlayBand
+  const modal = covering
   // Only where the reported width is the width on screen: in the phone-wide sheet it would rewrite the desktop preference for nothing.
   const resizeHandle = isMobile ? null : (
     <div

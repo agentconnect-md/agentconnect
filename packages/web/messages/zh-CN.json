@@ -706,6 +706,8 @@
       "noticeStart": "开始录音",
       "noticeCancel": "取消",
       "retry": "重试",
+      "dismiss": "关闭",
+      "discard": "放弃还没转成文字的部分",
       "sendHeld": "请等最后几句转写完成，或按 Esc 放弃。",
       "errorDenied": "麦克风权限被拒绝。请在浏览器的网站设置中允许后再使用语音输入。",
       "errorNoMicrophone": "没有可用的麦克风。",

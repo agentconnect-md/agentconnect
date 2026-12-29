@@ -717,6 +717,15 @@ tabs while the browser's permission prompt is open gets no recording behind the 
 microphone that arrives then is released at once. The composer says that the recording
 did not start because the page was hidden.
 
+**A composer out of reach.** A recording whose composer the page stops drawing, because
+the file viewer took the pane or another dock tab came forward, ends as Stop does. So does
+one the dock's drawer covers on a narrow screen, where the drawer is a dialog over the
+page, and so does one whose composer turns unusable under it. Its capsule and its Stop
+went with the
+composer, and the microphone would otherwise stay open for up to five minutes with
+nothing on screen to say so. This is a composer hidden in the visible tab; a page behind
+another tab goes on recording, as above.
+
 **A microphone the page cannot use.** A stream the level meter or the first recorder
 refuses, as a browser may for a device whose sample rate it will not mix, ends the attempt
 with the no-microphone message and with its tracks stopped: the stream is held as the
@@ -877,10 +886,13 @@ State changes — recording, finishing, stopped at the limit, each failure — a
 through a polite live region; inserted phrases are not, since the textarea already holds
 them. All strings are next-intl messages.
 
-**The waveform.** While a recording is open, `VoiceWaveform` is a capsule centered just
-above the composer's box, the session composer's and a thread's alike. It floats over the
-end of the transcript, so it takes no room from the draft or the toolbar: the runtime and
-the other settings stay visible and nothing moves when a recording starts or ends. It
+**The waveform.** While a recording is open, `VoiceWaveform` is a capsule centered in a
+row of its own just above the composer's box, the session composer's and a thread's
+alike. The box, its draft and its toolbar do not move when a recording starts or ends,
+and the runtime and the other settings stay visible. What is above the box moves up by
+that row: the cards that sit there, the jump-to-latest button and the end of the
+transcript. A capsule floating over them was tried first and covered whichever was last,
+and its buttons took the clicks meant for what lay under them. It
 holds a dot, thirty marks, the elapsed time and, while the recording runs, a round Stop
 button at its right end. Stop there does what the toolbar's button does: it ends the
 recording and gives the draft focus. The toolbar's button keeps its place, its name and
@@ -890,7 +902,9 @@ already reads (§6.2), the loudest reading of each 60 ms entering at the right a
 left: a gray dot below the speech threshold, a bar in the brand color above it, taller by
 the logarithm of the level, fading towards the left edge. The dot is the brand color and
 pulses while the recording runs. While the microphone is being asked for and while the
-last phrases arrive, the marks are still, the capsule is gray and the time has stopped;
+last phrases arrive, the marks are still, the capsule is gray and the time has stopped,
+and in place of Stop it holds a button that discards what is not text yet, as `Esc` does,
+which is the only way to do so on a phone;
 the gray capsule is the one sign that text is still on its way, and there is no separate
 mark for a phrase being transcribed while the recording runs.
 Nothing in it moves for a person who asked for less motion. Its dot, marks and time are
@@ -902,7 +916,9 @@ holds no line for it. Between recordings the capsule is `VoiceInputMessage`: the
 before a first recording with its two buttons, a failure in the error color with Retry
 where the audio is held, or one sentence on why a recording ended by itself. It grows as
 wide as its text up to the composer's width and wraps beyond that. A failure and the
-notice stay until they are answered or a recording starts. A sentence on why a recording
+notice stay until they are answered or a recording starts, and a failure also has a
+button that closes it, since one with no Retry could not otherwise be answered; closing
+one that offers Retry lets go of the audio it held. A sentence on why a recording
 ended leaves after eight seconds or when the user next types, whichever is first, since
 nothing is asked of them. Each is announced through a polite live region that is always
 mounted, so the capsule's own text is hidden from a screen reader and its buttons are not.

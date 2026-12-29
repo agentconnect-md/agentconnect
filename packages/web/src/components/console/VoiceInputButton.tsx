@@ -63,10 +63,12 @@ function Elapsed({ since }: { since: number | undefined }) {
 }
 
 const WAVE_BARS = 30
+const CAPSULE_BUTTON =
+  'inline-flex size-5 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-(--surface-active) text-(--text-primary) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none pointer-coarse:size-7'
 const WAVE_STEP_MS = 60
 const WAVE_HEIGHT = 16
 
-/** A capsule centered above its composer while a recording is open, so the positioned ancestor is the composer's box: the level scrolling leftwards in the brand color, the elapsed time, and Stop. */
+/** A capsule in a row of its own above the composer's box while a recording is open: the level scrolling leftwards in the brand color, the elapsed time, and Stop, or a way to discard once it has stopped. */
 export function VoiceWaveform({
   voice,
   textareaRef
@@ -105,7 +107,7 @@ export function VoiceWaveform({
   return (
     <div
       data-voice-wave={state}
-      className={`pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 flex h-7 -translate-x-1/2 items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) pl-3 shadow-(--shadow-sm) pointer-coarse:h-9 ${recording ? 'pr-1' : 'pr-3'}`}
+      className={`mx-auto mb-2 flex h-7 w-max items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) pl-3 shadow-(--shadow-sm) pointer-coarse:h-9 ${state === 'requesting' ? 'pr-3' : 'pr-1'}`}
     >
       <span
         aria-hidden="true"
@@ -131,13 +133,28 @@ export function VoiceWaveform({
           data-voice-stop=""
           aria-label={t('stop')}
           title={t('stop')}
-          className="pointer-events-auto inline-flex size-5 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-(--surface-active) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none pointer-coarse:size-7"
+          className={CAPSULE_BUTTON}
           onClick={() => {
             voice.stop()
             textareaRef.current?.focus()
           }}
         >
           <span className="size-2 rounded-[2px] bg-(--text-primary)" />
+        </button>
+      )}
+      {state === 'finishing' && (
+        <button
+          type="button"
+          data-voice-discard=""
+          aria-label={t('discard')}
+          title={t('discard')}
+          className={CAPSULE_BUTTON}
+          onClick={() => {
+            voice.cancel()
+            textareaRef.current?.focus()
+          }}
+        >
+          <Icon name="x" size={12} />
         </button>
       )}
     </div>
@@ -151,7 +168,8 @@ export function VoiceInputButton({
   scope,
   textareaRef,
   setDraft,
-  disabled = false
+  disabled = false,
+  unreachable = false
 }: {
   voice: VoiceInput
   /** The session whose open webchat socket carries the clips. */
@@ -163,6 +181,8 @@ export function VoiceInputButton({
   textareaRef: RefObject<HTMLTextAreaElement | null>
   setDraft: (text: string) => void
   disabled?: boolean
+  /** The composer cannot be reached, by the pane's viewer, a drawer over the page or a conversation that can no longer be continued; the toggle is not disabled by it. */
+  unreachable?: boolean
 }) {
   const t = useTranslations('Sessions.voice')
   const snapshot = useVoiceSnapshot(voice)
@@ -241,6 +261,27 @@ export function VoiceInputButton({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open, voice])
 
+  const capturing = snapshot.state === 'requesting' || snapshot.state === 'recording'
+  // A composer that turns unusable under a recording ends it as Stop does; this runs on that turn, not when a recording starts.
+  useEffect(() => {
+    const { state } = voice.getSnapshot()
+    if ((disabled || unreachable) && (state === 'requesting' || state === 'recording')) voice.stop()
+  }, [disabled, unreachable, voice])
+  useEffect(() => {
+    if (!capturing) return
+    const box = textareaRef.current
+    if (!box || typeof ResizeObserver === 'undefined') return
+    // A composer the page stopped drawing, behind the file viewer or another dock tab, loses its boxes; its capsule and Stop went with it.
+    let drawn = box.getClientRects().length > 0
+    const watch = new ResizeObserver(() => {
+      const now = box.getClientRects().length > 0
+      if (drawn && !now) voice.stop()
+      drawn = now
+    })
+    watch.observe(box)
+    return () => watch.disconnect()
+  }, [capturing, voice, textareaRef])
+
   if (!available) return null
   const recording = snapshot.state === 'recording'
   return (
@@ -316,7 +357,7 @@ export function VoiceInputMessage({
         {open ? '' : text}
       </span>
       {text && !open ? (
-        <div className="absolute bottom-full left-1/2 z-10 mb-2 flex min-h-7 w-max max-w-full -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)">
+        <div className="mx-auto mb-2 flex min-h-7 w-max max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)">
           {snapshot.confirming ? null : (
             <span
               className={`size-[6px] flex-none rounded-full ${failed ? 'bg-(--status-error)' : 'bg-(--text-tertiary)'}`}
@@ -338,6 +379,18 @@ export function VoiceInputMessage({
             <Button size="xs" variant="secondary" onClick={answer(() => voice.retry())}>
               {t('retry')}
             </Button>
+          ) : null}
+          {failed ? (
+            <button
+              type="button"
+              data-voice-dismiss=""
+              aria-label={t('dismiss')}
+              title={t('dismiss')}
+              className={CAPSULE_BUTTON}
+              onClick={answer(() => voice.withdraw())}
+            >
+              <Icon name="x" size={12} />
+            </button>
           ) : null}
         </div>
       ) : null}

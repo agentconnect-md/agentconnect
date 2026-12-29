@@ -906,8 +906,9 @@ export function ThreadComposer({
       {dropEnabled && fileDrop.over ? <FileDropOverlay /> : null}
       {dock}
       <div className="mb-2 empty:hidden">{queue}</div>
-      <div className="relative flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
-        <VoiceWaveform voice={recorder} textareaRef={boxRef} />
+      <VoiceWaveform voice={recorder} textareaRef={boxRef} />
+      <VoiceInputMessage voice={recorder} textareaRef={boxRef} />
+      <div className="flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
         {attach ? (
           <AttachmentCards
             className="px-4 pt-3"
@@ -951,7 +952,6 @@ export function ThreadComposer({
             {attachError}
           </div>
         ) : null}
-        <VoiceInputMessage voice={recorder} textareaRef={boxRef} />
         {/* The conversation composer's toolbar: attach and the runtime on the left, stop or send at the right. */}
         <div className="flex min-h-[39px] items-center gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
           {attach ? (

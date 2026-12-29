@@ -320,6 +320,96 @@ describe('a recording', () => {
     thread.reset()
   })
 
+  it('discards what is not text yet from the capsule once the recording has stopped', async () => {
+    let answer!: (outcome: VoiceOutcome) => void
+    await dictate(new Promise((resolve) => (answer = resolve)))
+    const discard = host.querySelector<HTMLButtonElement>('button[data-voice-discard]')!
+    expect(discard.getAttribute('aria-label')).toBe('Discard what is not text yet')
+    await act(async () => discard.click())
+    expect(button()?.getAttribute('data-voice-input')).toBe('idle')
+    expect(wave()).toBeNull()
+    expect(document.activeElement).toBe(box)
+    await act(async () => answer({ ok: true, text: 'late' }))
+    await settle()
+    expect(setDraft).not.toHaveBeenCalled()
+  })
+
+  it('closes a failure from the capsule, and its held audio goes with it', async () => {
+    await dictate({ ok: false, reason: 'failed' })
+    expect(byText('Retry')).not.toBeUndefined()
+    await act(async () => host.querySelector<HTMLButtonElement>('button[data-voice-dismiss]')!.click())
+    expect(message().textContent).toBe('')
+    expect(byText('Retry')).toBeUndefined()
+    expect(voice.getSnapshot()).toMatchObject({ state: 'idle', retry: false })
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('closes a failure that offers no Retry', async () => {
+    await dictate({ ok: false, reason: 'unavailable' })
+    expect(button()).toBeNull()
+    expect(message().textContent).toContain('isn’t available for this organization')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[data-voice-dismiss]')!.click())
+    expect(message().textContent).toBe('')
+  })
+
+  it('ends the recording as Stop does when its composer is no longer drawn', async () => {
+    const observers: Array<() => void> = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(): void {
+          observers.push(this.changed)
+        }
+        disconnect(): void {}
+      }
+    )
+    let rects = 1
+    box.getClientRects = () => ({ length: rects }) as DOMRectList
+    try {
+      mocks.transcribe.mockReturnValue({ ok: true, text: 'on Friday' })
+      await render()
+      await act(async () => button()!.click())
+      await settle()
+      expect(button()?.getAttribute('aria-pressed')).toBe('true')
+      // The file viewer took the pane, or another dock tab came forward.
+      rects = 0
+      await act(async () => observers.forEach((changed) => changed()))
+      await settle()
+      expect(button()?.getAttribute('aria-pressed')).toBe('false')
+      expect(track.stop).toHaveBeenCalled()
+      expect(setDraft).toHaveBeenCalledWith('on Friday')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('ends the recording as Stop does when its composer turns unusable', async () => {
+    mocks.transcribe.mockReturnValue({ ok: true, text: 'on Friday' })
+    const draw = (disabled: boolean) =>
+      act(async () =>
+        root.render(
+          <VoiceInputButton
+            voice={voice}
+            sessionId={session}
+            daemonFeatures={mocks.daemonFeatures}
+            scope="draft-1"
+            textareaRef={boxRef}
+            setDraft={setDraft}
+            disabled={disabled}
+          />
+        )
+      )
+    await draw(false)
+    await act(async () => button()!.click())
+    await settle()
+    expect(voice.getSnapshot().state).toBe('recording')
+    await draw(true)
+    await settle()
+    expect(voice.getSnapshot().state).toBe('idle')
+    expect(setDraft).toHaveBeenCalledWith('on Friday')
+  })
+
   it('gives the draft focus when the notice is answered', async () => {
     noticeSeen.value = false
     await render()
