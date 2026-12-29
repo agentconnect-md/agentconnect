@@ -1189,9 +1189,37 @@ neither has the measurement on Safari on iOS.
 
 ### 8.4 Phase 3 — Home composer
 
-Needs a connection before the first message: either the composer opens the socket it would
-open on send when the microphone is first pressed, or the Home page keeps voice input for
-after the first message. Decided when phase 2 has been used.
+Built. The Home composer has no conversation until Send, so a dictation opens the one Send
+would open, and opens it when the first clip is cut: an ordinary agent's playground session
+with the roster and the worktree choice as picked, or the member's coordinator
+conversation, whose session is attached where it already has one. Pressing the microphone,
+the notice, and a recording that holds only silence open nothing.
+
+Before that socket exists the relay cannot be asked for `webchat-voice-v1`. The button is
+then offered on the rest of §6.1's rule, the deployment's flag, the daemon's feature, the
+browser and the organization's key, and the relay's answer is read as in a conversation
+once the socket is ready. A conversation that does not open reads as a failed clip, kept
+for Retry, and the next clip asks again. An agent reached over AHP has no button.
+
+A session is held for the selection it was opened for. When the agent, the roster or the
+worktree choice changes it is let go at once, a session the page opened being discarded,
+and the next clip opens the new selection's: a clip must not travel on a socket to the
+agent chosen before, whose daemon may be another one. The text stays in the box, and a
+clip that was on that socket fails and is kept for Retry. Send reuses the session a
+dictation opened. A session the page opened and never sent is discarded when the page is
+left, so no empty entry stays in the session list; the coordinator's own session is never
+discarded. A coordinator that answers after the page was left or the selection changed
+opens nothing. Send and Enter over a recording behave as in
+a conversation (§6.2).
+
+The capsule floats over the composer's top edge as it does in a conversation (§6.4). The
+greeting sits where the transcript would be, so where the microphone is offered the
+greeting keeps the capsule's height clear above the composer and the capsule covers none
+of it; a page with no microphone keeps its spacing.
+
+What a dictation that is never sent leaves behind: the Control Plane's conversation row,
+as opening a new session and sending nothing does, and on a pool the member's claim of
+the agent's duty where no member held it. A claim starts no pod and no runtime.
 
 ### 8.5 Not planned
 
