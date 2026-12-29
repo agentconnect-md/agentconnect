@@ -66,6 +66,7 @@ import {
   type ManagedCredentialScope
 } from './git-injection.js'
 import { GitTransportError, LocalGitRunner, type GitCloneOutput, type GitRunner } from './git-runner.js'
+import { ShimChannelLostError } from '../shim/channels.js'
 import { cloneFromBundle, type BundleFallbackReason, type BundledCloneReport } from './bundled-clone.js'
 import {
   assertDerivableGitDir,
@@ -2959,51 +2960,63 @@ export class WorkspaceManager {
     if (!attached) {
       await fs.rmTree(cwd)
       await fs.mkdir(dirname(cwd), 0o700)
-      const staged = `${cwd}.clone-${randomUUID()}`
       // Only the primary's clone, and only where both it and the session are on this disk, has a checkout to derive from.
       const derivable = !secondary && this.sessionDerive !== undefined && this.onThisDisk(agent, request.sessionKey)
-      let fallback: SessionDeriveFallback | undefined
-      try {
-        // Asked from the clone's parent, so the remote is reached from the machine, and over the credential route, the clone uses.
-        if (secondary) {
-          taken = { ...root, branch: await this.resolveRemoteDefaultBranch(agent.id, secondary, dirname(cwd)) }
+      for (let attempt = 1; ; attempt++) {
+        const staged = `${cwd}.clone-${randomUUID()}`
+        let fallback: SessionDeriveFallback | undefined
+        try {
+          // Asked from the clone's parent, so the remote is reached from the machine, and over the credential route, the clone uses.
+          if (secondary) {
+            taken = { ...root, branch: await this.resolveRemoteDefaultBranch(agent.id, secondary, dirname(cwd)) }
+          }
+          // Staged beside the session leaves, where no session's runtime can write, and moved in only when whole; a derivation that started and failed fails the session, as a clone does.
+          if (derivable) {
+            fallback = await timeStartupStep('derive', () =>
+              this.deriveSessionRootAt(agent, root, staged, dirname(canonicalSessionDir))
+            )
+          }
+          const derived = derivable && fallback === undefined
+          const writeBack = derived ? () => undefined : await this.cloneSessionRootAt(agent, taken, staged)
+          await this.prepareSessionCloneCheckout(agent.id, taken, staged, request, false, discover, derived)
+          if (derivable) {
+            await fs.writeFile(
+              sessionCloneSourceIn(staged),
+              sessionCloneSourceText({
+                version: 1,
+                source: derived ? 'derived' : 'remote',
+                ...(fallback !== undefined ? { fallback } : {})
+              }),
+              { mode: 0o600 }
+            )
+          }
+          if (secondary) {
+            await fs.writeFile(
+              sessionRootAttestationIn(staged),
+              secondaryMaterializationText({ ...secondary, branch: taken.branch }),
+              { mode: 0o600 }
+            )
+          }
+          // Publish only after checkout and attestation succeed, so a clone is never resumed unready or unattributed.
+          await fs.rename(staged, cwd)
+          // Only once the clone sits at its final path, since the bundle is cut in the pod from there.
+          writeBack(cwd)
+          break
+        } catch (err) {
+          await fs.rmTree(staged)
+          // A sandbox channel renews on a timer and takes the Git running over it along; nothing is published yet, so start over once on the new one.
+          if (attempt === 1 && (err instanceof GitTransportError || err instanceof ShimChannelLostError)) {
+            workspaceLog.warn(
+              `workspace: session clone of ${root.cloneUrl} lost its sandbox channel, starting over (${formatErr(err)})`
+            )
+            await fs.rmTree(cwd)
+            taken = root
+            continue
+          }
+          // A session directory that ended up holding nothing says nothing about the session: reclaim it.
+          await fs.rmdir(canonicalSessionDir).catch(() => false)
+          throw new Error(`session clone of ${root.cloneUrl} failed: ${formatErr(err)}`, { cause: err })
         }
-        // Staged beside the session leaves, where no session's runtime can write, and moved in only when whole; a derivation that started and failed fails the session, as a clone does.
-        if (derivable) {
-          fallback = await timeStartupStep('derive', () =>
-            this.deriveSessionRootAt(agent, root, staged, dirname(canonicalSessionDir))
-          )
-        }
-        const derived = derivable && fallback === undefined
-        const writeBack = derived ? () => undefined : await this.cloneSessionRootAt(agent, taken, staged)
-        await this.prepareSessionCloneCheckout(agent.id, taken, staged, request, false, discover, derived)
-        if (derivable) {
-          await fs.writeFile(
-            sessionCloneSourceIn(staged),
-            sessionCloneSourceText({
-              version: 1,
-              source: derived ? 'derived' : 'remote',
-              ...(fallback !== undefined ? { fallback } : {})
-            }),
-            { mode: 0o600 }
-          )
-        }
-        if (secondary) {
-          await fs.writeFile(
-            sessionRootAttestationIn(staged),
-            secondaryMaterializationText({ ...secondary, branch: taken.branch }),
-            { mode: 0o600 }
-          )
-        }
-        // Publish only after checkout and attestation succeed, so a clone is never resumed unready or unattributed.
-        await fs.rename(staged, cwd)
-        // Only once the clone sits at its final path, since the bundle is cut in the pod from there.
-        writeBack(cwd)
-      } catch (err) {
-        await fs.rmTree(staged)
-        // A session directory that ended up holding nothing says nothing about the session: reclaim it.
-        await fs.rmdir(canonicalSessionDir).catch(() => false)
-        throw new Error(`session clone of ${root.cloneUrl} failed: ${formatErr(err)}`, { cause: err })
       }
     } else {
       // Before anything touches the clone, so one that attests another repository is left as it is.
