@@ -671,10 +671,15 @@ describe('Daemon interrupt safety gates', () => {
       await expect(t1).resolves.toBeNull()
       await expect((daemon as any).dispatch(AGENT_ID, dm('C1', 'T1', '200', 'retry'))).resolves.toBe('acp-next')
 
-      // The abandoned start is reaped if it ever comes up.
+      // The abandoned start is reaped if it ever comes up, and leaves its replacement's state alone.
+      const hostKey = sessionHostKey(AGENT_ID, sessionKey('slack', 'C1', 'T1', AGENT_ID))
+      ;(daemon as any).hostLaunch.set(hostKey, { agentDir: '/a', cwd: '/a', runtime: 'claude-agent-acp' })
       hung.stop.mockClear()
       settleStart()
       await vi.waitFor(() => expect(hung.stop).toHaveBeenCalled(), WAIT)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect((daemon as any).readyHosts.has(hostKey)).toBe(true)
+      expect((daemon as any).hostLaunch.has(hostKey)).toBe(true)
     } finally {
       settleStart()
       await Promise.allSettled([t1])

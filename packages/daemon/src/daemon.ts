@@ -32658,11 +32658,14 @@ export class Daemon {
         return host
       } catch (err) {
         lastErr = providerCredential ? new Error(this.maskAgentSecrets(agentId, formatErr(err))) : err
-        this.readyHosts.delete(key)
+        // An abandoned start can end after its replacement took the key, whose state is then no longer this one's to clear.
+        const replaced = (): boolean =>
+          this.hostStartGeneration.get(key) !== generation && (this.hostStarts.has(key) || this.hosts.has(key))
+        if (!replaced()) this.readyHosts.delete(key)
         // Reap the dead child and drop it so the next attempt spawns a fresh one.
         if (this.hosts.get(key) === host) this.hosts.delete(key)
         await host.stop().catch(() => {})
-        this.releaseHostLaunch(key)
+        if (!replaced()) this.releaseHostLaunch(key)
         if (this.hostStartGeneration.get(key) !== generation) throw lastErr
         // Remove the failed attempt's materialized config-file secrets unless another host of the agent still reads them.
         if (!this.agentHasOtherHosts(agentId, key)) {
