@@ -26518,12 +26518,16 @@ export class Daemon {
     return this.fenceDispatchUntil(agentId, this.enqueueAgentWorkspaceMutation(agentId, operation))
   }
 
-  /** Hold turns and host starts of an agent, or of one session by its key, until `run` settles. */
-  private fenceDispatchUntil<T>(fenced: string, run: Promise<T>): Promise<T> {
-    const done = run.then(
-      () => undefined,
-      () => undefined
-    )
+  /** Hold turns and host starts of an agent, or of one session by its key, until `run` settles and so does the `work` it may have given up on; an earlier fence still held stays part of it. */
+  private fenceDispatchUntil<T>(
+    fenced: string,
+    run: Promise<T>,
+    work?: () => Promise<unknown> | undefined
+  ): Promise<T> {
+    const held = this.workspaceDispatchFences.get(fenced)
+    const done = Promise.allSettled([run])
+      .then(() => Promise.allSettled([work?.(), held]))
+      .then(() => undefined)
     this.workspaceDispatchFences.set(fenced, done)
     void done.then(() => {
       if (this.workspaceDispatchFences.get(fenced) === done) this.workspaceDispatchFences.delete(fenced)
@@ -35107,12 +35111,18 @@ export class Daemon {
       return result
     }
     // A session's own clones are its alone: their removal queues as that session's work, not as an agent-wide mutation whose fence holds every host start behind the whole preparation queue. Only that session's turns wait, since a warm one would prompt in the directory going away.
+    // The scheduler gives up on a removal that stalls, but the removal itself runs on: its session stays fenced until it ends.
+    let started: Promise<SessionWorktreeCleanupResult> | undefined
     const removal =
       rec.workspaceIsolation === 'session' && !this.clusterConversionDue(agent)
-        ? this.fenceDispatchUntil(rec.key, this.workspacePreparations.shared(rec.agentId, rec.key, cleanup))
+        ? this.fenceDispatchUntil(
+            rec.key,
+            this.workspacePreparations.shared(rec.agentId, rec.key, () => (started = cleanup())),
+            () => started
+          )
         : this.withWorkspaceAdmissionFence(rec.agentId, cleanup)
     return removal.catch((err: unknown): SessionWorktreeCleanupResult => {
-      // Nothing was touched: the next pass judges it again.
+      // The next pass judges it again.
       if (err instanceof WorkspacePreparationStalledError) return { outcome: 'failed', error: err.message }
       throw err
     })
