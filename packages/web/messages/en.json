@@ -700,7 +700,6 @@
     "voice": {
       "name": "Voice input",
       "stop": "Stop recording",
-      "transcribing": "Transcribing…",
       "recording": "Recording.",
       "finishing": "Recording stopped. Transcribing the last phrases.",
       "notice": "Your audio is sent to your organization’s transcription provider to become text. AgentConnect does not keep it.",

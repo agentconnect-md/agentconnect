@@ -700,7 +700,6 @@
     "voice": {
       "name": "语音输入",
       "stop": "停止录音",
-      "transcribing": "正在转写…",
       "recording": "正在录音。",
       "finishing": "录音已停止，正在转写最后几句。",
       "notice": "录音会发送给你所在组织配置的转写服务商以转成文字，AgentConnect 不会保存录音。",

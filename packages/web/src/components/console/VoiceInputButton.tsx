@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
-import { Spinner } from '@/components/marks'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { fetchProviderKeys } from '@/lib/api'
 import { featureFlagEnabled } from '@/lib/feature-flags'
@@ -194,12 +193,6 @@ export function VoiceInputButton({
   const recording = snapshot.state === 'recording'
   return (
     <span className="flex flex-none items-center gap-[6px]">
-      {/* Held for Retry is not on its way: the mark shows only while phrases are being transcribed. */}
-      {snapshot.pending > 0 && snapshot.state !== 'error' && (
-        <span className="flex size-[18px] flex-none items-center justify-center" title={t('transcribing')}>
-          <Spinner size={12} />
-        </span>
-      )}
       <button
         type="button"
         data-voice-input={snapshot.state}

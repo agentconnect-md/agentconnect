@@ -41,13 +41,13 @@ What the user sees:
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target.
    In the runs made on four desktop browsers and one phone, a phrase's text came 0.5 to 4.1
    seconds after its pause, about a second on average (§10.5). It is phrase by phrase, not
-   word by word. A small mark beside the button shows that a phrase is still being
-   transcribed.
+   word by word.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
-   the composer focus. `Esc` ends it and discards what has not become text yet; phrases
-   already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
-   last phrases are still arriving, so a message cannot leave without its ending.
-   **Voice input never sends a message by itself.**
+   the composer focus; the capsule turns gray until they have (§6.4). `Esc` ends it and
+   discards what has not become text yet; phrases already inserted stay (§6.2). Send and
+   Enter do nothing while a recording is open or its last phrases are still arriving, so a
+   message cannot leave without its ending. **Voice input never sends a message by
+   itself.**
 5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
    had been clicked, and the composer says that it stopped at the limit. The user can record
    again.
@@ -809,7 +809,9 @@ already reads (§6.2), the loudest reading of each 60 ms entering at the right a
 left: a gray dot below the speech threshold, a bar in the brand color above it, taller by
 the logarithm of the level, fading towards the left edge. The dot is the brand color and
 pulses while the recording runs. While the microphone is being asked for and while the
-last phrases arrive, the marks are still, the capsule is gray and the time has stopped.
+last phrases arrive, the marks are still, the capsule is gray and the time has stopped;
+the gray capsule is the one sign that text is still on its way, and there is no separate
+mark for a phrase being transcribed while the recording runs.
 Nothing in it moves for a person who asked for less motion. It is decoration to a screen
 reader, which has the live region. The level stays in the page.
 
@@ -998,7 +1000,7 @@ duty claim kept it: §4.2 rests on that staying inside delivery's 25 seconds.
 | 3    | `packages/web/src/components/console/playground/contract.ts`                                                 | `pgTranscribe(id, clip)` on `PlaygroundData`.                                                                                                                                                                                                                                                                                                                                                         |
 | 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                                          | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                                                                                                                                                                                                                   |
 | 5    | `playground/AhpPlaygroundStore.ts`                                                                           | The method, resolving as `unavailable`.                                                                                                                                                                                                                                                                                                                                                               |
-| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                                                                                                                                                                                                                   |
+| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the waveform capsule, the live region, the first-recording notice, the inline error with Retry.                                                                                                                                                                                                                                                                               |
 | 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory                           | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                                                                                                                                                                                                                                  |
 | 8    | `packages/web/messages/en.json`, `zh-CN.json`                                                                | The strings of §1, §4.2 and §6.2.                                                                                                                                                                                                                                                                                                                                                                     |
 | 9    | `docs/product-conventions.md`                                                                                | The two conventions of §7.                                                                                                                                                                                                                                                                                                                                                                            |
