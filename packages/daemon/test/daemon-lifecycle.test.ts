@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { CRON_RUN_SKIPPED_FEATURE, MAX_TASK_LIST_TASKS, type SessionPurged } from '@agentconnect.md/protocol'
 import { agentHostKey, sessionHostKey, sessionKeyDirName } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
-import { agentWithRuntime } from '../src/decisions/model-selection.js'
 import { LONG_IDLE_SKIP_AFTER_TTLS, LONG_IDLE_SKIP_REPORT_INTERVAL_MS } from '../src/daemon/constants.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
 import { executeTool } from '../src/mcp/ops.js'
@@ -22,6 +21,7 @@ import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
 import { NO_RESPONSE_SENTINEL } from '../src/session/no-response.js'
 import { localWorkspaceFiles } from '../src/workspace/workspace-files.js'
 import { LocalGitRunner } from '../src/workspace/git-runner.js'
+import { agentWithRuntime } from '../src/decisions/model-selection.js'
 import { FakeClock } from './cp/fake-clock.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { inProcessShimExecutor } from './fixtures/in-process-shim.js'
@@ -4245,6 +4245,46 @@ describe('Daemon session retention GC (#485)', () => {
     await daemon.stop()
   })
 
+  it('keeps the session row until VM destruction succeeds, retries the next sweep, then collects images', async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    await sweepRetention(daemon)
+    const discard = vi
+      .fn(async () => {
+        expect(await (daemon as any).store.getSession('expired-vm')).toBeDefined()
+        expect((daemon as any).workspaceDispatchFences.has('bot-a')).toBe(true)
+      })
+      .mockRejectedValueOnce(new Error('temporary VM destroy failure'))
+    const collectImages = vi.fn(async () => {})
+    ;(daemon as any).microsandbox = {
+      discard,
+      collectImages,
+      environmentIds: async () => [],
+      environment: () => undefined,
+      stopAll: vi.fn(async () => {})
+    }
+    try {
+      await seedSession(daemon, 'expired-vm', 'closed', -8 * 24 * 3_600_000)
+      await sweepRetention(daemon)
+      expect(await (daemon as any).store.getSession('expired-vm')).toBeDefined()
+      expect(collectImages).not.toHaveBeenCalled()
+      await sweepRetention(daemon)
+      expect(await (daemon as any).store.getSession('expired-vm')).toBeUndefined()
+      expect(discard).toHaveBeenCalledTimes(2)
+      expect(collectImages).toHaveBeenCalledOnce()
+      // A pass that discards nothing leaves the cache alone.
+      await sweepRetention(daemon)
+      expect(collectImages).toHaveBeenCalledOnce()
+    } finally {
+      await daemon.stop()
+    }
+  })
+
   it('runs one checkout preparation for the cold gates queued behind busy work, and a fresh one for a gate that asks after it started', async () => {
     const daemon = new Daemon({
       slackAppFactory: fakeSlackAppFactory(),
@@ -4342,46 +4382,6 @@ describe('Daemon session retention GC (#485)', () => {
     await expect(current).resolves.toBe('/cwd')
 
     await daemon.stop()
-  })
-
-  it('keeps the session row until VM destruction succeeds, retries the next sweep, then collects images', async () => {
-    const daemon = new Daemon({
-      slackAppFactory: fakeSlackAppFactory(),
-      root: scaffold({}, { retention: '7d' }),
-      hostFactory: () => quietHost() as any,
-      clock: new FakeClock()
-    })
-    await daemon.start()
-    await sweepRetention(daemon)
-    const discard = vi
-      .fn(async () => {
-        expect(await (daemon as any).store.getSession('expired-vm')).toBeDefined()
-        expect((daemon as any).workspaceDispatchFences.has('bot-a')).toBe(true)
-      })
-      .mockRejectedValueOnce(new Error('temporary VM destroy failure'))
-    const collectImages = vi.fn(async () => {})
-    ;(daemon as any).microsandbox = {
-      discard,
-      collectImages,
-      environmentIds: async () => [],
-      environment: () => undefined,
-      stopAll: vi.fn(async () => {})
-    }
-    try {
-      await seedSession(daemon, 'expired-vm', 'closed', -8 * 24 * 3_600_000)
-      await sweepRetention(daemon)
-      expect(await (daemon as any).store.getSession('expired-vm')).toBeDefined()
-      expect(collectImages).not.toHaveBeenCalled()
-      await sweepRetention(daemon)
-      expect(await (daemon as any).store.getSession('expired-vm')).toBeUndefined()
-      expect(discard).toHaveBeenCalledTimes(2)
-      expect(collectImages).toHaveBeenCalledOnce()
-      // A pass that discards nothing leaves the cache alone.
-      await sweepRetention(daemon)
-      expect(collectImages).toHaveBeenCalledOnce()
-    } finally {
-      await daemon.stop()
-    }
   })
 
   it('backs off a kept session instead of judging it, and waking its pod, every pass (#3281)', async () => {
