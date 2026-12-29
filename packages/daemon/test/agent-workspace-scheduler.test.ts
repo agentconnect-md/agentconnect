@@ -173,21 +173,33 @@ describe('AgentWorkspaceScheduler', () => {
       vi.useRealTimers()
     }
   })
-  it('runs exclusive work past a stalled preparation', async () => {
+  it('runs exclusive work past a stalled preparation only when it leaves session directories alone', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const log: string[] = []
       const scheduler = new AgentWorkspaceScheduler(2, 1_000)
-      const [stuck, whole] = ['stuck', 'whole'].map((n) => gate(log, n))
+      const [stuck, whole, removal] = ['stuck', 'whole', 'removal'].map((n) => gate(log, n))
       void scheduler.shared('agent', 's', stuck!.run).catch(() => {})
-      const wholeRun = scheduler.exclusive('agent', whole!.run)
+      const removed = scheduler.exclusive('agent', removal!.run).catch((err: unknown) => err)
+      const wholeRun = scheduler.exclusive('agent', whole!.run, { pastStalled: true })
       await settle()
       expect(log).toEqual(['start stuck'])
       vi.advanceTimersByTime(1_000)
       await settle()
+      // The stalled preparation may still write, so a removal fails instead of running beside it or holding the queue.
+      expect(await removed).toBeInstanceOf(WorkspacePreparationStalledError)
       expect(log).toEqual(['start stuck', 'start whole'])
       whole!.finish()
       await expect(wholeRun).resolves.toBe('whole')
+      await expect(scheduler.exclusive('agent', removal!.run)).rejects.toBeInstanceOf(WorkspacePreparationStalledError)
+
+      // Once it settles, the removal runs.
+      stuck!.finish()
+      await settle()
+      const retried = scheduler.exclusive('agent', removal!.run)
+      await settle()
+      removal!.finish()
+      await expect(retried).resolves.toBe('removal')
     } finally {
       vi.useRealTimers()
     }

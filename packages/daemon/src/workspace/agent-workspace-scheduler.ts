@@ -8,6 +8,8 @@ interface Waiter {
   kind: Kind
   /** The session a shared operation prepares; two of one session never overlap. */
   sessionKey?: string
+  /** Exclusive work that may run beside a stalled preparation, because it leaves the sessions' own directories alone. */
+  pastStalled?: boolean
   start: () => void
   fail: (error: Error) => void
 }
@@ -30,8 +32,9 @@ export class AgentWorkspaceScheduler {
     private readonly stallMs = Number.POSITIVE_INFINITY
   ) {}
 
-  exclusive<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
-    return this.admit(agentId, 'exclusive', undefined, operation)
+  /** Work that needs the agent's roots to itself. Past a stalled preparation it fails, unless `pastStalled` says it leaves the sessions' own directories alone. */
+  exclusive<T>(agentId: string, operation: () => Promise<T>, opts: { pastStalled?: boolean } = {}): Promise<T> {
+    return this.admit(agentId, 'exclusive', undefined, operation, opts.pastStalled)
   }
 
   shared<T>(agentId: string, sessionKey: string, operation: () => Promise<T>): Promise<T> {
@@ -62,7 +65,8 @@ export class AgentWorkspaceScheduler {
     agentId: string,
     kind: Kind,
     sessionKey: string | undefined,
-    operation: () => Promise<T>
+    operation: () => Promise<T>,
+    pastStalled = false
   ): Promise<T> {
     let lane = this.lanes.get(agentId)
     if (!lane) {
@@ -79,6 +83,7 @@ export class AgentWorkspaceScheduler {
       admitted.queue.push({
         kind,
         ...(sessionKey === undefined ? {} : { sessionKey }),
+        pastStalled,
         fail: reject,
         start: () => {
           if (sessionKey === undefined) admitted.runningExclusive = true
@@ -118,8 +123,13 @@ export class AgentWorkspaceScheduler {
     let index = 0
     while (index < lane.queue.length && !lane.runningExclusive) {
       const next = lane.queue[index]!
-      // A stalled preparation no longer holds the agent's exclusive work either: past its limit it is presumed lost, and waiting on it would stop every cold gate behind it.
       if (next.kind === 'exclusive' && lane.runningSessions.size - lane.stalledSessions.size > 0) break
+      // A stalled preparation can still write to its session's directory, so work that may remove one fails for its caller to retry; waiting would hold every cold gate behind it.
+      if (next.kind === 'exclusive' && !next.pastStalled && lane.stalledSessions.size > 0) {
+        lane.queue.splice(index, 1)
+        next.fail(new WorkspacePreparationStalledError([...lane.stalledSessions][0]!, this.stallMs))
+        continue
+      }
       if (next.kind === 'shared' && lane.runningSessions.size - lane.stalledSessions.size >= this.sharedLimit) break
       // A session's retry waits for its own stale preparation, which an aborted caller leaves running in the same directory; the sessions behind it go ahead.
       if (next.sessionKey !== undefined && lane.runningSessions.has(next.sessionKey)) {
