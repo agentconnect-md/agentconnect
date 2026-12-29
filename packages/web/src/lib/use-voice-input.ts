@@ -20,6 +20,10 @@ export const VOICE_QUEUE_MAX = 8
 // The waveform's RMS at and above which the speaker is speaking; the measured runs used this value (§10.5).
 export const VOICE_LEVEL_THRESHOLD = 0.01
 const TICK_MS = 20
+// A tick this late means a background page's slowed timer: the level was not read often enough to find a pause.
+export const VOICE_SLOW_TICK_MS = 250
+// A tick this late means the page was paused, by a closed lid or a locked screen, and has come back.
+export const VOICE_STALL_MS = 3_000
 
 /** A level as a bar's share of the waveform's height: 0 below the speech threshold, then by the logarithm up to 1 near full scale. */
 export function voiceBar(level: number): number {
@@ -101,6 +105,7 @@ interface Live {
   meter: VoiceMeter
   timer: ReturnType<typeof setInterval>
   startedAt: number
+  lastTick: number
   /** The loudest reading since the waveform last asked. */
   peak: number
   segment?: Segment
@@ -195,7 +200,7 @@ export class VoiceInput {
   // Raised whenever held audio is dropped, so an answer that comes later is ignored.
   private generation = 0
   private attempt = 0
-  // Watches for the page being hidden from the request for the microphone until the recording is released.
+  // Watches for the page being hidden while the microphone is being asked for; a recording that has begun goes on behind another tab.
   private unwatch: (() => void) | undefined
 
   constructor(private readonly env: VoiceEnv = browserEnv) {}
@@ -299,9 +304,17 @@ export class VoiceInput {
           if (hidden) this.end('hidden')
           return
         }
+        this.stopWatching()
         meter.attach(stream)
         const now = Date.now()
-        this.live = { stream, meter, timer: setInterval(() => this.tick(), TICK_MS), startedAt: now, peak: 0 }
+        this.live = {
+          stream,
+          meter,
+          timer: setInterval(() => this.tick(), TICK_MS),
+          startedAt: now,
+          lastTick: now,
+          peak: 0
+        }
         try {
           this.openSegment()
         } catch {
@@ -381,15 +394,21 @@ export class VoiceInput {
     const segment = live?.segment
     if (!live || !segment) return
     const now = Date.now()
+    const late = now - live.lastTick
+    live.lastTick = now
     const level = live.meter.level()
     live.peak = Math.max(live.peak, level)
-    if (level >= VOICE_LEVEL_THRESHOLD) {
+    // A background page reads the level too rarely to trust it: the segment is sent as speech and ends at the time limit alone.
+    const slow = late >= VOICE_SLOW_TICK_MS
+    if (slow || level >= VOICE_LEVEL_THRESHOLD) {
       segment.spoke = true
       segment.lastLoud = now
     }
     if (now - live.startedAt >= VOICE_RECORDING_MAX_MS) return this.end('limit')
+    // A page that was paused goes on in a new segment; the one that spans the pause is sent if it fits the budget.
+    if (late >= VOICE_STALL_MS) return this.cut()
     const length = now - segment.startedAt
-    const paused = length >= VOICE_SEGMENT_MIN_MS && now - segment.lastLoud >= VOICE_PAUSE_MS
+    const paused = !slow && length >= VOICE_SEGMENT_MIN_MS && now - segment.lastLoud >= VOICE_PAUSE_MS
     if (paused || length >= VOICE_SEGMENT_MAX_MS) this.cut()
   }
 

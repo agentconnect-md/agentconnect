@@ -671,13 +671,34 @@ screen or a tab left behind, can hand over one chunk far larger than its timesli
 finished segment is measured before it is queued. One over `WEBCHAT_VOICE_MAX_BYTES` is not
 sent, since the relay would refuse it (§4.2). The console drops that segment alone, says
 in the composer that a part of the recording was too long to transcribe, and goes on with
-the segments behind it; the gap falls after the last phrase inserted. To keep this rare, a
-recording ends as if Stop had been clicked when the page is hidden: a hidden page's timers
-and recorder are no longer dependable, and that is where the oversized chunk comes from.
-The composer says that the recording stopped because the page was hidden. The page is
-watched from the moment the microphone is asked for, not from the moment it is given: a
-user who switches tabs while the browser's permission prompt is open gets no recording
-behind the tab, and a microphone that arrives then is released at once.
+the segments behind it; the gap falls after the last phrase inserted.
+
+**A page behind another tab, and a page that was paused.** A recording goes on when the
+user switches to another tab, and it goes on by itself when a paused page comes back; the
+product owner decided both on 2026-12-29, replacing a rule that ended the recording as
+soon as the page was hidden. The recorder tells the two apart by how late its own 20 ms
+reading comes, which needs no browser-specific event:
+
+- A reading `VOICE_SLOW_TICK_MS` (250 ms) late or more is a background page's slowed
+  timer. The level is then read too rarely to find a pause or to tell silence from speech,
+  so the segment in progress ends at `VOICE_SEGMENT_MAX_MS` alone and is sent whatever its
+  level was. Text comes back about every fifteen seconds until the page is in front again.
+  A user who is silent behind another tab spends transcription on silence, bounded by the
+  recording's five minutes.
+- A reading `VOICE_STALL_MS` (3 s) late or more is a page that was paused, by a closed lid
+  or a locked screen, and has come back. The segment that spans the pause is cut at once
+  and sent if it fits the budget, the rule above dropping it if it does not, and the
+  recording goes on in a new segment. A page that comes back after the five minutes ends
+  at the limit, and one whose microphone was taken meanwhile ends as below.
+
+How much each browser slows a background page's timer, and whether it keeps giving the
+page audio there, has not been measured: the tabs the test tools open never leave the
+foreground. The rule assumes the worst of both.
+
+The page is still watched while the microphone is being asked for: a user who switches
+tabs while the browser's permission prompt is open gets no recording behind the tab, and a
+microphone that arrives then is released at once. The composer says that the recording
+did not start because the page was hidden.
 
 **A microphone that goes away.** A headset unplugged or a device revoked ends the tracks,
 and the browser then stops the recorder by itself, with its last data and one stop event.
@@ -1027,9 +1048,10 @@ segment dropped, answers inserted in the order the segments were cut, the queue 
 recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring the late
 answer, a failed segment with Retry, Retry withdrawn and its audio released on submit, on
 a change of conversation or thread and on a new recording, a segment over the byte budget
-dropped alone with the queue behind it kept, the recording ended when the page is hidden,
-Send and Enter refused while recording and finishing and allowed again after the queue
-empties, after `Esc` and after a failure, and every exit releasing the tracks. The webchat
+dropped alone with the queue behind it kept, the recording going on behind another tab
+and after a pause, Send and Enter refused while recording and finishing and allowed again
+after the queue empties, after `Esc` and after a failure, and every exit releasing the
+tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule. A `limited` answer stopping the
 recording with no Retry. For the count: a report added once though it is sent twice, two

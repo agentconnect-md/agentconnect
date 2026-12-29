@@ -262,19 +262,22 @@ describe('a recording', () => {
     expect(byText('Retry')).toBeUndefined()
   })
 
-  it('says why a recording ended by itself above the composer, until the user types', async () => {
-    mocks.transcribe.mockReturnValue({ ok: true, text: 'on Friday' })
+  it('says why a recording did not go on above the composer, until the user types', async () => {
+    let give!: (stream: { getTracks: () => (typeof track)[] }) => void
+    env.getStream = () => new Promise((resolve) => (give = resolve))
     await render()
     await act(async () => button()!.click())
-    await settle()
+    // The page is hidden while the browser's prompt is open.
     await act(async () => page.hide())
+    await act(async () => give({ getTracks: () => [track] }))
     await settle()
+    env.getStream = async () => ({ getTracks: () => [track] })
     expect(wave()).toBeNull()
     expect(message().querySelector('[role="status"]')?.textContent).toBe(
-      'Recording stopped because the page was hidden.'
+      'Recording did not start because the page was hidden.'
     )
     expect(message().querySelector('[aria-hidden="true"]')?.textContent).toBe(
-      'Recording stopped because the page was hidden.'
+      'Recording did not start because the page was hidden.'
     )
     await act(async () => void document.dispatchEvent(new Event('input')))
     expect(message().textContent).toBe('')

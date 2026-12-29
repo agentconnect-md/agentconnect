@@ -6,6 +6,7 @@ import {
   VOICE_RECORDING_MAX_MS,
   VOICE_SEGMENT_MAX_MS,
   VOICE_SEGMENT_MIN_MS,
+  VOICE_STALL_MS,
   VoiceInput,
   voiceBar,
   type VoiceEnv,
@@ -294,15 +295,51 @@ describe('ending a recording', () => {
     expect(t.inserted).toEqual(['kept'])
   })
 
-  it('ends as Stop does when the page is hidden', async () => {
+  it('goes on recording behind another tab, and nothing watches the page once it has begun', async () => {
+    const t = setup()
+    await t.begin()
+    expect(t.state.hidden).toBeUndefined()
+    await t.speak(1_000)
+    expect(t.voice.getSnapshot().state).toBe('recording')
+    expect(t.track.stop).not.toHaveBeenCalled()
+  })
+
+  it('cuts at the time limit alone and sends every segment while a background page slows its timer', async () => {
+    const t = setup()
+    await t.begin()
+    // One reading a second, each of them quiet: no pause can be found, and silence cannot be told from speech.
+    for (let second = 0; second < 14; second++) {
+      vi.setSystemTime(Date.now() + 1_000 - 20)
+      await t.quiet(20)
+    }
+    expect(t.recorders).toHaveLength(1)
+    vi.setSystemTime(Date.now() + 1_000 - 20)
+    await t.quiet(20)
+    expect(t.recorders).toHaveLength(2)
+    expect(t.calls).toHaveLength(1)
+    expect(t.voice.getSnapshot().state).toBe('recording')
+  })
+
+  it('goes on in a new segment when a paused page comes back', async () => {
     const t = setup()
     await t.begin()
     await t.speak(1_000)
-    t.state.hidden?.()
-    await flush()
-    expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', note: 'hidden' })
-    expect(t.track.stop).toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + VOICE_STALL_MS)
+    await t.quiet(20)
+    expect(t.voice.getSnapshot().state).toBe('recording')
+    expect(t.recorders).toHaveLength(2)
     expect(t.calls).toHaveLength(1)
+    expect(t.track.stop).not.toHaveBeenCalled()
+  })
+
+  it('ends at the limit when a paused page comes back after it', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    vi.setSystemTime(Date.now() + VOICE_RECORDING_MAX_MS)
+    await t.quiet(20)
+    expect(t.voice.getSnapshot()).toMatchObject({ note: 'limit' })
+    expect(t.track.stop).toHaveBeenCalled()
   })
 
   it('does not start recording when the page is hidden while the microphone is being asked for', async () => {
