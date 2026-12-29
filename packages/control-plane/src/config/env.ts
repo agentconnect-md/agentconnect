@@ -8,7 +8,7 @@
 import { z } from 'zod'
 import { SESSION_POLICY_WRITER_SA_NAME, USAGE_COLLECTOR_SA_NAME } from '@agentconnect.md/protocol'
 import { composeCpPlatformEnv } from '../platforms/env.js'
-import { effectiveOrgKeyPrefix, orgKeyPrefixConflict } from '../secrets/scope.js'
+import { GCP_KMS_KEY_RE, effectiveOrgKeyPrefix, orgKeyPrefixConflict } from '../secrets/scope.js'
 import { contentDomainConflicts, contentDomainProblem, type KnownOrigin } from '../artifacts/content-domain.js'
 
 const McpGoogleIdTokenTargetsSchema = z
@@ -262,7 +262,13 @@ const CoreConfigShape = {
   // `vault-transit` seals via HashiCorp Vault's Transit engine; the flip is
   // ONLINE: open() passes existing plaintext rows through unchanged and the
   // next write re-seals them (lazy migration, no backfill required).
-  SECRET_CIPHER: z.enum(['none', 'vault-transit']).default('none'),
+  // `gcp-kms` seals via one Google Cloud KMS key, as the workload's own Google identity.
+  SECRET_CIPHER: z.enum(['none', 'vault-transit', 'gcp-kms']).default('none'),
+  // CryptoKey resource name for gcp-kms; one key per deployment, since the key is what separates deployments.
+  GCP_KMS_KEY: z
+    .string()
+    .regex(GCP_KMS_KEY_RE, 'must be projects/…/locations/…/keyRings/…/cryptoKeys/… without a key version')
+    .optional(),
   VAULT_ADDR: HttpOriginSchema.optional(), // Vault origin, e.g. http://vault.vault.svc:8200
   VAULT_TRANSIT_KEY: z.string().default('agentconnect-cp'), // deployment-scope transit key name
   // Org-scope key names are this prefix + the org id (one key per organization,
@@ -490,7 +496,8 @@ export const AppConfigSchema = z.object({
 export type AppConfig = z.infer<typeof AppConfigSchema>
 
 interface SecretCipherEnv {
-  SECRET_CIPHER: 'none' | 'vault-transit'
+  SECRET_CIPHER: 'none' | 'vault-transit' | 'gcp-kms'
+  GCP_KMS_KEY?: string
   VAULT_ADDR?: string
   VAULT_TOKEN?: string
   VAULT_JWT_ROLE?: string
@@ -512,6 +519,13 @@ function validateSecretCipher(config: SecretCipherEnv, ctx: z.RefinementCtx): vo
       code: z.ZodIssueCode.custom,
       path: ['VAULT_TRANSIT_ORG_KEY_PREFIX'],
       message: conflict
+    })
+  }
+  if (config.SECRET_CIPHER === 'gcp-kms' && !config.GCP_KMS_KEY) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['GCP_KMS_KEY'],
+      message: 'SECRET_CIPHER=gcp-kms requires GCP_KMS_KEY'
     })
   }
   if (config.SECRET_CIPHER !== 'vault-transit') return
@@ -631,6 +645,7 @@ const BootstrapConfigSchema = z
     DATABASE_URL: CoreConfigShape.DATABASE_URL,
     DATABASE_POOL_MAX: CoreConfigShape.DATABASE_POOL_MAX,
     SECRET_CIPHER: CoreConfigShape.SECRET_CIPHER,
+    GCP_KMS_KEY: CoreConfigShape.GCP_KMS_KEY,
     VAULT_ADDR: CoreConfigShape.VAULT_ADDR,
     VAULT_TRANSIT_KEY: CoreConfigShape.VAULT_TRANSIT_KEY,
     VAULT_TRANSIT_ORG_KEY_PREFIX: CoreConfigShape.VAULT_TRANSIT_ORG_KEY_PREFIX,

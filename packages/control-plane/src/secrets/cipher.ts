@@ -32,6 +32,7 @@
  * cipher is the CP-side at-rest seam for secrets the CP itself must hold and
  * replicate to daemons over the TLS WS.
  */
+import { GcpKmsSecretCipher } from './gcp-kms.js'
 import { VaultTransitSecretCipher } from './vault-transit.js'
 import { effectiveOrgKeyPrefix, type SecretScope } from './scope.js'
 
@@ -60,7 +61,8 @@ export class PlaintextSecretCipher implements SecretCipher {
 
 /** The `SECRET_CIPHER` slice of AppConfig the factory needs. */
 export interface SecretCipherConfig {
-  SECRET_CIPHER: 'none' | 'vault-transit'
+  SECRET_CIPHER: 'none' | 'vault-transit' | 'gcp-kms'
+  GCP_KMS_KEY?: string | undefined
   VAULT_ADDR?: string | undefined
   VAULT_TRANSIT_KEY: string
   VAULT_TRANSIT_ORG_KEY_PREFIX?: string | undefined
@@ -79,6 +81,10 @@ export interface SecretCipherConfig {
  */
 export function makeSecretCipher(config: SecretCipherConfig): SecretCipher {
   if (config.SECRET_CIPHER === 'none') return new PlaintextSecretCipher()
+  if (config.SECRET_CIPHER === 'gcp-kms') {
+    if (!config.GCP_KMS_KEY) throw new Error('SECRET_CIPHER=gcp-kms requires GCP_KMS_KEY')
+    return new GcpKmsSecretCipher({ key: config.GCP_KMS_KEY })
+  }
   if (!config.VAULT_ADDR) throw new Error('SECRET_CIPHER=vault-transit requires VAULT_ADDR')
   const auth = config.VAULT_JWT_ROLE
     ? {

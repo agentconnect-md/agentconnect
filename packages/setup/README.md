@@ -126,7 +126,7 @@ pnpm --filter @agentconnect.md/setup dev
 
 The process reads the repository `.env` and listens on `127.0.0.1:8091` by
 default. `HOST` and `PORT` control the binding. `DATABASE_URL` and the
-`SECRET_CIPHER`/`VAULT_*` root settings remain startup environment because they
+`SECRET_CIPHER`/`GCP_KMS_KEY`/`VAULT_*` root settings remain startup environment because they
 are needed before the deployment database can be opened.
 
 The public service base URLs are also startup environment. Control Plane and
