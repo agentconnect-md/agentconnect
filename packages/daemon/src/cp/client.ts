@@ -1910,10 +1910,7 @@ export class CpClient {
     const abort = () => this.correlator.reject(frame.id, signal!.reason)
     signal?.addEventListener('abort', abort, { once: true })
     try {
-      const rep = await this.correlator.request(frame, (encoded) => this.transport!.send(encoded), {
-        maxTries: 1,
-        ackTimeoutMs: 5_000
-      })
+      const rep = await this.correlator.request(frame, (encoded) => this.transport!.send(encoded))
       if (rep.type !== 'provider-credentials/reply')
         throw new WireError('INTERNAL', 'unexpected provider credential reply', false)
       if (epoch !== this.providerCredentialEpoch || orgId !== this.deps.orgForAgent?.(payload.agentId))
