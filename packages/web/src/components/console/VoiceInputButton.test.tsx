@@ -73,7 +73,8 @@ const settle = (ms = 60) => act(async () => void (await new Promise((resolve) =>
 const button = () => host.querySelector<HTMLButtonElement>('button[data-voice-input]')
 const message = () => host.querySelector('[data-voice-message]')!
 const wave = () => host.querySelector<HTMLElement>('[data-voice-wave]')
-const lastBar = () => (wave()!.lastElementChild as HTMLElement).style.height
+const bars = () => [...wave()!.querySelectorAll<HTMLElement>('span > span')]
+const lastBar = () => bars().at(-1)!.style.height
 const byText = (text: string) =>
   [...host.querySelectorAll('button')].find((candidate) => candidate.textContent === text)
 
@@ -175,13 +176,19 @@ describe('the waveform', () => {
     await settle(200)
     expect(wave()?.getAttribute('data-voice-wave')).toBe('recording')
     expect(wave()?.getAttribute('aria-hidden')).toBe('true')
-    expect(lastBar()).toBe('22px')
-    expect((wave()!.firstElementChild as HTMLElement).style.height).toBe('2px')
+    expect(bars()).toHaveLength(30)
+    expect(lastBar()).toBe('16px')
+    expect(bars().at(-1)!.hasAttribute('data-on')).toBe(true)
+    expect(bars()[0]!.style.height).toBe('2px')
+    expect(bars()[0]!.hasAttribute('data-on')).toBe(false)
+    expect(wave()!.textContent).toBe('0:00')
 
     await act(async () => button()!.click())
     await settle()
     expect(wave()?.getAttribute('data-voice-wave')).toBe('finishing')
-    expect(lastBar()).toBe('22px')
+    expect(lastBar()).toBe('16px')
+    expect(bars().some((bar) => bar.hasAttribute('data-on'))).toBe(false)
+    expect(wave()!.textContent).toBe('0:00')
 
     await act(async () => answer({ ok: true, text: 'on Friday' }))
     await settle()

@@ -38,13 +38,16 @@ const NOTE_KEY = {
   lost: 'noteLost'
 } as const satisfies Record<VoiceNote, string>
 
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now())
+/** The time since a recording began; it stops where it was once the recorder no longer says when that was. */
+function Elapsed({ since }: { since: number | undefined }) {
+  const [seconds, setSeconds] = useState(0)
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 500)
+    if (since === undefined) return
+    const tick = (): void => setSeconds(Math.max(0, Math.floor((Date.now() - since) / 1000)))
+    tick()
+    const timer = window.setInterval(tick, 500)
     return () => window.clearInterval(timer)
-  }, [])
-  const seconds = Math.max(0, Math.floor((now - since) / 1000))
+  }, [since])
   return (
     <span className="mono flex-none text-[12px] leading-normal text-(--text-secondary) tabular-nums">
       {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
@@ -52,29 +55,29 @@ function Elapsed({ since }: { since: number }) {
   )
 }
 
-// ponytail: a fixed count clipped at the left edge, so no width is measured; 200 bars cover a 1000px row.
-const WAVE_BARS = 200
+const WAVE_BARS = 30
 const WAVE_STEP_MS = 60
-const WAVE_HEIGHT = 22
+const WAVE_HEIGHT = 16
 
-/** The microphone's level scrolling leftwards while a recording is open: dots in silence, bars in speech; still once it stops and for a person who asked for less motion. */
-export function VoiceWaveform({ voice, className = '' }: { voice: VoiceInput; className?: string }) {
-  const { state } = useVoiceSnapshot(voice)
-  const row = useRef<HTMLDivElement>(null)
+/** A capsule centered above its composer while a recording is open, so the positioned ancestor is the composer's box: the level scrolling leftwards in the brand color, and the elapsed time. */
+export function VoiceWaveform({ voice }: { voice: VoiceInput }) {
+  const { state, startedAt } = useVoiceSnapshot(voice)
+  const row = useRef<HTMLSpanElement>(null)
   const bars = useRef<number[]>([])
   useEffect(() => {
     const paint = (): void => {
       const marks = row.current?.children
       if (!marks) return
       for (let i = 0; i < marks.length; i++) {
+        const mark = marks[i] as HTMLElement
         const share = bars.current[i] ?? 0
-        ;(marks[i] as HTMLElement).style.height = `${Math.max(2, Math.round(share * WAVE_HEIGHT))}px`
+        mark.style.height = `${Math.max(2, Math.round(share * WAVE_HEIGHT))}px`
+        // Speech takes the brand color only while the recording runs; what is left once it stops is gray.
+        mark.toggleAttribute('data-on', share > 0 && state === 'recording')
       }
     }
-    if (state === 'requesting') {
-      bars.current = []
-      paint()
-    }
+    if (state === 'requesting') bars.current = []
+    paint()
     if (state !== 'recording' || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
     const timer = window.setInterval(() => {
       // The newest bar is the last child, so a short history sits at the right edge.
@@ -84,16 +87,28 @@ export function VoiceWaveform({ voice, className = '' }: { voice: VoiceInput; cl
     return () => window.clearInterval(timer)
   }, [state, voice])
   if (state !== 'requesting' && state !== 'recording' && state !== 'finishing') return null
+  const recording = state === 'recording'
   return (
     <div
-      ref={row}
       aria-hidden="true"
       data-voice-wave={state}
-      className={`flex h-[30px] min-w-0 items-center justify-end gap-[3px] overflow-hidden ${state === 'recording' ? 'text-(--text-secondary)' : 'text-(--text-tertiary)'} ${className}`}
+      className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 flex h-7 -translate-x-1/2 items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) px-3 shadow-(--shadow-sm)"
     >
-      {Array.from({ length: WAVE_BARS }, (_, i) => (
-        <span key={i} className="h-[2px] w-[2px] flex-none rounded-full bg-current" />
-      ))}
+      <span
+        className={`size-[6px] flex-none rounded-full ${recording ? 'bg-(--brand) motion-safe:animate-pulse' : 'bg-(--text-tertiary)'}`}
+      />
+      <span
+        ref={row}
+        className="flex h-4 flex-none items-center gap-[2px] [mask-image:linear-gradient(90deg,transparent,#000_45%)]"
+      >
+        {Array.from({ length: WAVE_BARS }, (_, i) => (
+          <span
+            key={i}
+            className="h-[2px] w-[2px] flex-none rounded-full bg-(--text-tertiary) data-[on]:bg-(--brand)"
+          />
+        ))}
+      </span>
+      {state !== 'requesting' && <Elapsed since={startedAt} />}
     </div>
   )
 }
@@ -185,7 +200,6 @@ export function VoiceInputButton({
           <Spinner size={12} />
         </span>
       )}
-      {recording && snapshot.startedAt !== undefined && <Elapsed since={snapshot.startedAt} />}
       <button
         type="button"
         data-voice-input={snapshot.state}

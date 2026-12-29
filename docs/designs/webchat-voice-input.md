@@ -34,9 +34,9 @@ What the user sees:
 2. Clicking it asks for microphone permission the first time, then records. Before the first
    recording in a browser, the composer says once that the audio is sent to the
    organization's transcription provider and that AgentConnect does not keep it (§7). The
-   button becomes Stop, with the elapsed time beside it, and the toolbar's settings give
-   their room to a waveform of the microphone's level, so the speaker sees that they are
-   heard (§6.4).
+   button becomes Stop, and a small capsule above the composer shows a waveform of the
+   microphone's level and the elapsed time, so the speaker sees that they are heard
+   (§6.4).
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target.
    In the runs made on four desktop browsers and one phone, a phrase's text came 0.5 to 4.1
@@ -800,18 +800,18 @@ State changes — recording, finishing, stopped at the limit, each failure — a
 through a polite live region; inserted phrases are not, since the textarea already holds
 them. All strings are next-intl messages.
 
-**The waveform.** While a recording is open, `VoiceWaveform` stands where the toolbar's
-settings were: the runtime and the other chips of the session composer, the runtime of a
-thread's. The text keeps landing in the textarea above it, so the waveform takes no room
-from the draft. It is the level the recorder already reads (§6.2), the loudest reading of
-each 60 ms as one mark entering at the right and moving left: a dot below the speech
-threshold, a bar above it, taller by the logarithm of the level. It moves only while the
-recording runs. It is still and dimmer while the microphone is being asked for and while
-the last phrases arrive, and it does not move for a person who asked for less motion. It
-is decoration to a screen reader, which has the live region. The session composer keeps
-its settings laid out and hidden under the waveform, so a roster that wraps keeps its
-rows and the toolbar does not fall to one row when a recording starts. The level stays in
-the page.
+**The waveform.** While a recording is open, `VoiceWaveform` is a capsule centered just
+above the composer's box, the session composer's and a thread's alike. It floats over the
+end of the transcript, so it takes no room from the draft or the toolbar: the runtime and
+the other settings stay visible and nothing moves when a recording starts or ends. It
+holds a dot, thirty marks and the elapsed time. The marks are the level the recorder
+already reads (§6.2), the loudest reading of each 60 ms entering at the right and moving
+left: a gray dot below the speech threshold, a bar in the brand color above it, taller by
+the logarithm of the level, fading towards the left edge. The dot is the brand color and
+pulses while the recording runs. While the microphone is being asked for and while the
+last phrases arrive, the marks are still, the capsule is gray and the time has stopped.
+Nothing in it moves for a person who asked for less motion. It is decoration to a screen
+reader, which has the live region. The level stays in the page.
 
 ## 7. Limits, cost and privacy
 

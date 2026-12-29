@@ -906,7 +906,8 @@ export function ThreadComposer({
       {dropEnabled && fileDrop.over ? <FileDropOverlay /> : null}
       {dock}
       <div className="mb-2 empty:hidden">{queue}</div>
-      <div className="flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
+      <div className="relative flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
+        <VoiceWaveform voice={recorder} />
         {attach ? (
           <AttachmentCards
             className="px-4 pt-3"
@@ -975,15 +976,8 @@ export function ThreadComposer({
               </button>
             </>
           ) : null}
-          {/* A recording puts its waveform where the runtime's settings were. */}
-          {held ? (
-            <VoiceWaveform voice={recorder} className="flex-1" />
-          ) : (
-            <>
-              {runtime}
-              <span className="flex-1" />
-            </>
-          )}
+          {runtime}
+          <span className="flex-1" />
           {context}
           {voice ? (
             <VoiceInputButton
