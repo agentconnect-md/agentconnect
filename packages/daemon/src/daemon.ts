@@ -10601,7 +10601,8 @@ export class Daemon {
     // Cold gates asking for the agent's own checkout while one is still queued join it: it starts after each of them asked, so it verifies what each would have, and a backlog of host starts runs it once instead of once each.
     const joinKey =
       request === undefined && expectedWarmHost === undefined
-        ? `${agent.id}\u0000${allowAgentDrain}\u0000${this.workspacePreparationAuthority(agent)}`
+        ? // The authority names the configured runtime; the session's own picks which skills are installed.
+          `${agent.id}\u0000${allowAgentDrain}\u0000${agent.runtime}\u0000${this.workspacePreparationAuthority(agent)}`
         : undefined
     const queued = joinKey === undefined ? undefined : this.queuedCheckoutPreparations.get(joinKey)
     if (queued) return queued

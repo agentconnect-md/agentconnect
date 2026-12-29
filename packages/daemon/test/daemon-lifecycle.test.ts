@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { CRON_RUN_SKIPPED_FEATURE, MAX_TASK_LIST_TASKS, type SessionPurged } from '@agentconnect.md/protocol'
 import { agentHostKey, sessionHostKey, sessionKeyDirName } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
+import { agentWithRuntime } from '../src/decisions/model-selection.js'
 import { LONG_IDLE_SKIP_AFTER_TTLS, LONG_IDLE_SKIP_REPORT_INTERVAL_MS } from '../src/daemon/constants.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
 import { executeTool } from '../src/mcp/ops.js'
@@ -4280,6 +4281,33 @@ describe('Daemon session retention GC (#485)', () => {
     await vi.waitFor(() => expect(runs).toBe(2))
     finishers[1]!()
     await expect(late).resolves.toBe('/cwd-2')
+
+    await daemon.stop()
+  })
+
+  it('gives queued cold gates of sessions on different runtimes a checkout preparation each', async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    const agent = (daemon as any).agents.get('bot-a')
+    const other = agentWithRuntime(agent, { runtime: 'another-runtime', model: 'm' } as any)
+    const run = vi.spyOn(daemon as any, 'runAgentWorkspacePreparation').mockResolvedValue('/cwd')
+    let releaseBusy!: () => void
+    const busy = (daemon as any).workspacePreparations.exclusive(
+      'bot-a',
+      () => new Promise<void>((r) => (releaseBusy = r))
+    )
+    await vi.waitFor(() => expect(releaseBusy).toBeDefined())
+
+    const gates = [agent, other, other].map((a) => (daemon as any).prepareAgentWorkspace(a) as Promise<string>)
+    releaseBusy()
+    await busy
+    await Promise.all(gates)
+    expect(run.mock.calls.map(([a]) => (a as any).runtime)).toEqual([agent.runtime, 'another-runtime'])
 
     await daemon.stop()
   })
