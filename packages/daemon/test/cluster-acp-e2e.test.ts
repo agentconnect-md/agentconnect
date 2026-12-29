@@ -129,12 +129,18 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
   connections: ShimConnection[]
   shimClock: FakeClock
   bindCount: () => number
-  restartContainer: () => void
+  lostCount: () => number
+  /** Channel binds the driver has asked the dialer for. */
+  connectCount: () => number
+  /** Restart the container, its new shim starting once `up` settles. */
+  restartContainer: (up?: Promise<void>) => void
 }> {
   const api = fakeApi()
   const connections: ShimConnection[] = []
   const shimClock = new FakeClock()
   let binds = 0
+  let lost = 0
+  let connects = 0
   const server = new ShimServer()
   servers.push(server)
   const port = await server.start(0, '127.0.0.1')
@@ -149,6 +155,7 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
       }
       driver.onChannelBound(connection)
     },
+    onConnectionLost: () => (lost += 1),
     log: { info: () => (binds += 0), warn: () => {} }
   })
   dialers.push(dialer)
@@ -168,10 +175,11 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
   }
   let client = startShim()
   // What the kubelet does after an OOM kill: the same pod and address, a new shim process.
-  const restartContainer = (): void => {
+  const restartContainer = (up?: Promise<void>): void => {
     void client.closeStreams(0)
     client.stop()
-    client = startShim()
+    if (up) void up.then(() => (client = startShim()))
+    else client = startShim()
   }
 
   const driver = new K8sDriver({
@@ -179,13 +187,24 @@ async function clusterUnderTest(options: { credentialTtlMs?: number } = {}): Pro
     orgForAgent: () => 'org-1',
     warmPoolName: 'pool',
     generations: fakeGenerations(),
-    connectChannel: (record: SpawnRecord, _podIp, timeoutMs) =>
-      dialer.connect(`ws://127.0.0.1:${port}`, record, timeoutMs),
+    connectChannel: (record: SpawnRecord, _podIp, timeoutMs) => {
+      connects += 1
+      return dialer.connect(`ws://127.0.0.1:${port}`, record, timeoutMs)
+    },
     revokeChannel: (agentId) => dialer.revoke(agentId),
     readyTimeoutMs: 15_000,
     log: { info: () => {}, warn: () => {}, debug: () => {} }
   })
-  return { driver, api, connections, shimClock, bindCount: () => binds, restartContainer }
+  return {
+    driver,
+    api,
+    connections,
+    shimClock,
+    bindCount: () => binds,
+    lostCount: () => lost,
+    connectCount: () => connects,
+    restartContainer
+  }
 }
 
 describe('a full ACP turn over the cluster driver', () => {
@@ -262,6 +281,43 @@ describe('a full ACP turn over the cluster driver', () => {
     expect(await next.prompt(sessionId, [{ type: 'text', text: 'again' }])).toMatchObject({ stopReason: 'end_turn' })
     expect(connections.at(-1)?.binding.generation).toBe(2)
     await next.stop(2_000)
+  }, 60_000)
+
+  it('serves a runtime asked for while the restarted container is still reconnecting', async () => {
+    const { driver, connections, shimClock, lostCount, connectCount, restartContainer } = await clusterUnderTest()
+    const start = async (): Promise<AcpHost> => {
+      const host = new AcpHost(
+        { command: process.execPath, args: [fakeAgent], env: [] },
+        { driver, onUpdate: () => {}, env: { AC_AGENT_ID: 'agent-a' } }
+      )
+      await host.start()
+      return host
+    }
+    await start()
+    let containerUp!: () => void
+    restartContainer(new Promise((resolve) => (containerUp = resolve)))
+    await vi.waitFor(() => expect(lostCount()).toBe(1), waitBudget(10_000))
+
+    const connectsBefore = connectCount()
+    const starting = start()
+    let settled = false
+    void starting.finally(() => (settled = true)).catch(() => {})
+    // It waits on the channel of the launch the restart is about to retire.
+    await vi.waitFor(() => expect(connectCount()).toBeGreaterThan(connectsBefore), waitBudget(10_000))
+    expect(driver.currentLaunch('agent-a')?.generation).toBe(1)
+    containerUp()
+    await vi.waitFor(() => {
+      shimClock.advance(1_000)
+      expect(settled).toBe(true)
+    }, waitBudget(10_000))
+    const next = await starting
+    const sessionId = await next.newSession('/tmp')
+    expect(await next.prompt(sessionId, [{ type: 'text', text: 'again' }])).toMatchObject({ stopReason: 'end_turn' })
+    expect(connections.at(-1)?.binding.generation).toBe(2)
+    // The running turn holds the pod it moved to, so an idle sweep cannot take it.
+    expect(await driver.suspendIfIdle('agent-a')).toBe('busy')
+    await next.stop(2_000)
+    await vi.waitFor(async () => expect(await driver.suspendIfIdle('agent-a')).toBe('suspended'), waitBudget(10_000))
   }, 60_000)
 
   it('keeps the SAME runtime working across a real credential renewal', async () => {
