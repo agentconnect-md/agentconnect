@@ -45,9 +45,9 @@ What the user sees:
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus; the capsule turns gray until they have (§6.4). `Esc` ends it and
    discards what has not become text yet; phrases already inserted stay (§6.2). Send and
-   Enter do nothing while a recording is open or its last phrases are still arriving, so a
-   message cannot leave without its ending. **Voice input never sends a message by
-   itself.**
+   Enter over an open recording end it as Stop does, and the message leaves once its last
+   phrases are text, so a message cannot leave without its ending. **Voice input never
+   sends a message by itself**: a message leaves only on the user's own Send or Enter.
 5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
    had been clicked, and the composer says that it stopped at the limit. The user can record
    again.
@@ -779,18 +779,30 @@ become text yet.
   which the user may have edited since, and removing them would destroy those edits. `Esc`
   stops the listening; it does not undo. The composer's own undo removes inserted text.
 
-**Sending while a recording is open.** The composer does not submit in `recording` or
-`finishing`. Send is disabled and says why, and Enter inserts nothing and sends nothing;
-the rule covers every way the composer submits, not only the button. Otherwise a user who
-presses Enter right after Stop would send a message that looks complete while its last
-phrase is still on its way, and that phrase would land in the next draft. Typing and
-editing stay possible throughout. The wait is short, the segments still queued, and it has
-two ways out: the queue empties and Send returns, or `Esc` discards the pending audio and
-Send returns at once with the text that is visible. A failed segment also leaves
-`finishing`, so a stuck call cannot hold the composer: the relay's answer ends the wait
-within 30 seconds of the daemon taking the segment, and the console's own 90-second limit
-(§6.3) is the longest Send can stay disabled for one. Sending after a failure
-withdraws its Retry (below).
+**Sending while a recording is open.** No message leaves in `recording` or `finishing`:
+a user who presses Enter right after speaking would otherwise send a message that looks
+complete while its last phrase is still on its way, and that phrase would land in the
+next draft. Send and Enter are not refused for that, since a person who has finished
+speaking should not have to press Stop, wait, and press Send. Either one ends the
+recording as Stop does and the recorder remembers that a send waits (`sendAfter`); when
+the queue has emptied and its last phrase is in the draft, the composer sends what the
+draft then holds. Send is enabled while a recording is open, with or without text in the
+draft, and disabled with a title that says why while the send waits. A composer that
+would show Stop for the running turn shows Send while a recording is open. Typing and
+editing stay possible throughout, and the send takes the draft as it is when it leaves.
+
+The price is that the last phrase is sent without having been read. The waiting send is
+forgotten, and nothing is sent, when `Esc` discards the pending audio, when a segment
+fails or is refused (the draft stays, with Retry where the audio is held), and when the
+conversation or the thread changes; after `Esc` the next Send or Enter sends the text
+that is visible at once. Sending immediately and discarding the audio not yet text was
+not chosen: Enter straight after the last word is the common case, and that word's
+segment has not been cut yet. A send that carries its own text and not the draft, a
+suggestion chip or a panel's action, is refused while a recording is open, as before.
+The wait is short, the segments still queued, and it is bounded: the relay's answer ends
+it within 30 seconds of the daemon taking a segment, and the console's own 90-second
+limit (§6.3) is the longest a send can wait for one. Sending after a failure withdraws
+its Retry (below).
 
 **A segment that fails.** `failed` stops the recording and keeps that segment and the queue
 in memory for Retry, which resumes sending from it. `refused` stops the recording and
@@ -1133,9 +1145,9 @@ recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring 
 answer, a failed segment with Retry, Retry withdrawn and its audio released on submit, on
 a change of conversation or thread and on a new recording, a segment over the byte budget
 dropped alone with the queue behind it kept, the recording going on behind another tab
-and after a pause, Send and Enter refused while recording and finishing and allowed again
-after the queue empties, after `Esc` and after a failure, and every exit releasing the
-tracks. The webchat
+and after a pause, Send and Enter over a recording ending it and sending once the queue
+empties, the waiting send forgotten by `Esc` and by a failure, and every exit releasing
+the tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule. A `limited` answer stopping the
 recording with no Retry. For the count: a report added once though it is sent twice, two

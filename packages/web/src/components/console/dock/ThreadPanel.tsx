@@ -14,7 +14,7 @@ import { taskStateKey, taskTone, useTaskStops } from '@/components/console/task-
 import { StateIcon } from '@/components/console/StateIcon'
 import { SendButton } from '@/components/console/SendButton'
 import { VoiceFloat, VoiceInputButton } from '@/components/console/VoiceInputButton'
-import { useVoiceInput, useVoiceOpen } from '@/lib/use-voice-input'
+import { useSendAfterVoice, useVoiceInput, useVoiceOpen } from '@/lib/use-voice-input'
 import { QueuedTurns } from '@/components/console/QueuedTurns'
 import { taskStopKey } from '@/components/console/follow-up'
 import { exchangePromptMs, toggleWorkPanel, workPanelOpen } from '@/components/console/session-work'
@@ -829,7 +829,6 @@ export function ThreadComposer({
   const draft = usePgDraft(sessionId)
   const hasText = usePgDraftHasText(sessionId)
   const recorder = useVoiceInput()
-  // A reply does not leave while its last dictated phrase is still on its way (webchat-voice-input.md §6.2).
   const held = useVoiceOpen(recorder)
   const { getPgImage, setPgImage, getPgFiles, setPgFiles } = usePlayground()
   // Kept in this tab's storage as the conversation's draft is, so a reload keeps a half-written or handed-back reply.
@@ -888,14 +887,18 @@ export function ThreadComposer({
     }
   }
   const fileDrop = useFileDrop((selected) => void pick(selected))
-  // No reply box where this reader may not continue the task; its background commands still show.
-  if (!canReply && !checking) return dock ? <div className="flex-none px-3 pb-3 empty:hidden">{dock}</div> : null
-  const canSend = canReply && (hasText || hasAttachment) && !uploading && !preparing && !held
-  // Audio held for Retry belongs to the draft that just left.
+  // A reply does not leave while its last dictated phrase is still on its way: Send ends the recording and waits for it (webchat-voice-input.md §6.2).
   const submit = (): void => {
+    if (recorder.isOpen()) return recorder.sendAfter()
+    if (!canReply || (!hasText && !hasAttachment) || uploading || preparing) return
     onSend()
+    // Audio held for Retry belongs to the draft that just left.
     recorder.withdraw()
   }
+  const waiting = useSendAfterVoice(recorder, submit)
+  const canSend = canReply && (hasText || hasAttachment || held) && !uploading && !preparing && !waiting
+  // No reply box where this reader may not continue the task; its background commands still show.
+  if (!canReply && !checking) return dock ? <div className="flex-none px-3 pb-3 empty:hidden">{dock}</div> : null
   const dropEnabled = !!attach && canReply
   return (
     // On desktop the bottom inset is the conversation composer's (`.content`'s 26px + its footer's 4px), so the two boxes line up.
@@ -990,14 +993,14 @@ export function ThreadComposer({
             />
           ) : null}
           {/* As the conversation's composer: stop while the task runs and nothing is drafted, send otherwise. */}
-          {onStop && !hasText && !hasAttachment ? (
+          {onStop && !hasText && !hasAttachment && !held ? (
             <SendButton stop label={stopLabel} disabled={stopping} onClick={onStop} />
           ) : (
             <SendButton
               label={sendLabel}
               disabled={!canSend}
               onClick={submit}
-              {...(held ? { title: tv('sendHeld') } : {})}
+              {...(waiting ? { title: tv('sendWaiting') } : {})}
             />
           )}
         </div>

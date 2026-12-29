@@ -273,6 +273,40 @@ describe('ending a recording', () => {
     expect(t.voice.isOpen()).toBe(false)
   })
 
+  it('Send over a recording ends it and says a send waits until the queue is text', async () => {
+    const t = setup()
+    await t.begin()
+    await t.speak(1_000)
+    t.voice.sendAfter()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', sendAfter: true })
+    expect(t.track.stop).toHaveBeenCalled()
+    t.calls[0]!.answer({ ok: true, text: 'last words' })
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', sendAfter: true })
+    t.voice.sent()
+    expect(t.voice.getSnapshot().sendAfter).toBe(false)
+  })
+
+  it('a waiting send is forgotten by Esc and by a failure, and is not taken outside a recording', async () => {
+    const t = setup()
+    t.voice.sendAfter()
+    expect(t.voice.getSnapshot().sendAfter).toBe(false)
+    await t.begin()
+    await t.speak(1_000)
+    t.voice.sendAfter()
+    t.voice.cancel()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', sendAfter: false })
+
+    await t.begin()
+    await t.speak(1_000)
+    t.voice.sendAfter()
+    await flush()
+    t.calls.at(-1)!.answer({ ok: false, reason: 'failed' })
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', retry: true, sendAfter: false })
+  })
+
   it('Esc drops the queue, ignores the late answer and holds the next recording behind it', async () => {
     const t = setup()
     await t.begin()

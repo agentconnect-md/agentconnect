@@ -708,7 +708,7 @@
       "retry": "Retry",
       "dismiss": "Dismiss",
       "discard": "Discard what is not text yet",
-      "sendHeld": "Wait for the last phrases, or press Esc to discard them.",
+      "sendWaiting": "Sending once the last phrases arrive. Press Esc to cancel.",
       "errorDenied": "Microphone access is blocked. Allow it in your browser’s site settings to dictate.",
       "errorNoMicrophone": "No microphone is available.",
       "errorUnavailable": "Voice input isn’t available for this organization.",
