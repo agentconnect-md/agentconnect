@@ -1445,6 +1445,8 @@ describe('Daemon transcript captures the full activity log (mode-independent)', 
     ])
     expect(posted).not.toContain('s3cret-value')
     expect(posted).toContain('[secret:TestSA]')
+    // what the agent sends through its messaging tool is masked by the same rule
+    expect((daemon as any).mcp.deps.maskSecrets('bot-a', 'TestSA=s3cret-value')).toBe('TestSA=[secret:TestSA]')
     await daemon.stop()
   })
 

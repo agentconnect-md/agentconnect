@@ -6423,6 +6423,7 @@ export class Daemon {
       taskReach: (ctx) => this.taskReach(ctx),
       coordinatorDecision: (ctx, args) => this.coordinators.decide(ctx, args),
       coordinatorMessage: (ctx, messageId) => this.coordinators.messageFor(ctx, messageId),
+      maskSecrets: (agentId, text) => this.maskAgentSecrets(agentId, text),
       viewSessionStatus: (req) => Promise.resolve(this.collab.viewSessionStatus(req)),
       rootPostRelation: (req) => this.collab.rootPostRelation(req),
       spawnChannelRootSession: (req) => this.collab.spawnChannelRootSession(req),

@@ -383,6 +383,8 @@ export interface MessagingDeps extends GatewayDeps, TaskReachDeps, MessageAttach
   continueSubsession?: (req: ContinueSubsessionReq) => Promise<MessageAgentResult>
   /** The transport's stable id of this tool call, when it has one, so a resent call is one submission. */
   callId?: string
+  /** Masks the agent's write-only secret values out of text it sends (session/secret-mask.ts); absent ⇒ sent as given. */
+  maskSecrets?: (agentId: string, text: string) => string
   /** How a channel-root post relates to conversations this session is in: `source` = that of a message it owes an answer (by id), `self` = its own; absent without a daemon. */
   rootPostRelation?: (req: {
     callerAgentId: string

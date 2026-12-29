@@ -202,8 +202,9 @@ export interface ProbeScope {
 /** Thrown by every fixture dependency: the call passed every check the daemon makes before an effect. */
 class ReachedEffect extends Error {}
 
-/** The daemon's side-effect-free pre-checks, answered as an org whose peer is reachable and whose peer bot is `IDS.peerBot`. */
+/** The daemon's side-effect-free pre-checks, answered as an org whose peer is reachable and whose peer bot is `IDS.peerBot`, for an agent with no secret to mask. */
 const PRE_CHECKS: Partial<OpsDeps> = {
+  maskSecrets: (_agentId, text) => text,
   preflightWake: () => null,
   agentsForPlatformUser: ({ platform, userId }) => (platform === 'slack' && userId === IDS.peerBot ? [IDS.peer] : [])
 }
