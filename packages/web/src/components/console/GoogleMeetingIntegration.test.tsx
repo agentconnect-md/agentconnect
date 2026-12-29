@@ -214,42 +214,22 @@ describe('AgentGoogleMeetingCard', () => {
     expect(keep('Transcribe only')).toBeUndefined()
   })
 
-  it('allows internal lookups only when it is ticked, for this meeting alone', async () => {
-    const box = () => dialog()!.querySelector<HTMLInputElement>('[data-allow-lookups]')
-    mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'audio' })
-    mocks.list.mockResolvedValue({ meetings: [], lookups: true })
-    await render()
-    await type('https://meet.google.com/abc-defg-hij')
-    expect(box()!.checked).toBe(false)
-    expect(box()!.closest('label')!.textContent).toContain('Anyone in the call can ask, and everyone sees the answers.')
-    await act(async () => box()!.click())
-    await submit()
-    const sent = { url: 'https://meet.google.com/abc-defg-hij', record: 'audio' }
-    expect(mocks.join).toHaveBeenLastCalledWith('a1', { ...sent, allowLookups: true })
-    await type('https://meet.google.com/abc-defg-hij')
-    expect(box()!.checked).toBe(false)
-    await submit()
-    expect(mocks.join).toHaveBeenLastCalledWith('a1', sent)
-  })
-
-  it('offers no internal lookups for an agent that cannot do them', async () => {
+  it('asks nothing about the host for an agent that does not go by it', async () => {
     await render()
     await open()
-    expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
     expect(dialog()!.querySelector('[data-hosted-by]')).toBeNull()
   })
 
-  it('asks who hosts where the agent goes by it, in place of the internal lookups', async () => {
+  it('asks who hosts where the agent goes by it', async () => {
     const choice = () => dialog()!.querySelector<HTMLElement>('[data-hosted-by]')
     const pick = (label: string) =>
       act(async () =>
         [...choice()!.querySelectorAll<HTMLElement>('[role="radio"]')].find((r) => r.textContent === label)!.click()
       )
     mocks.join.mockResolvedValue({ meetingId: MEETING_ID, sessionId: 'session-1', state: 'joining', record: 'audio' })
-    mocks.list.mockResolvedValue({ meetings: [], lookups: true, hosted: true })
+    mocks.list.mockResolvedValue({ meetings: [], hosted: true })
     await render()
     await type('https://meet.google.com/abc-defg-hij')
-    expect(dialog()!.querySelector('[data-allow-lookups]')).toBeNull()
     expect(choice()!.textContent).toContain('While a visitor is in the call')
     expect(dialog()!.textContent).toContain('Live notes will appear in a new conversation')
     await pick('Someone else')

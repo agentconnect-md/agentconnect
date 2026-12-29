@@ -65,7 +65,6 @@ const ScheduleDto = z.object({
   record: MeetingRecord,
   joinMode: MeetingJoinMode,
   hosted: MeetingHost.optional(),
-  allowLookups: z.boolean().optional(),
   timezone: z.string(),
   // The next occurrence, by the clock of `timezone` and as an instant.
   date: z.string(),
@@ -183,7 +182,6 @@ export function meetingScheduleRoutes(deps: HttpDeps) {
         record: schedule.record,
         joinMode: schedule.joinMode,
         ...(schedule.hosted ? { hosted: schedule.hosted } : {}),
-        ...(schedule.allowLookups ? { allowLookups: true } : {}),
         timezone: schedule.timezone,
         date: schedule.nextDate,
         time: schedule.startTime,
@@ -231,7 +229,6 @@ export function meetingScheduleRoutes(deps: HttpDeps) {
         record: body.record ?? 'audio',
         joinMode: body.joinMode ?? 'account',
         hosted: body.hosted ?? null,
-        allowLookups: body.allowLookups === true,
         timezone: body.timezone,
         startTime: body.time,
         repeat: body.repeat,

@@ -142,7 +142,6 @@ export async function buildApp(deps: BuildAppDeps): Promise<MeetingServiceApp> {
         clock: container.clock,
         ...t,
         model: config.MEETING_TRANSCRIBE_MODEL,
-        mentionMinIntervalSec: config.MEETING_MENTION_MIN_INTERVAL_SEC,
         turn: async (...use) => hub?.turn(...use),
         log
       })

@@ -4,7 +4,7 @@ import type { MeetingServiceState, MeetingTicketRow } from '../store/meeting-ser
 
 /** A ticket's wake state is kept this long untouched: the ticket's 48 hours, with room. */
 export const MEETING_TICKET_RETENTION_MS = 72 * 60 * 60_000
-/** Kinds handled once per ticket each; `speech` runs rounds, and `mentioned` does nothing (§8.5). */
+/** Kinds handled once per ticket each; `speech` runs rounds, and `mentioned` is no longer sent (§8.5). */
 export type MeetingOnceKind = Exclude<MeetingEventKind, 'mentioned' | 'speech'>
 export const MEETING_ONCE_KINDS: readonly MeetingOnceKind[] = ['admitted', 'failed', 'ended', 'ready']
 
@@ -96,7 +96,7 @@ export class MeetingEvents {
 
   private async handleOne(event: SessionMeetingEvent): Promise<SessionMeetingEventResult> {
     const { eventId } = event
-    // Sent only for a meeting without a session that hears the call, so there is nothing to do (§8.5).
+    // Only a Control Plane of an older release still passes one on, and nothing waits for it (§20).
     if (event.kind === 'mentioned') return { eventId, ok: true }
     const state = this.deps.state()
     const row = await state.ticket(event.ticketId)

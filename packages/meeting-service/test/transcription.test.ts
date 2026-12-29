@@ -98,7 +98,6 @@ describe('the live pass (§7.2)', () => {
       credentials: staticCredentials(keyFile),
       client: openAiTranscription({ baseUrl: `${openai.url}/v1` }),
       model: 'gpt-transcribe',
-      mentionMinIntervalSec: 60,
       retryDelayMs: () => 1
     })
 
@@ -165,32 +164,21 @@ describe('the live pass (§7.2)', () => {
     ])
   })
 
-  it('sends mentioned at most once a minute, and only while the meeting is live', async () => {
-    const meeting = await meetingRow({ lastEventSeq: 1 })
+  it('tells the agent nothing where no question can be answered, or once the meeting is over (§8.3)', async () => {
+    const over = { state: 'ended', endedAt: clock.now(), spokenName: 'Helper' } as const
+    const recorded = await meetingRow({ lastEventSeq: 1 })
+    const ended = await meetingRow({ meetingCode: 'xyz-abcd-efg', ...over })
     answer = () => ({ status: 200, json: { text: 'Helper, can you note that?' } })
     const sink = live()
-    await sink.accept(chunk(meeting.id, 0, 0))
+    for (const { id } of [recorded, ended]) await sink.accept(chunk(id, 0, 0))
     await sink.settled()
-    t += 30_000
-    await sink.accept(chunk(meeting.id, 1, 10_000))
-    await sink.settled()
-    t += 30_000
-    await sink.accept(chunk(meeting.id, 2, 20_000))
-    await sink.settled()
-    const events = await prisma.eventOutbox.findMany({ orderBy: { seq: 'asc' } })
-    expect(events.map((e) => [e.seq, e.kind, e.createdAt.getTime() - Date.parse('2026-12-17T10:00:00Z')])).toEqual([
-      [2, 'mentioned', 0],
-      [3, 'mentioned', 60_000]
+    expect(await prisma.eventOutbox.count()).toBe(0)
+    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: recorded.id } })).toMatchObject({ lastEventSeq: 1 })
+    const rows = await prisma.transcriptSegment.findMany({ orderBy: { meetingId: 'asc' } })
+    expect(rows.map((r) => [r.kind, r.mentioned]).sort()).toEqual([
+      ['speech', false],
+      ['speech', true]
     ])
-    expect(await prisma.meeting.findUniqueOrThrow({ where: { id: meeting.id } })).toMatchObject({
-      lastEventSeq: 3,
-      lastMentionAt: clock.now()
-    })
-    const ended = await meetingRow({ meetingCode: 'xyz-abcd-efg', state: 'ended', endedAt: clock.now() })
-    await sink.accept(chunk(ended.id, 0, 0))
-    await sink.settled()
-    expect(await prisma.eventOutbox.count({ where: { meetingId: ended.id } })).toBe(0)
-    expect(await prisma.transcriptSegment.count({ where: { meetingId: ended.id } })).toBe(1)
   })
 
   it('marks each segment that says the name, and keeps one speech event waiting for all that is said (§8.5)', async () => {

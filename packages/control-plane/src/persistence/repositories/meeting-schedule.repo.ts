@@ -89,8 +89,8 @@ export class PgMeetingScheduleRepo implements MeetingScheduleRepo {
         LIMIT ${limit}
         FOR UPDATE OF s SKIP LOCKED`)
       for (const row of due) {
-        const { id, orgId, agentId, userId, meetingCode, record, joinMode, hosted, allowLookups } = row
-        const ask = { meetingCode, record, joinMode, hosted, allowLookups }
+        const { id, orgId, agentId, userId, meetingCode, record, joinMode, hosted } = row
+        const ask = { meetingCode, record, joinMode, hosted }
         // An occurrence of a suspended member passes without a trace.
         if (!row.suspended)
           await tx.meetingScheduleRun.create({

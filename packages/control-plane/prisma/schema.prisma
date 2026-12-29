@@ -6342,7 +6342,8 @@ model MeetingSchedule {
   record       String
   joinMode     String
   hosted       String?
-  allowLookups Boolean  @default(false)
+  // Unused; ignored for one release, so that an older Control Plane beside this one keeps its column, then dropped.
+  allowLookups Boolean  @default(false) @ignore
   timezone     String
   // The wall-clock start, `10:00`; with the next date it is all the rule needs.
   startTime    String
@@ -6375,7 +6376,8 @@ model MeetingScheduleRun {
   record       String
   joinMode     String
   hosted       String?
-  allowLookups Boolean  @default(false)
+  // Unused; ignored for one release, so that an older Control Plane beside this one keeps its column, then dropped.
+  allowLookups Boolean  @default(false) @ignore
   startsAt     DateTime @db.Timestamptz(6)
   // sending | refused | missed
   state        String   @default("sending")

@@ -1,7 +1,6 @@
 // The meeting service's events to owner sessions (google-meeting-service.md §8.3, §9.3): routed by the ticket alone, stored nowhere.
 import {
   MEETING_DIRECT_JOIN_FEATURE,
-  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
   MEETING_SESSION_FEATURE,
   type MeetingRouteTicketClaims,
@@ -95,8 +94,8 @@ export class MeetingEventRelay {
           ? { outcome: { id: event.id, status: 'rejected', code: target } }
           : 'retry' in target
             ? { outcome: { id: event.id, status: 'retry' }, reason: target.retry }
-            : event.kind === 'speech' && !target.hears
-              ? // An older daemon only records: the event is done with, so the service does not send it again (§8.5).
+            : event.kind === 'mentioned' || (event.kind === 'speech' && !target.hears)
+              ? // An older daemon only records, and `mentioned` is an older service's: the event is done with, so it is not sent again (§8.5).
                 { outcome: { id: event.id, status: 'delivered' }, dropped: true }
               : await this.deliver(target, event)
       if (daemonId && !rest && next.outcome.status !== 'delivered') rest = { settled: next, seq: event.seq }
@@ -153,7 +152,7 @@ export class MeetingEventRelay {
       daemonId,
       claims,
       synced: session !== null,
-      hears: [MEETING_IN_CALL_FEATURE, MEETING_SESSION_FEATURE].some((f) => daemon.capabilities!.features!.includes(f)),
+      hears: daemon.capabilities.features.includes(MEETING_SESSION_FEATURE),
       ...(reserved ? { conversationId: reserved.conversationId } : {})
     }
   }
@@ -176,7 +175,6 @@ export class MeetingEventRelay {
       ...(conversationId
         ? {
             conversationId,
-            ...(claims.lk ? { lookups: true } : {}),
             ...(claims.hst ? { hosted: claims.hst } : {})
           }
         : {})

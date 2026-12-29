@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_SERVICE_EVENTS_PATH,
-  MEETING_IN_CALL_FEATURE,
   MEETING_SERVICE_FEATURE,
+  MEETING_SESSION_FEATURE,
   isFrame,
   meetingSessionToken,
   meetingTokenKeyId,
@@ -55,6 +55,7 @@ function harness(standing?: FakeOrgStanding): WsHarness & { grants: MeetingGrant
       read: async () => `${TOKEN_KEY}\n`
     }),
     clock: h.clock,
+    notesPage: true,
     ...(standing ? { standing } : {}),
     isMember: async (_orgId, userId) => userId === 'user-1',
     integration: async (agentId) => (await integrations().get(agentId)) !== null
@@ -147,7 +148,7 @@ describe('meeting/grant', () => {
 
   it('says what to listen for only toward a daemon that answers in the call (§8.5)', async () => {
     await seed()
-    const { stub } = await connect(harness(), DAEMON, [MEETING_SERVICE_FEATURE, MEETING_IN_CALL_FEATURE])
+    const { stub } = await connect(harness(), DAEMON, [MEETING_SERVICE_FEATURE, MEETING_SESSION_FEATURE])
     const result = await grant(stub, join)
     expect(result.ok && meetingSessionToken.read(result.token)).toMatchObject({ spn: 'notes-helper' })
   })

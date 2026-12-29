@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import {
   MEETING_CHAT_REQUESTER_PREFIX,
   MEETING_AGENT_MEETINGS_PATH,
-  MEETING_IN_CALL_FEATURE,
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_SESSION_FEATURE,
   MEETING_SESSION_AUDIO_PATH,
@@ -95,7 +94,7 @@ export class MeetingGrants {
     daemonId: string,
     req: MeetingGrantRequest,
     features: readonly string[] = [],
-    ask: { allowLookups?: boolean; joinMode?: MeetingJoinMode; hosted?: MeetingHost } = {}
+    ask: { joinMode?: MeetingJoinMode; hosted?: MeetingHost } = {}
   ): Promise<MeetingGrantResult> {
     let join:
       { usr: string; agn: string; spn?: string; cht?: true; rte: string; jm: MeetingJoinMode; scr?: true } | undefined
@@ -119,18 +118,16 @@ export class MeetingGrants {
       }
       const agn = meetingDisplayNameOf(agent.displayName ?? agent.name)
       // Its name to listen for, only where a question can be answered: the joining line then says how to ask (§8.5).
-      const session = features.includes(MEETING_SESSION_FEATURE)
-      const answers = session ? !!this.deps.notesPage : features.includes(MEETING_IN_CALL_FEATURE)
+      const answers = !!this.deps.notesPage && features.includes(MEETING_SESSION_FEATURE)
       join = {
         usr: req.requesterUserId,
         agn,
-        ...(answers ? { spn: agn, ...(session ? { cht: true as const } : {}) } : {}),
+        ...(answers ? { spn: agn, cht: true as const } : {}),
         rte: this.ticket({
           org: orgId,
           agt: agent.id,
           ses: req.sessionId,
           usr: req.requesterUserId,
-          ...(ask.allowLookups ? { lk: true as const } : {}),
           ...(ask.hosted ? { hst: ask.hosted } : {})
         }),
         jm: ask.joinMode ?? 'account',
@@ -183,7 +180,6 @@ export class MeetingGrants {
       url: string
       record?: MeetingRecord
       joinMode?: MeetingJoinMode
-      allowLookups?: boolean
       hosted?: MeetingHost
       /** The same session may be sent again after a lost answer: it is then the key by which the service knows the join. */
       repeatable?: boolean
@@ -388,7 +384,7 @@ export class MeetingGrants {
     return meetingRouteTicket.verify(route, () => this.deps.keys.routeKey, this.deps.clock.now())
   }
 
-  private ticket(who: Pick<MeetingRouteTicketClaims, 'org' | 'agt' | 'ses' | 'usr' | 'lk' | 'hst'>): string {
+  private ticket(who: Pick<MeetingRouteTicketClaims, 'org' | 'agt' | 'ses' | 'usr' | 'hst'>): string {
     const iat = this.deps.clock.now()
     return meetingRouteTicket.sign(
       { tid: randomUUID(), ...who, iat, exp: iat + MEETING_ROUTE_TICKET_MAX_TTL_MS },

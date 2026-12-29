@@ -135,8 +135,7 @@ export class MeetingScheduleSender {
         url: meetUrl(run.meetingCode),
         record: run.record,
         joinMode: run.joinMode,
-        ...(run.hosted ? { hosted: run.hosted } : {}),
-        ...(run.allowLookups ? { allowLookups: true } : {})
+        ...(run.hosted ? { hosted: run.hosted } : {})
       },
       { conversationId: run.id, sessionId: SessionId(run.sessionId), repeatable: true }
     )
