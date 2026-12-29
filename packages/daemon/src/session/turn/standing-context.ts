@@ -93,7 +93,7 @@ export type StandingContextInput = {
   taskPageMessages?: boolean
   /** Only an Auto conversation's coordinator delegates tasks, so this session is not taught to (auto-session-mode.md §5.1). */
   tasksCoordinatorOnly?: boolean
-  /** This session's OUTWARD id (session-concept.md §1.1), absent on the turn that opens it. */
+  /** This session's OUTWARD id (session-concept.md §1.1). */
   sessionId?: string | null
   /** The session that created this one (send-message-guide.md §9.6): a record only, never a reply address. */
   originSessionId?: string | null
@@ -636,7 +636,7 @@ export function buildStandingContext(input: StandingContextInput): StandingConte
     return { resume, session: [resume, memoryAppend, handbookAppend].filter(Boolean).join('\n\n') }
   }
   const { resume: resumeSystemContext, session: sessionContext } = assemble(agentMeta)
-  // A new session's first turn precedes its own id, which never changes after, so the digest leaves that line out.
+  // The id never changes, and sessions opened before their first prompt named it recorded a digest without that line.
   const stable = input.sessionId ? assemble(buildAgentMeta({ ...input, sessionId: undefined })) : undefined
   return {
     memoryAppend,
