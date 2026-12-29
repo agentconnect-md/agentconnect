@@ -32,7 +32,10 @@ const mocks = vi.hoisted(() => ({
     onTogglePerson(id: string): void
     onToggleAgent(id: string): void
   },
-  stagePendingShare: vi.fn()
+  stagePendingShare: vi.fn(),
+  pgAttach: vi.fn(),
+  pgDiscard: vi.fn(),
+  voice: null as null | { sessionId: string | undefined; openSession(): Promise<string | undefined> }
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -116,8 +119,18 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
     pgSetModel: mocks.pgSetModel,
     pgStageRuntime: mocks.pgStageRuntime,
     pgSetEffort: mocks.pgSetEffort,
-    pgSetPermissionPreset: mocks.pgSetPermissionPreset
+    pgSetPermissionPreset: mocks.pgSetPermissionPreset,
+    pgAttach: mocks.pgAttach,
+    pgDiscard: mocks.pgDiscard
   })
+}))
+// The button's own behavior is its file's; here it is what the page hands it.
+vi.mock('@/components/console/VoiceInputButton', () => ({
+  VoiceInputButton: (props: NonNullable<typeof mocks.voice>) => {
+    mocks.voice = props
+    return null
+  },
+  VoiceFloat: () => null
 }))
 vi.mock('@/components/console/ChatWithPicker', () => ({
   ChatWithPicker: (props: NonNullable<typeof mocks.picker> & { agents: { id: string }[] }) => {
@@ -229,6 +242,10 @@ beforeEach(() => {
   mocks.members = []
   mocks.picker = null
   mocks.stagePendingShare.mockClear()
+  mocks.pgAttach.mockClear()
+  mocks.pgDiscard.mockClear()
+  mocks.openPlayground.mockReset().mockReturnValue('pg_1')
+  mocks.voice = null
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -959,5 +976,104 @@ describe('HomeView people', () => {
       undefined
     )
     expect(mocks.stagePendingShare).toHaveBeenCalledWith('pg_1', [])
+  })
+})
+
+describe('HomeView dictation', () => {
+  const sendText = async (text: string) => {
+    const ta = host.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, text)
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button.sendbtn')!.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  }
+  const openSession = async (): Promise<string | undefined> => {
+    let id: string | undefined
+    await act(async () => void (id = await mocks.voice!.openSession()))
+    return id
+  }
+  const leave = () => act(async () => root.render(<div />))
+
+  it('opens the conversation Send would open when a clip asks for it, and Send reuses it', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [daemon()]
+    await render()
+    expect(mocks.voice!.sessionId).toBeUndefined()
+    expect(mocks.openPlayground).not.toHaveBeenCalled()
+    expect(await openSession()).toBe('pg_1')
+    expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), [], undefined)
+    expect(mocks.voice!.sessionId).toBe('pg_1')
+    expect(await openSession()).toBe('pg_1')
+    expect(mocks.openPlayground).toHaveBeenCalledTimes(1)
+
+    await sendText('hello')
+    expect(mocks.openPlayground).toHaveBeenCalledTimes(1)
+    expect(mocks.pgSend).toHaveBeenCalledWith('pg_1', 'a1', 'hello', undefined, undefined, undefined, undefined, [])
+    await leave()
+    expect(mocks.pgDiscard).not.toHaveBeenCalled()
+  })
+
+  it('discards a conversation it opened when the page is left without sending', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [daemon()]
+    await render()
+    await openSession()
+    await leave()
+    expect(mocks.pgDiscard).toHaveBeenCalledWith('pg_1')
+  })
+
+  it('discards it and opens another when the selection changed before Send', async () => {
+    mocks.agents = [agent(), agent({ id: 'a2', name: 'deploy' })]
+    mocks.daemons = [daemon()]
+    await render()
+    await openSession()
+    mocks.openPlayground.mockReturnValue('pg_2')
+    await act(async () => mocks.picker!.onToggleAgent('a2'))
+    await sendText('hello')
+    expect(mocks.pgDiscard).toHaveBeenCalledWith('pg_1')
+    expect(mocks.openPlayground).toHaveBeenCalledTimes(2)
+    expect(mocks.pgSend.mock.calls[0]![0]).toBe('pg_2')
+  })
+
+  it('attaches the coordinator session the member already has, and leaves it alone', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [daemon({ caps: { features: ['session-mode-auto-v1'] } })]
+    mocks.openCoordinator.mockResolvedValueOnce({ conversationId: 'conv-co', sessionId: 'sess-co' })
+    await render()
+    expect(await openSession()).toBe('sess-co')
+    expect(mocks.pgAttach).toHaveBeenCalledWith('sess-co', 'a1', 'conv-co')
+    expect(mocks.openPlayground).not.toHaveBeenCalled()
+    expect(mocks.voice!.sessionId).toBe('sess-co')
+    await leave()
+    expect(mocks.pgDiscard).not.toHaveBeenCalled()
+  })
+
+  it('reuses the session it opened on a coordinator conversation that had none', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [daemon({ caps: { features: ['session-mode-auto-v1'] } })]
+    await render()
+    expect(await openSession()).toBe('pg_1')
+    expect(mocks.openPlayground).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), undefined, {
+      conversationId: 'conv-co',
+      coordinator: true
+    })
+    await sendText('hello')
+    expect(mocks.openPlayground).toHaveBeenCalledTimes(1)
+    expect(mocks.pgSend).toHaveBeenCalledWith('pg_1', 'a1', 'hello', 'conv-co', undefined, undefined, undefined, [])
+    expect(mocks.pgDiscard).not.toHaveBeenCalled()
+  })
+
+  it('asks the coordinator again for the next clip when it did not open', async () => {
+    mocks.agents = [agent()]
+    mocks.daemons = [daemon({ caps: { features: ['session-mode-auto-v1'] } })]
+    mocks.openCoordinator.mockRejectedValueOnce(new Error('refused'))
+    await render()
+    expect(await openSession()).toBeUndefined()
+    expect(await openSession()).toBe('pg_1')
+    expect(mocks.openCoordinator).toHaveBeenCalledTimes(2)
   })
 })

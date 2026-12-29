@@ -37,6 +37,7 @@ const ERROR_KEY = {
   failed: 'errorFailed',
   limited: 'errorLimited'
 } as const satisfies Record<VoiceError, string>
+const PRESUMED_RELAY = [WEBCHAT_VOICE_FEATURE] as const
 const NOTE_KEY = {
   limit: 'noteLimit',
   behind: 'noteBehind',
@@ -165,6 +166,7 @@ export function VoiceWaveform({
 export function VoiceInputButton({
   voice,
   sessionId,
+  openSession,
   daemonFeatures,
   scope,
   textareaRef,
@@ -173,8 +175,10 @@ export function VoiceInputButton({
   unreachable = false
 }: {
   voice: VoiceInput
-  /** The session whose open webchat socket carries the clips. */
-  sessionId: string
+  /** The session whose open webchat socket carries the clips; none yet in a composer that opens its conversation on send. */
+  sessionId: string | undefined
+  /** Such a composer's way to open that conversation early: asked for when the first clip is cut, and again for each clip until it yields an id. */
+  openSession?: () => Promise<string | undefined>
   /** What the daemon that owns the page's agent registered, or undefined before it is known. */
   daemonFeatures: readonly string[] | undefined
   /** The draft dictated into; when it changes, a recording and anything held for Retry go with the old one. */
@@ -192,7 +196,9 @@ export function VoiceInputButton({
   // The relay is asked only where the deployment offers voice input and the daemon already serves it.
   const offered = featureFlagEnabled('voice-input')
   const served = offered && daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
-  const relayFeatures = served ? getPgRelayFeatures(sessionId) : undefined
+  // Before its conversation is open such a composer cannot ask the relay, which then answers the first clip itself.
+  const known = served && sessionId ? getPgRelayFeatures(sessionId) : undefined
+  const relayFeatures = known ?? (served && openSession ? PRESUMED_RELAY : undefined)
   // Read after mount: the server render has no microphone to ask about.
   const [canRecord, setCanRecord] = useState(false)
   useEffect(() => setCanRecord(browserCanRecord(globalThis)), [])
@@ -209,14 +215,17 @@ export function VoiceInputButton({
       relayFeatures,
       canRecord,
       providerKeys,
-      markedUnavailable: refused === sessionId || voiceMarkedUnavailable(sessionId)
+      markedUnavailable: sessionId !== undefined && (refused === sessionId || voiceMarkedUnavailable(sessionId))
     })
 
   // The last insert until the page has put the caret after it: a background page runs no animation frame, and the next phrase must still follow this one.
   const placing = useRef<{ before: string; value: string; caret: number } | null>(null)
   useEffect(() => {
     voice.bind({
-      transcribe: (clip, signal) => pgTranscribe(sessionId, clip, signal),
+      transcribe: async (clip, signal) => {
+        const id = sessionId ?? (await openSession?.())
+        return id ? pgTranscribe(id, clip, signal) : { ok: false, reason: 'failed' }
+      },
       insert: (text) => {
         const box = textareaRef.current
         const shown = box?.value ?? ''
@@ -238,6 +247,7 @@ export function VoiceInputButton({
         })
       },
       onUnavailable: () => {
+        if (!sessionId) return
         markVoiceUnavailable(sessionId)
         setRefused(sessionId)
       }
