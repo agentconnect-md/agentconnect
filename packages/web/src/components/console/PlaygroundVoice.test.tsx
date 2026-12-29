@@ -242,6 +242,22 @@ describe('voice during socket replacement', () => {
     expect(await result).toEqual({ ok: true, text: 'fresh' })
   })
 
+  it('keeps a clip already on the wire waiting for its answer when its audio is discarded', async () => {
+    const s = await openConversation()
+    const given = new AbortController()
+    const result = pg.pgTranscribe('s1', CLIP, given.signal)
+    await act(async () => {})
+    expect(clips(s)).toHaveLength(1)
+    let settled = false
+    void result.then(() => (settled = true))
+    given.abort()
+    await act(async () => {})
+    // The relay and the daemon are still busy with it, so the next clip must not start yet.
+    expect(settled).toBe(false)
+    await answer(s, clips(s)[0]!.callId, { ok: true, text: 'late' })
+    expect(await result).toEqual({ ok: true, text: 'late' })
+  })
+
   it('never sends a timed-out clip after reconnect', async () => {
     const current = await reconnect()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -266,6 +282,7 @@ describe('voice during socket replacement', () => {
       }
     }
     const voice = new VoiceInput({
+      flight: { current: Promise.resolve() },
       getStream: async () => ({ getTracks: () => [] }),
       recorder: () => recorder,
       meter: () => ({

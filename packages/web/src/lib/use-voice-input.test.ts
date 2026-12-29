@@ -48,7 +48,9 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-function setup(options: { seen?: boolean; answer?: VoiceOutcome; stream?: () => Promise<never> } = {}) {
+function setup(
+  options: { seen?: boolean; answer?: VoiceOutcome; stream?: () => Promise<never>; flight?: VoiceEnv['flight'] } = {}
+) {
   const recorders: FakeRecorder[] = []
   const track = { stop: vi.fn() }
   const meterClose = vi.fn()
@@ -59,6 +61,7 @@ function setup(options: { seen?: boolean; answer?: VoiceOutcome; stream?: () => 
     hidden: undefined as (() => void) | undefined
   }
   const env: VoiceEnv = {
+    flight: options.flight ?? { current: Promise.resolve() },
     getStream: options.stream ?? (async () => ({ getTracks: () => [track] })),
     recorder: () => {
       const recorder = new FakeRecorder(recorders.length + 1)
@@ -299,6 +302,7 @@ describe('ending a recording', () => {
     const t = setup()
     await t.begin()
     expect(t.state.hidden).toBeUndefined()
+    t.state.isHidden = true
     await t.speak(1_000)
     expect(t.voice.getSnapshot().state).toBe('recording')
     expect(t.track.stop).not.toHaveBeenCalled()
@@ -307,6 +311,7 @@ describe('ending a recording', () => {
   it('cuts at the time limit alone and sends every segment while a background page slows its timer', async () => {
     const t = setup()
     await t.begin()
+    t.state.isHidden = true
     // One reading a second, each of them quiet: no pause can be found, and silence cannot be told from speech.
     for (let second = 0; second < 14; second++) {
       vi.setSystemTime(Date.now() + 1_000 - 20)
@@ -318,6 +323,18 @@ describe('ending a recording', () => {
     expect(t.recorders).toHaveLength(2)
     expect(t.calls).toHaveLength(1)
     expect(t.voice.getSnapshot().state).toBe('recording')
+  })
+
+  it('sends no silence for a reading that comes late on a visible page', async () => {
+    const t = setup()
+    await t.begin()
+    // A busy page: one reading 300 ms late, and nothing said before or after it.
+    await t.quiet(500)
+    vi.setSystemTime(Date.now() + 300 - 20)
+    await t.quiet(20)
+    await t.quiet(VOICE_SEGMENT_MIN_MS)
+    expect(t.recorders.length).toBeGreaterThan(1)
+    expect(t.calls).toHaveLength(0)
   })
 
   it('goes on in a new segment when a paused page comes back', async () => {
@@ -355,6 +372,17 @@ describe('ending a recording', () => {
     t.voice.stop()
     await flush()
     expect(t.calls).toHaveLength(1)
+  })
+
+  it('keeps why the recording ended when a part of it is then left out', async () => {
+    const t = setup({ answer: { ok: true, text: 'kept' } })
+    await t.begin()
+    await t.speak(1_000)
+    t.recorders[0]!.feed(new Uint8Array(WEBCHAT_VOICE_MAX_BYTES + 1))
+    vi.setSystemTime(Date.now() + VOICE_RECORDING_MAX_MS)
+    await t.quiet(20)
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', note: 'limit' })
   })
 
   it('ends at the limit when a paused page comes back after it', async () => {
@@ -560,6 +588,45 @@ describe('before a recording', () => {
     await t.begin()
     expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', error, retry: false })
     expect(t.meterClose).toHaveBeenCalled()
+  })
+})
+
+describe('one call at a time on a page', () => {
+  it("holds a second composer's clip until the first composer's call is answered", async () => {
+    const flight = { current: Promise.resolve() as Promise<unknown> }
+    const first = setup({ flight })
+    await first.begin()
+    await first.speak(1_000)
+    first.voice.stop()
+    await flush()
+    expect(first.calls).toHaveLength(1)
+    // The second composer's recording ends the first as Stop does; its own clip waits behind the call in flight.
+    const second = setup({ flight })
+    await second.begin()
+    await second.speak(1_000)
+    second.voice.stop()
+    await flush()
+    expect(second.calls).toHaveLength(0)
+    first.calls[0]!.answer({ ok: true, text: 'one' })
+    await flush()
+    expect(second.calls).toHaveLength(1)
+  })
+})
+
+describe('a microphone the page cannot use', () => {
+  it('releases the stream when the meter refuses it', async () => {
+    const t = setup()
+    t.env.meter = () => ({
+      attach: () => {
+        throw new DOMException('sample rate', 'NotSupportedError')
+      },
+      level: () => 0,
+      close: t.meterClose
+    })
+    await t.begin()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', error: 'no-microphone' })
+    expect(t.track.stop).toHaveBeenCalled()
+    expect(t.recorders).toHaveLength(0)
   })
 })
 

@@ -46,6 +46,7 @@ const noticeSeen = { value: true }
 // What the recorder asked to be told when the page hides.
 const page = { hide: (): void => undefined }
 const env: VoiceEnv = {
+  flight: { current: Promise.resolve() },
   getStream: async () => ({ getTracks: () => [track] }),
   recorder: () => new FakeRecorder(),
   // Always above the threshold, so the segment in progress holds speech.
@@ -88,7 +89,7 @@ async function render(scope = 'draft-1') {
   await act(async () =>
     root.render(
       <>
-        <VoiceInputMessage voice={voice} />
+        <VoiceInputMessage voice={voice} textareaRef={boxRef} />
         <VoiceWaveform voice={voice} textareaRef={boxRef} />
         <VoiceInputButton
           voice={voice}
@@ -258,6 +259,32 @@ describe('a recording', () => {
     expect(document.activeElement).toBe(box)
     expect(button()?.getAttribute('aria-pressed')).toBe('false')
     expect(track.stop).toHaveBeenCalled()
+  })
+
+  it('leaves an input method its Escape, and marks its own handled', async () => {
+    let answer!: (outcome: VoiceOutcome) => void
+    await dictate(new Promise((resolve) => (answer = resolve)))
+    expect(button()?.getAttribute('data-voice-input')).toBe('finishing')
+    // The candidate window closes on this one; the phrases on their way are not ours to drop.
+    await act(
+      async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true }))
+    )
+    expect(button()?.getAttribute('data-voice-input')).toBe('finishing')
+    const press = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    await act(async () => void document.dispatchEvent(press))
+    expect(button()?.getAttribute('data-voice-input')).toBe('idle')
+    expect(press.defaultPrevented).toBe(true)
+    await act(async () => answer({ ok: true, text: 'late' }))
+    await settle()
+  })
+
+  it('gives the draft focus when the notice is answered', async () => {
+    noticeSeen.value = false
+    await render()
+    await act(async () => button()!.click())
+    byText('Cancel')!.focus()
+    await act(async () => byText('Cancel')!.click())
+    expect(document.activeElement).toBe(box)
   })
 
   it('discards what is not text yet on Escape', async () => {

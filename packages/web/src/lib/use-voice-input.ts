@@ -20,7 +20,7 @@ export const VOICE_QUEUE_MAX = 8
 // The waveform's RMS at and above which the speaker is speaking; the measured runs used this value (§10.5).
 export const VOICE_LEVEL_THRESHOLD = 0.01
 const TICK_MS = 20
-// A tick this late means a background page's slowed timer: the level was not read often enough to find a pause.
+// A tick this late on a hidden page means its slowed timer: the level was not read often enough to find a pause.
 export const VOICE_SLOW_TICK_MS = 250
 // A tick this late means the page was paused, by a closed lid or a locked screen, and has come back.
 export const VOICE_STALL_MS = 3_000
@@ -80,6 +80,8 @@ export interface VoiceEnv {
   onHidden(listener: () => void): () => void
   noticeSeen(): boolean
   markNoticeSeen(): void
+  /** The one call at the provider, shared by every recorder of the page: the relay and the daemon take one at a time, so a second composer's clip waits its turn, and so does the next clip after a discarded one. */
+  flight: { current: Promise<unknown> }
 }
 /** What a composer gives the recorder: where a clip goes and where its text lands. */
 export interface VoiceBinding {
@@ -147,6 +149,7 @@ function browserMeter(): VoiceMeter {
 }
 
 const browserEnv: VoiceEnv = {
+  flight: { current: Promise.resolve() },
   getStream: () =>
     navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
@@ -198,8 +201,6 @@ export class VoiceInput {
   private live: Live | undefined
   private queue: Array<Promise<Blob>> = []
   private sending = false
-  // The one call at the provider; the next waits for it even after its audio was discarded.
-  private flight: Promise<unknown> = Promise.resolve()
   // Raised whenever held audio is dropped, so an answer that comes later is ignored.
   private generation = 0
   // Aborted with each raise of the generation, so a clip still waiting for its socket is never sent.
@@ -308,7 +309,6 @@ export class VoiceInput {
           return
         }
         this.stopWatching()
-        meter.attach(stream)
         const now = Date.now()
         this.live = {
           stream,
@@ -318,7 +318,9 @@ export class VoiceInput {
           lastTick: now,
           peak: 0
         }
+        // Held as the live recording first, so a meter or a recorder that refuses the stream still has its tracks stopped.
         try {
+          meter.attach(stream)
           this.openSegment()
         } catch {
           this.release()
@@ -380,7 +382,7 @@ export class VoiceInput {
     const segment = this.live?.segment
     if (!this.live || !segment) return
     // Whatever closes it, a segment with a stretch nobody read the level in is not known to be silence.
-    if (this.unheard(this.live, segment, Date.now()) >= VOICE_SLOW_TICK_MS) segment.spoke = true
+    if (this.blind(this.unheard(this.live, segment, Date.now()))) segment.spoke = true
     this.live.segment = undefined
     // A recorder that already stopped refuses a second stop and sends no second event; one that refuses this stop sends none either.
     if (!segment.ended) {
@@ -414,6 +416,11 @@ export class VoiceInput {
     return now - Math.max(live.lastTick, segment.startedAt)
   }
 
+  /** Whether a stretch that long without a reading is one the level cannot speak for: a pause of the page, or a hidden page's slowed timer; a busy visible page reads late and is neither. */
+  private blind(late: number): boolean {
+    return late >= VOICE_STALL_MS || (late >= VOICE_SLOW_TICK_MS && this.env.hidden())
+  }
+
   private tick(): void {
     const live = this.live
     const segment = live?.segment
@@ -425,7 +432,7 @@ export class VoiceInput {
     const level = live.meter.level()
     live.peak = Math.max(live.peak, level)
     // A background page reads the level too rarely to trust it: the segment is sent as speech and ends at the time limit alone.
-    const slow = late >= VOICE_SLOW_TICK_MS
+    const slow = this.blind(late)
     if (slow || level >= VOICE_LEVEL_THRESHOLD) {
       segment.spoke = true
       segment.lastLoud = now
@@ -506,13 +513,15 @@ export class VoiceInput {
         // A page the browser suspended can hand over one chunk far past its timeslice; the relay would refuse it.
         if (blob.size > WEBCHAT_VOICE_MAX_BYTES) {
           this.shift()
-          this.set({ note: 'too-long' })
+          // Why the recording ended is kept: this one only says that a part is missing.
+          this.set({ note: this.snapshot.note ?? 'too-long' })
           continue
         }
         const clip = await clipOf(blob)
         if (generation !== this.generation) continue
-        const call = this.flight.then(() => this.binding?.transcribe(clip, signal) ?? FAILED)
-        this.flight = call.catch(() => undefined)
+        const { flight } = this.env
+        const call = flight.current.then(() => this.binding?.transcribe(clip, signal) ?? FAILED)
+        flight.current = call.catch(() => undefined)
         const outcome = await call.catch(() => FAILED)
         if (generation !== this.generation) continue
         if (!outcome.ok) return this.fail(outcome.reason)

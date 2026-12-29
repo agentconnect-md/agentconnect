@@ -1,6 +1,6 @@
 'use client'
 
-// The composer's microphone: one toggle that dictates into the draft, and the line that says what a recording did (webchat-voice-input.md §1, §6).
+// The composer's microphone: one toggle that dictates into the draft, and the capsule above the composer that shows a recording and says what it did (webchat-voice-input.md §1, §6).
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslations } from 'next-intl'
@@ -9,6 +9,7 @@ import { Button, Icon } from '@/components/ui'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { fetchProviderKeys } from '@/lib/api'
 import { featureFlagEnabled } from '@/lib/feature-flags'
+import { isImeKey } from '@/lib/ime'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useVoiceSnapshot, voiceBar, type VoiceError, type VoiceInput, type VoiceNote } from '@/lib/use-voice-input'
@@ -219,9 +220,12 @@ export function VoiceInputButton({
   const open = snapshot.state === 'requesting' || snapshot.state === 'recording' || snapshot.state === 'finishing'
   useEffect(() => {
     if (!open) return
-    // After the pickers and dialogs, which take their own Escape and mark it handled.
+    // After the pickers and dialogs, which take their own Escape and mark it handled; an input method's Escape closes its candidates and is not ours.
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !event.defaultPrevented) voice.cancel()
+      if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return
+      // Marked handled in turn, so a drawer around the composer does not close on the same press.
+      event.preventDefault()
+      voice.cancel()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -257,8 +261,19 @@ export function VoiceInputButton({
 const NOTE_MS = 8000
 
 /** The waveform's capsule between recordings: the notice before a first one, a failure with its Retry, and why a recording ended by itself. */
-export function VoiceInputMessage({ voice }: { voice: VoiceInput }) {
+export function VoiceInputMessage({
+  voice,
+  textareaRef
+}: {
+  voice: VoiceInput
+  textareaRef: RefObject<HTMLTextAreaElement | null>
+}) {
   const t = useTranslations('Sessions.voice')
+  // The capsule leaves with the press that answers it; focus goes to the draft and not to the page.
+  const answer = (act: () => void) => () => {
+    act()
+    textareaRef.current?.focus()
+  }
   const snapshot = useVoiceSnapshot(voice)
   const open = snapshot.state === 'requesting' || snapshot.state === 'recording' || snapshot.state === 'finishing'
   // A note is read once: it leaves after a while, or as soon as the user types anywhere.
@@ -288,7 +303,7 @@ export function VoiceInputMessage({ voice }: { voice: VoiceInput }) {
     <div data-voice-message="">
       {/* Always mounted, so a message that appears is announced. */}
       <span role="status" aria-live="polite" className="sr-only">
-        {text}
+        {open ? '' : text}
       </span>
       {text && !open ? (
         <div className="absolute bottom-full left-1/2 z-10 mb-2 flex min-h-7 w-max max-w-full -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)">
@@ -302,15 +317,15 @@ export function VoiceInputMessage({ voice }: { voice: VoiceInput }) {
           </span>
           {snapshot.confirming ? (
             <>
-              <Button size="xs" onClick={() => voice.confirm()}>
+              <Button size="xs" onClick={answer(() => voice.confirm())}>
                 {t('noticeStart')}
               </Button>
-              <Button size="xs" variant="ghost" onClick={() => voice.dismiss()}>
+              <Button size="xs" variant="ghost" onClick={answer(() => voice.dismiss())}>
                 {t('noticeCancel')}
               </Button>
             </>
           ) : snapshot.retry ? (
-            <Button size="xs" variant="secondary" onClick={() => voice.retry()}>
+            <Button size="xs" variant="secondary" onClick={answer(() => voice.retry())}>
               {t('retry')}
             </Button>
           ) : null}

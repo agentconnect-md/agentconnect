@@ -951,7 +951,7 @@ export function ThreadComposer({
             {attachError}
           </div>
         ) : null}
-        <VoiceInputMessage voice={recorder} />
+        <VoiceInputMessage voice={recorder} textareaRef={boxRef} />
         {/* The conversation composer's toolbar: attach and the runtime on the left, stop or send at the right. */}
         <div className="flex min-h-[39px] items-center gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
           {attach ? (

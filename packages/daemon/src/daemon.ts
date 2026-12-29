@@ -8490,12 +8490,12 @@ export class Daemon {
     return runtimeId === 'codex-acp' || isCodexRuntimeDef(runtime) ? 'codex' : 'other'
   }
 
-  /** azure-devops-integration.md §6.1, §11.9: the provider and its hooks, advertised together exactly while the credential proxy carries them. */
   /** The relay capabilities a running facet holds: Azure DevOps service hooks go only to a daemon advertising both strings (§11.9), a `transcribe` op only where voice input is on. */
   private relayFacetCapabilities(): string[] {
     return [...this.azureDevOpsFeatures(), ...(this.webchatVoice ? [RD_WEBCHAT_VOICE_V1] : [])]
   }
 
+  /** azure-devops-integration.md §6.1, §11.9: the provider and its hooks, advertised together exactly while the credential proxy carries them. */
   private azureDevOpsFeatures(): string[] {
     return this.credentialProxy ? [AZURE_DEVOPS_V1_FEATURE, AZURE_DEVOPS_HOOKS_V1_FEATURE] : []
   }

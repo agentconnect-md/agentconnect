@@ -4867,7 +4867,7 @@ export default function SessionDetailView() {
                   loadEarlier={loadEarlierConversation}
                   loadedRows={visibleMsgs?.length ?? 0}
                 />
-                <VoiceInputMessage voice={voice} />
+                <VoiceInputMessage voice={voice} textareaRef={composerBoxRef} />
                 <div className="relative flex items-end gap-[6px] pr-[9px] pb-[9px] pl-[10px]">
                   {attachmentsEnabled && (
                     <div className="flex-none self-start">

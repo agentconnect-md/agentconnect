@@ -2840,13 +2840,16 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       }
       const timer = setTimeout(() => settle({ ok: false, reason: 'failed' }), VOICE_CALL_TIMEOUT_MS)
       voiceCalls.current.set(callId, { conn, settle })
-      signal?.addEventListener('abort', () => settle({ ok: false, reason: 'failed' }), { once: true })
+      // A clip already on the wire keeps its turn until its answer: ending it here would let the next clip reach a relay and a daemon still busy with this one.
+      let sent = false
+      signal?.addEventListener('abort', () => !sent && settle({ ok: false, reason: 'failed' }), { once: true })
       conn.ready
         .then((ws) => {
           // A call that ended while the socket was still coming up, by the backstop or because its audio was discarded, sends nothing.
           if (!voiceCalls.current.has(callId)) return
           if (ws.readyState !== WebSocket.OPEN) throw new Error('webchat connection closed')
           ws.send(JSON.stringify({ type: 'transcribe', callId, audio: clip }))
+          sent = true
         })
         .catch(() => settle({ ok: false, reason: 'failed' }))
     })

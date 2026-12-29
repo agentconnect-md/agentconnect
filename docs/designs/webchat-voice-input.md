@@ -51,7 +51,7 @@ What the user sees:
 5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
    had been clicked, and the composer says that it stopped at the limit. The user can record
    again.
-6. A failure is said in the composer's own inline message area, never in a browser dialog:
+6. A failure is said in the capsule above the composer (§6.4), never in a browser dialog:
    microphone permission denied, no microphone, transcription unavailable for the
    organization, or a failed transcription. A failed transcription stops the recording and
    offers **Retry** for the phrases not yet transcribed, which are still held in memory;
@@ -240,7 +240,8 @@ second op while one waits is answered `failed` by the relay without forwarding i
 The console's own drop of an unknown `callId` (§6.3) is a second check, not the
 confinement.
 
-An empty `text` is a successful answer for silence; the composer says nothing was heard. A
+An empty `text` is a successful answer for silence; the composer inserts nothing and says
+nothing. A
 provider's rate limit or exhausted quota is `failed` too; Retry then fails again, which is
 acceptable for a button the user presses by hand.
 
@@ -682,10 +683,12 @@ the segments behind it; the gap falls after the last phrase inserted.
 user switches to another tab, and it goes on by itself when a paused page comes back; the
 product owner decided both on 2026-12-29, replacing a rule that ended the recording as
 soon as the page was hidden. The recorder tells the two apart by how late its own 20 ms
-reading comes, which needs no browser-specific event:
+reading comes, and by whether the page is hidden:
 
-- A reading `VOICE_SLOW_TICK_MS` (250 ms) late or more is a background page's slowed
-  timer. The level is then read too rarely to find a pause or to tell silence from speech,
+- A reading `VOICE_SLOW_TICK_MS` (250 ms) late or more on a hidden page is its slowed
+  timer. A visible page that is busy, rendering a long answer for one, reads late too and
+  is not treated so: its silence stays unsent. The level is then read too rarely to find
+  a pause or to tell silence from speech,
   so the segment in progress ends at `VOICE_SEGMENT_MAX_MS` alone and is sent whatever its
   level was. Text comes back about every fifteen seconds until the page is in front again.
   A user who is silent behind another tab spends transcription on silence, bounded by the
@@ -714,6 +717,11 @@ tabs while the browser's permission prompt is open gets no recording behind the 
 microphone that arrives then is released at once. The composer says that the recording
 did not start because the page was hidden.
 
+**A microphone the page cannot use.** A stream the level meter or the first recorder
+refuses, as a browser may for a device whose sample rate it will not mix, ends the attempt
+with the no-microphone message and with its tracks stopped: the stream is held as the
+live recording before either is tried, so every way out releases it.
+
 **A microphone that goes away.** A headset unplugged or a device revoked ends the tracks,
 and the browser then stops the recorder by itself, with its last data and one stop event.
 Each recorder's stop is therefore handled from the moment the recorder is made. A stop
@@ -731,7 +739,11 @@ leaves a segment whose file never arrives.
 
 **Queue.** Segments are sent in the order they were cut, one at a time, each through
 `pgTranscribe` (§6.3). That is also what the relay and the daemon allow: one waiting
-`callId` per connection and one call in flight per user (§4.2, §5). When more than
+`callId` per connection and one call in flight per user (§4.2, §5). The one call is the
+page's and not a composer's: a recording started in a thread's composer ends the
+conversation composer's as Stop does, and its own first clip waits behind whatever of
+that queue is still at the provider, where it would otherwise be refused as busy. When
+more than
 `VOICE_QUEUE_MAX`, eight, segments wait unsent, transcription is not keeping up; the
 recording stops as if Stop had been clicked, so what is queued still becomes text, and the
 composer says so.
@@ -747,6 +759,10 @@ become text yet.
   and no text appears after the cancel. The daemon still finishes or times out that call,
   so a recording started straight after holds its first segment until that answer or its
   timeout has passed.
+- An `Esc` that belongs to an input method, which uses it to close its candidates, is left
+  to it: a person correcting earlier text while the last phrases arrive loses nothing. The
+  recorder marks its own `Esc` handled, so a drawer around the composer does not close on
+  the same press.
 - Phrases already inserted stay in both cases. Once inserted they are ordinary draft text,
   which the user may have edited since, and removing them would destroy those edits. `Esc`
   stops the listening; it does not undo. The composer's own undo removes inserted text.
@@ -801,7 +817,9 @@ it was made on: a connection that closes fails its own calls and no later connec
 audio (`Esc`, a new recording, a sent draft, a change of conversation). A call that has
 ended, by the signal or by the limit, while its socket was still coming up sends nothing
 when the socket is ready: audio the user discarded does not leave the page afterwards. A
-clip already on the wire cannot be recalled, and its answer is dropped.
+clip already on the wire cannot be recalled: it keeps its turn until its answer or the
+limit, so the next clip does not reach a relay and a daemon still busy with it, and its
+answer is dropped.
 
 The 90-second limit is a backstop. The relay answers every call it took, within 30
 seconds of the daemon's ack and within 80 of
@@ -885,7 +903,10 @@ notice stay until they are answered or a recording starts. A sentence on why a r
 ended leaves after eight seconds or when the user next types, whichever is first, since
 nothing is asked of them. Each is announced through a polite live region that is always
 mounted, so the capsule's own text is hidden from a screen reader and its buttons are not.
-A message waits while the waveform is shown.
+A message waits while the waveform is shown, and so does its announcement, so two regions
+do not speak at once. Pressing a button in the capsule gives the draft focus, since the
+capsule leaves with the press. A sentence that a part of the recording was left out does
+not replace the one on why the recording ended.
 
 ## 7. Limits, cost and privacy
 
@@ -898,7 +919,8 @@ A message waits while the waveform is shown.
   everyone who can send a message charge transcription to that one account.
 - **Cost.** Transcription is billed by the audio minute, so cutting a recording into
   segments changes the number of requests and little of the minutes; silent segments are
-  not sent and cost nothing. What it adds is rounding: the endpoint reported each call in
+  not sent and cost nothing, except behind another tab, where silence cannot be told from
+  speech and is sent (§6.2). What it adds is rounding: the endpoint reported each call in
   whole seconds, rounded up (§10.1), so a segment can add up to a second, which shows most
   when segments are short. In the one dictation measured, 23 segments were billed 114
   seconds for a recording billed 105 whole, nine percent more (§10.6). A console recording
@@ -1115,10 +1137,9 @@ Done when a dictated message of several phrases appears phrase by phrase, and ca
 corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
 the mobile breakpoint.
 
-**Built, and what is left.** Steps 1 to 12 are built. Two things differ from the table.
-`pgTranscribe` takes no conversation id, since it uses the open socket and dials none
-(§6.3). The button reads the daemon's features from its composer and not from an agent id,
-and a message line is a second leaf beside it (§6.3). The deployment switch is built and
+**Built, and what is left.** Steps 1 to 12 are built. One thing differs from the table:
+the button reads the daemon's features from its composer and not from an agent id, and
+the capsule's waveform and messages are leaves beside it (§6.4). The deployment switch is built and
 off by default. The recorder was run in one desktop browser with a tone in place of a
 microphone: it cut at each pause, the clips came back in order as text, and Stop, `Esc`,
 Retry and the limit read as §1 says, in both themes and at the mobile breakpoint. The check
