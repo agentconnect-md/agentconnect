@@ -18,6 +18,7 @@ import { handleEventSession } from '../../src/ws/handlers/index.js'
 import type { DaemonConnection } from '../../src/ws/connection.js'
 import type { DaemonWsDeps } from '../../src/ws/deps.js'
 import type { AnyFrame } from '@agentconnect.md/protocol'
+import type { Prisma } from '../../src/generated/prisma/client.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { InMemorySessionEventSink } from '../../src/events/sink.js'
 import { AgentMutationGate } from '../../src/orchestrator/agentMutationGate.js'
@@ -989,7 +990,7 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     ])
   })
 
-  it('names the member who sent the notetaker from the console, on the row, in the filter and in their own chats', async () => {
+  it('names the member who sent the notetaker from the console, on the row and in the filter', async () => {
     const OTHER = 'user-morgan'
     const [mine, theirs, chat, slack, asked] = ['join-mine', 'join-theirs', 'chat-mine', 'slack-note', 'asked'] as const
     await prisma.user.create({ data: { id: OTHER, email: 'morgan@corp.example.test', displayName: 'Morgan Example' } })
@@ -1059,7 +1060,6 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     expect(await ids(`&triggeredBy=${OTHER}`)).toEqual([theirs])
     // AgentConnect's own option leaves out what its rows no longer show as its.
     expect(await ids('&triggeredBy=meeting')).toEqual([asked, slack])
-    expect(await ids('&platform=webchat&mine=true')).toEqual([mine, chat])
 
     const { triggers } = await read<{ triggers: { value: string; name: string | null; userId?: string }[] }>('/facets')
     expect(triggers.map(({ value, name }) => [value, name]).sort()).toEqual(
@@ -1078,6 +1078,76 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
 
     await prisma.membership.deleteMany({ where: { userId: OTHER } })
     expect(await read(`/${theirs}`)).toMatchObject(morgan)
+  })
+
+  it('leaves every meeting out of My chats, fills the page past them, and keeps the chat that asked for one', async () => {
+    const OTHER = 'user-morgan'
+    await prisma.user.create({ data: { id: OTHER, email: 'morgan@corp.example.test', displayName: 'Morgan Example' } })
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const row = (id: string, minute: number, over: Partial<Prisma.SessionMetaCreateManyInput> = {}) => ({
+      id,
+      agentId: AGENT,
+      orgId: DEFAULT_ORG_ID,
+      platform: 'webchat',
+      channel: id,
+      thread: `webchat:${id}`,
+      triggeredBy: DEFAULT_OWNER_ID,
+      ownerIdentity: `user:${DEFAULT_OWNER_ID}`,
+      visibility: 'private' as const,
+      phase: 'start' as const,
+      startedAt: new Date(`2026-07-05T00:0${minute}:00.000Z`),
+      lastActivityAt: new Date(`2026-07-05T00:0${minute}:00.000Z`),
+      ...over
+    })
+    const shared = { triggeredBy: OTHER, ownerIdentity: `user:${OTHER}`, sharedWith: [DEFAULT_OWNER_ID] }
+    await prisma.sessionMeta.createMany({
+      data: [
+        row('chat', 0),
+        row('shared-chat', 1, shared),
+        row('asking-chat', 2),
+        row('joined', 3, { meeting: true, triggeredBy: 'meeting' }),
+        row('asked', 4, { meeting: true, channel: 'asking-chat', thread: 'call:one', parentSessionId: 'asking-chat' }),
+        row('asked-by-task', 5, { meeting: true, taskParentSessionId: 'asking-chat' }),
+        row('shared-meeting', 6, { ...shared, meeting: true, triggeredBy: 'meeting', parentSessionId: 'their-chat' })
+      ]
+    })
+    running = buildHttpApp(prisma)
+    const read = async <T>(path: string): Promise<T> => {
+      const res = await running!.app.inject({ method: 'GET', url: `${ORG}/sessions${path}` })
+      expect(res.statusCode).toBe(200)
+      return res.json() as T
+    }
+    type Page = {
+      conversations: { sessions: { sessionId: string }[] }[]
+      total: number | null
+      nextCursor: string | null
+    }
+    const ids = (page: Page) => page.conversations.flatMap((c) => c.sessions.map((session) => session.sessionId))
+
+    // As Home asks: the newer meetings take no place on the page and are not counted.
+    const home = '?platform=webchat&mine=true&kind=conversation'
+    const first = await read<Page>(`${home}&limit=2`)
+    expect(ids(first)).toEqual(['asking-chat', 'shared-chat'])
+    expect(first.total).toBe(3)
+    const second = await read<Page>(`${home}&limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`)
+    expect(ids(second)).toEqual(['chat'])
+    expect(second.nextCursor).toBeNull()
+    const flat = await read<{ sessions: { sessionId: string }[] }>(`${home}&view=flat`)
+    expect(flat.sessions.map((session) => session.sessionId)).toEqual(['asking-chat', 'shared-chat', 'chat'])
+    const facets = await read<{ triggers: { value: string }[] }>(`/facets${home}`)
+    expect(facets.triggers.map(({ value }) => value)).toEqual([OTHER])
+
+    // The Sessions list and Home's All tab keep them.
+    expect(ids(await read<Page>('?kind=conversation'))).toEqual([
+      'shared-meeting',
+      'asked-by-task',
+      'asked',
+      'joined',
+      'asking-chat',
+      'shared-chat',
+      'chat'
+    ])
   })
 
   it('404s for an unknown session', async () => {

@@ -793,8 +793,9 @@ editing stay possible throughout, and the send takes the draft as it is when it 
 
 The price is that the last phrase is sent without having been read. The waiting send is
 forgotten, and nothing is sent, when `Esc` discards the pending audio, when a segment
-fails or is refused (the draft stays, with Retry where the audio is held), and when the
-conversation or the thread changes; after `Esc` the next Send or Enter sends the text
+fails or is refused (the draft stays, with Retry where the audio is held), when a segment
+is dropped for its size, so the user reads that a part is missing before a draft without
+it is sent, and when the conversation or the thread changes; after `Esc` the next Send or Enter sends the text
 that is visible at once. Sending immediately and discarding the audio not yet text was
 not chosen: Enter straight after the last word is the common case, and that word's
 segment has not been cut yet. A send that carries its own text and not the draft, a
@@ -932,7 +933,11 @@ level stays in the page.
 holds no line for it. Between recordings the capsule is `VoiceInputMessage`: the notice
 before a first recording with its two buttons, a failure in the error color with Retry
 where the audio is held, or one sentence on why a recording ended by itself. It grows as
-wide as its text up to the composer's width and wraps beyond that. A failure and the
+wide as its text up to the composer's width and wraps beyond that. The notice is the
+exception: its sentence is too long for one line, and in a capsule that wrapped freely
+its second button fell to a row by itself. It is a card 360 px wide, or the composer's
+width where that is narrower, with the sentence above and the two buttons together on
+the right below it, **Cancel** before **Start recording**. A failure and the
 notice stay until they are answered or a recording starts, and a failure also has a
 button that closes it, since one with no Retry could not otherwise be answered; closing
 one that offers Retry lets go of the audio it held. A sentence on why a recording

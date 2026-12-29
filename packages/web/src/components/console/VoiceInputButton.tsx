@@ -370,7 +370,8 @@ export function VoiceInputMessage({
       {text && !open ? (
         <div
           data-voice-capsule=""
-          className="pointer-events-auto flex min-h-7 w-max max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)"
+          // The notice is a sentence too long for one line, so it is a card with its buttons on a row of their own; the rest is a capsule.
+          className={`pointer-events-auto flex max-w-full border border-(--border-default) bg-(--surface-card) px-3 font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm) ${snapshot.confirming ? 'w-[360px] flex-col gap-2 rounded-lg py-[10px]' : 'min-h-7 w-max flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] py-[5px]'}`}
         >
           {snapshot.confirming ? null : (
             <span
@@ -381,14 +382,14 @@ export function VoiceInputMessage({
             {text}
           </span>
           {snapshot.confirming ? (
-            <>
-              <Button size="xs" onClick={answer(() => voice.confirm())}>
-                {t('noticeStart')}
-              </Button>
+            <span className="flex justify-end gap-1">
               <Button size="xs" variant="ghost" onClick={answer(() => voice.dismiss())}>
                 {t('noticeCancel')}
               </Button>
-            </>
+              <Button size="xs" onClick={answer(() => voice.confirm())}>
+                {t('noticeStart')}
+              </Button>
+            </span>
           ) : snapshot.retry ? (
             <Button size="xs" variant="secondary" onClick={answer(() => voice.retry())}>
               {t('retry')}

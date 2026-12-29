@@ -484,6 +484,7 @@ function pageWhereSql(
     : []
   if (startedBy.length || sharedWith.length)
     filters.push(Prisma.sql`(${Prisma.join([...startedBy, ...sharedWith], ' OR ')})`)
+  if (q.withoutMeetings) filters.push(Prisma.sql`NOT ${a}."meeting"`)
   if (q.activityState) filters.push(Prisma.sql`${a}."activityState" = ${q.activityState}::"ActivityState"`)
   const kinds = sessionKindSql(q.kinds, a)
   if (kinds) filters.push(kinds)

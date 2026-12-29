@@ -2888,6 +2888,8 @@ export interface SessionFilterQuery extends SessionQuery {
   triggeredBy?: readonly string[]
   /** Also the rows shared with this member by name (session-visibility.md §3), beside `triggeredBy`'s. */
   orSharedWith?: string
+  /** Leaves out the sessions of a meeting, however it was started (google-meeting-service.md §14). */
+  withoutMeetings?: true
   /** Live wait state (slack-approval-dm.md §7) — the console bell asks for `awaiting_permission`. */
   activityState?: ActivityState
   /** Only rows of these kinds; unset lists every kind. */
