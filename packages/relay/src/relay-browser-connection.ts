@@ -25,6 +25,7 @@ import {
   WEBCHAT_UPLOADS_FEATURE,
   RD_WEBCHAT_ATTACH_V1,
   RD_WEBCHAT_THREAD_SCOPE_V1,
+  RD_WEBCHAT_VOICE_V1,
   type RdChat,
   type RdWebchatPost,
   type RdWebchatImageUpdate,
@@ -32,14 +33,19 @@ import {
   WEBCHAT_IMAGES_FEATURE,
   WEBCHAT_THREADS_FEATURE,
   WEBCHAT_NEW_SESSION_FEATURE,
+  WEBCHAT_VOICE_FEATURE,
   CONTINUATION_THREADS_FEATURE,
   WebchatTimeZone,
+  WebchatVoiceCallId,
   type WebchatPost,
-  type WebchatRemoteMcpEntitlement
+  type WebchatRemoteMcpEntitlement,
+  type WebchatVoiceOutcome,
+  type WebchatVoiceReason
 } from '@agentconnect.md/protocol'
 import type { ServerTransport } from '@agentconnect.md/connection'
 import type { RelayDaemonConnection } from './relay-daemon-connection.js'
 import type { ChatSink } from './webchat-router.js'
+import type { VoiceCallSink, WebchatVoiceCalls } from './webchat-voice.js'
 import type { Logger } from './log.js'
 import {
   deliverWebchatMsg,
@@ -85,6 +91,8 @@ export interface RelayBrowserConnDeps {
   rendezvousDaemonConn?: () => { daemonId: string; conn: RelayDaemonConnection } | undefined
   register: (chatId: string, sink: ChatSink) => void
   unregister: (chatId: string, sink: ChatSink) => void
+  /** The relay's waiting voice calls, shared with the router that places their answers. */
+  voice: WebchatVoiceCalls
   log: Logger
 }
 
@@ -122,6 +130,15 @@ function frameShape(frame: unknown): string {
   const type = typeof m.type === 'string' ? name(m.type) : 'none'
   const keys = Object.keys(m).slice(0, 16).map(name)
   return `type ${type}; fields ${keys.join(',') || 'none'}`
+}
+
+/** The `callId` of a frame that is a voice call, whatever else is wrong with it; undefined when it names no call to answer. */
+function voiceCallIdOf(frame: unknown): string | undefined {
+  if (typeof frame !== 'object' || frame === null) return undefined
+  const m = frame as Record<string, unknown>
+  // The protocol's own check, not a looser one: the answer rides this id as a turn id the browser decodes.
+  const callId = m.type === 'transcribe' ? WebchatVoiceCallId.safeParse(m.callId) : undefined
+  return callId?.success ? callId.data : undefined
 }
 
 /** Parse a browser envelope into a webchat op (+ targeting), or null if unrecognized. */
@@ -296,6 +313,17 @@ export function parseBrowserFrame(
       })
       return parsed.success ? { op: parsed.data } : null
     }
+    case 'transcribe': {
+      // One dictated clip (webchat-voice-input.md §4.1). The user is stamped from the relay's own verdict; the schema bounds the clip.
+      const parsed = RelayWebchatOp.safeParse({
+        op: 'transcribe',
+        callId: m.callId,
+        audio: m.audio,
+        user,
+        ...(userId ? { userId } : {})
+      })
+      return parsed.success ? { op: parsed.data } : null
+    }
     case 'app_close': {
       if (typeof m.appId !== 'string') return null
       if (m.agentId !== undefined && !(typeof m.agentId === 'string' && UUID_RE.test(m.agentId))) return null
@@ -323,7 +351,7 @@ export function parseBrowserFrame(
  */
 export { selectTurnTargets }
 
-export class RelayBrowserConnection implements ChatSink {
+export class RelayBrowserConnection implements ChatSink, VoiceCallSink {
   private closed = false
   private readonly remoteMcp?: Readonly<WebchatRemoteMcpEntitlement>
   private readonly binding: WebchatConversationBinding
@@ -376,6 +404,8 @@ export class RelayBrowserConnection implements ChatSink {
         WEBCHAT_NEW_SESSION_FEATURE,
         CONTINUATION_THREADS_FEATURE,
         WEBCHAT_UPLOADS_FEATURE,
+        // It parses and forwards `transcribe`; whether the daemon serves it is checked on each call.
+        WEBCHAT_VOICE_FEATURE,
         // It forwards `thread` on `attach` and `cancel`, each daemon's own capability deciding the rest.
         RD_WEBCHAT_THREAD_SCOPE_V1
       ],
@@ -418,6 +448,19 @@ export class RelayBrowserConnection implements ChatSink {
     this.send({ type: 'prompt_suggestion', suggestion })
   }
 
+  /** A voice call's answer, the daemon's or the relay's own: to this browser alone, on the `callId` it sent. */
+  onVoiceResult(callId: string, outcome: WebchatVoiceOutcome): void {
+    this.send({
+      type: 'output',
+      output: {
+        conversationId: this.deps.chatId,
+        turnId: callId,
+        index: 0,
+        event: { kind: 'transcribe_result', callId, outcome }
+      }
+    })
+  }
+
   /** A participant's daemon relinked: `rd/chat` it streamed while unlinked is gone, so ask the browser to resume. */
   onDaemonReady(daemonId: string): void {
     const agentIds = [...this.byAgentId.values()].filter((p) => p.daemonId === daemonId).map((p) => p.agentId)
@@ -443,6 +486,12 @@ export class RelayBrowserConnection implements ChatSink {
       this.deps.signedInPerson
     )
     if (!op) {
+      // A voice call that fails the schema is answered under its `callId`: a bare error names no call, and the console would pin it on the running turn.
+      const callId = voiceCallIdOf(parsed)
+      if (callId !== undefined) {
+        this.deps.log.warn(`webchat: refused a voice clip in ${this.deps.chatId} (${frameShape(parsed)})`)
+        return this.onVoiceResult(callId, { ok: false, reason: 'refused' })
+      }
       this.deps.log.warn(`webchat: unrecognized frame in ${this.deps.chatId} (${frameShape(parsed)})`)
       this.send({ type: 'error', message: 'unrecognized frame' })
       return
@@ -453,6 +502,7 @@ export class RelayBrowserConnection implements ChatSink {
   private async sendOp(parsed: ParsedBrowserOp): Promise<void> {
     const op = parsed.op
     if (op.op === 'turn') return this.sendTurn(op, parsed.targets)
+    if (op.op === 'transcribe') return this.sendTranscribe(op)
     if (op.op === 'cancel' && op.agentId === undefined && this.byAgentId.size > 1) {
       // Conversation-wide cancel fans to every participant's daemon.
       const scope = op.thread !== undefined ? { thread: op.thread } : {}
@@ -531,6 +581,31 @@ export class RelayBrowserConnection implements ChatSink {
         .catch((error) => {
           this.deps.log.warn(`relay: webchat context fan-out failed ${deliveryFailureDiagnostic(error)}`)
         })
+    }
+  }
+
+  /** Forward one dictated clip to the primary agent's daemon under an id of the relay's own; every way it cannot be served is answered here (§4.2). */
+  private async sendTranscribe(op: Extract<RelayWebchatOp, { op: 'transcribe' }>): Promise<void> {
+    const refuse = (reason: WebchatVoiceReason): void => this.onVoiceResult(op.callId, { ok: false, reason })
+    const agentId = this.deps.agentId
+    const participant = this.byAgentId.get(agentId)
+    const target = resolveWebchatDaemon(this.deps, participant, agentId)
+    if (!target) return refuse('failed')
+    // An older daemon answers an op it does not know with an error that names no call, so it is not sent one.
+    if (!target.conn.supports(RD_WEBCHAT_VOICE_V1)) return refuse('unavailable')
+    // Bound to its link at the send, not at the ack: an answer can follow the ack closely.
+    const id = this.deps.voice.open(this, op.callId, this.deps.chatId, target.conn)
+    if (id === undefined) return refuse('failed')
+    const rdMsg = webchatRdMsg(this.binding, agentId, participant, { ...op, callId: id })
+    try {
+      const { ack } = await deliverWebchatMsg(this.deps, target, rdMsg, participant, RD_WEBCHAT_VOICE_V1, (conn) =>
+        this.deps.voice.moveTo(id, conn)
+      )
+      if (ack.accepted) this.deps.voice.acked(id)
+      else this.deps.voice.fail(id, ack.reason === 'unsupported' ? 'unavailable' : 'failed')
+    } catch (error) {
+      this.deps.log.warn(`relay: webchat voice delivery failed ${deliveryFailureDiagnostic(error)}`)
+      this.deps.voice.fail(id, 'failed')
     }
   }
 
@@ -654,6 +729,7 @@ export class RelayBrowserConnection implements ChatSink {
       `webchat: browser left conversation ${this.deps.chatId} (close ${code ?? '?'}${reason ? ` ${reason}` : ''})`
     )
     this.deps.unregister(this.deps.chatId, this)
+    this.deps.voice.closeSink(this)
     // Best-effort: tell every participant's daemon that the browser conversation closed.
     for (const p of this.byAgentId.values()) {
       if (!p.daemonId) continue

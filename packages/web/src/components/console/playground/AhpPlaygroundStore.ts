@@ -387,6 +387,8 @@ export class AhpPlaygroundStore {
           connection.warn(error)
         }
       },
+      // Voice input has no AHP counterpart yet (ahp-adoption.md §8, Phase 1).
+      pgTranscribe: async () => ({ ok: false, reason: 'unavailable' }),
       pgAppRpc: async (id, agentId, appId, rpc) => {
         const peer = this.entries.get(id)?.connection.peers.get(agentId)
         if (!peer) return { ok: false, error: 'Reconnect to use this app.' }

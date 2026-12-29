@@ -49,6 +49,7 @@ class FakeServerTransport implements ServerTransport {
     type:
       | 'rd/hello'
       | 'rd/ack'
+      | 'rd/chat'
       | 'rd/route'
       | 'rd/route/report'
       | 'rd/platform/request'
@@ -76,6 +77,7 @@ function build(
     onPlatformRequest?: RelayDaemonConnDeps['onPlatformRequest']
     onWebchatImageUpdate?: RelayDaemonConnDeps['onWebchatImageUpdate']
     onWebchatPromptSuggestion?: RelayDaemonConnDeps['onWebchatPromptSuggestion']
+    onChat?: RelayDaemonConnDeps['onChat']
     bufferedAmount?: () => number
   } = {}
 ) {
@@ -88,7 +90,7 @@ function build(
     verify,
     relayId: () => ('relayId' in opts ? opts.relayId : RELAY_ID),
     clock,
-    onChat: () => {},
+    onChat: opts.onChat ?? (() => {}),
     onWebchatPost: () => {},
     ...(opts.onWebchatImageUpdate ? { onWebchatImageUpdate: opts.onWebchatImageUpdate } : {}),
     ...(opts.onWebchatPromptSuggestion ? { onWebchatPromptSuggestion: opts.onWebchatPromptSuggestion } : {}),
@@ -106,6 +108,20 @@ function build(
 }
 
 describe('RelayDaemonConnection (rd/* accept FSM)', () => {
+  it("hands an rd/chat to the router with the link it came in on, which confines a voice call's answer", async () => {
+    const onChat = vi.fn()
+    const h = build({ onChat })
+    h.transport.feed('rd/hello', { apiKey: 'test-key', daemonId: DAEMON_ID })
+    await vi.waitFor(() => expect(h.conn.state).toBe('READY'))
+    const chat = {
+      chatId: RELAY_ID,
+      seq: 1,
+      event: { kind: 'done', done: { conversationId: RELAY_ID, turnId: RELAY_ID } }
+    }
+    h.transport.feed('rd/chat', chat)
+    await vi.waitFor(() => expect(onChat).toHaveBeenCalledExactlyOnceWith(chat, h.conn))
+  })
+
   it.each([
     { ok: false, reason: 'not authorized' },
     { ok: true, daemonId: OTHER_DAEMON }

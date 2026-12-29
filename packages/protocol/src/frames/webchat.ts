@@ -159,6 +159,45 @@ export const WebchatPromptSuggestion = z.object({
 })
 export type WebchatPromptSuggestion = z.infer<typeof WebchatPromptSuggestion>
 
+// ── Voice input (webchat-voice-input.md) ─────────────────────────────────────
+
+/** Daemon and relay serve the `transcribe` op and its `transcribe_result` event. */
+export const WEBCHAT_VOICE_FEATURE = 'webchat-voice-v1'
+
+/** Decoded-byte cap of one dictated clip: the inline image's budget, so its `rd/msg` frame fits (§4.1). */
+export const WEBCHAT_VOICE_MAX_BYTES = WEBCHAT_IMAGE_MAX_BYTES
+export const WEBCHAT_VOICE_MAX_BASE64_CHARS = Math.ceil(WEBCHAT_VOICE_MAX_BYTES / 3) * 4
+
+/** Bound on one clip's text; the daemon refuses a longer answer rather than fail the relay's decode. */
+export const WEBCHAT_VOICE_TEXT_MAX = 16_000
+
+/** The reasons a failed `transcribe_result` defines; `reason` is an open string and a receiver reads any other as `failed`. */
+export const WEBCHAT_VOICE_REASONS = ['unavailable', 'refused', 'failed', 'limited'] as const
+export type WebchatVoiceReason = (typeof WEBCHAT_VOICE_REASONS)[number]
+
+/** A voice call's id: a UUID, since its answer rides it as a turn id. */
+export const WebchatVoiceCallId = z.string().uuid()
+
+/** One dictated clip. The container list is closed: a peer that does not know one refuses it. */
+export const WebchatVoiceClip = z.object({
+  mimeType: z.enum(['audio/webm', 'audio/ogg', 'audio/mp4']),
+  data: z
+    .string()
+    .min(4)
+    .max(WEBCHAT_VOICE_MAX_BASE64_CHARS)
+    .refine((value) => CANONICAL_BASE64.test(value) && decodedBase64Bytes(value) <= WEBCHAT_VOICE_MAX_BYTES, {
+      message: `webchat voice clip must be canonical base64 encoding at most ${WEBCHAT_VOICE_MAX_BYTES} bytes`
+    })
+})
+export type WebchatVoiceClip = z.infer<typeof WebchatVoiceClip>
+
+/** A clip's answer: its text, or why there is none. */
+export const WebchatVoiceOutcome = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), text: z.string().max(WEBCHAT_VOICE_TEXT_MAX) }),
+  z.object({ ok: z.literal(false), reason: z.string().min(1).max(32) })
+])
+export type WebchatVoiceOutcome = z.infer<typeof WebchatVoiceOutcome>
+
 // The webchat turn verdict — `dispatchWebchatTurn` returns this and the relay path folds
 // it into `rd/ack` (accepted + the turnId that correlates the reply stream; `reason`
 // explains a rejection). Not a wire frame of its own anymore.
@@ -665,6 +704,8 @@ export const WebchatEvent = z.discriminatedUnion('kind', [
     callId: z.string().min(1).max(64),
     outcome: McpAppRpcResult
   }),
+  // One dictated clip's answer (webchat-voice-input.md §4.2); the relay hands it to the asking connection alone, never to the conversation.
+  z.object({ kind: z.literal('transcribe_result'), callId: WebchatVoiceCallId, outcome: WebchatVoiceOutcome }),
   // A shared image, already committed to the transcript; later original changes arrive as `image_update`.
   SharedImage.extend({
     kind: z.literal('image'),

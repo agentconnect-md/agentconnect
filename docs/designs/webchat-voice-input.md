@@ -1,7 +1,10 @@
 # Voice Input in Webchat
 
-**Status:** Draft — not implemented. The design is agreed. §8 is the implementation plan;
-§9 records the decisions made and the questions still open.
+**Status:** Phases 1 and 2 are built: the protocol, the relay, the daemon, the session and
+thread composers, and the count of use. A deployment offers voice input with one switch,
+which is off by default (§5), because Safari on iOS has not run the measurement that
+turning it on waits for (§8.3). Phase 3 is not built. §8 is the implementation plan; §9
+records the decisions made and the questions still open.
 
 Let a console user dictate a message instead of typing it. The browser records the speech
 in short segments cut at the speaker's pauses, the agent's daemon transcribes each with the
@@ -31,22 +34,24 @@ What the user sees:
 2. Clicking it asks for microphone permission the first time, then records. Before the first
    recording in a browser, the composer says once that the audio is sent to the
    organization's transcription provider and that AgentConnect does not keep it (§7). The
-   button becomes Stop, with the elapsed time beside it.
+   button stays where it is, lit in the brand color, and a small capsule above the
+   composer shows a waveform of the microphone's level, the elapsed time and Stop, so the
+   speaker sees that they are heard (§6.4). The lit button stops the recording too.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target.
    In the runs made on four desktop browsers and one phone, a phrase's text came 0.5 to 4.1
    seconds after its pause, about a second on average (§10.5). It is phrase by phrase, not
-   word by word. A small mark beside the button shows that a phrase is still being
-   transcribed.
+   word by word.
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
-   the composer focus. `Esc` ends it and discards what has not become text yet; phrases
-   already inserted stay (§6.2). Send and Enter do nothing while a recording is open or its
-   last phrases are still arriving, so a message cannot leave without its ending.
-   **Voice input never sends a message by itself.**
+   the composer focus; the capsule turns gray until they have (§6.4). `Esc` ends it and
+   discards what has not become text yet; phrases already inserted stay (§6.2). Send and
+   Enter do nothing while a recording is open or its last phrases are still arriving, so a
+   message cannot leave without its ending. **Voice input never sends a message by
+   itself.**
 5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
    had been clicked, and the composer says that it stopped at the limit. The user can record
    again.
-6. A failure is said in the composer's own inline message area, never in a browser dialog:
+6. A failure is said in the capsule above the composer (§6.4), never in a browser dialog:
    microphone permission denied, no microphone, transcription unavailable for the
    organization, or a failed transcription. A failed transcription stops the recording and
    offers **Retry** for the phrases not yet transcribed, which are still held in memory;
@@ -71,11 +76,12 @@ What the user sees:
 - **Inline bytes already ride that socket.** A webchat image travels in the `turn` frame as
   base64, at most `WEBCHAT_IMAGE_MAX_BYTES` (160 KiB), under the 256 KiB `MAX_FRAME_BYTES`
   cap that every browser, relay and daemon frame shares.
-- **The daemon already transcribes.** `transcribeChunk` in `daemon/src/meetings/transcription.ts`
-  posts one standalone audio file to `{endpoint}/audio/transcriptions` with the
-  organization's `openai` connection — its key, endpoint and headers — and returns the text
-  ([meeting-notetaker.md](meeting-notetaker.md) §4.3, D3). It accepts Ogg Opus and WebM Opus
-  today.
+- **The daemon already transcribes.** `transcribeChunk`, in `daemon/src/meetings/` before
+  phase 1 moved it (§5), posts one standalone audio file to
+  `{endpoint}/audio/transcriptions` with the organization's `openai` connection — its key,
+  endpoint and headers — and returns the text
+  ([meeting-notetaker.md](meeting-notetaker.md) §4.3, D3). It accepted Ogg Opus and WebM
+  Opus then.
 - **A speech seam is drafted, not built.** [voice-meeting-participation.md](voice-meeting-participation.md)
   §5.1 describes a daemon-side `SpeechToText` with a one-file `transcribe(bytes, mimeType)`
   beside its live stream. No code declares that interface yet;
@@ -234,7 +240,8 @@ second op while one waits is answered `failed` by the relay without forwarding i
 The console's own drop of an unknown `callId` (§6.3) is a second check, not the
 confinement.
 
-An empty `text` is a successful answer for silence; the composer says nothing was heard. A
+An empty `text` is a successful answer for silence; the composer inserts nothing and says
+nothing. A
 provider's rate limit or exhausted quota is `failed` too; Retry then fails again, which is
 acceptable for a button the user presses by hand.
 
@@ -315,21 +322,27 @@ claims it before it handles the frame. That state is the pool's, not the handler
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
 an API key (§7), and such a client never sees the console's gate. So the operation is off
-by default in phase 1: a daemon neither advertises `webchat-voice-v1` nor admits the op
-unless its operator sets `WEBCHAT_VOICE_ENABLED`, which is how a test environment
-exercises it. Phase 2 turns the default on in the release that ships the console and its
-notice (§8.3).
+by default: a daemon neither advertises `webchat-voice-v1` nor admits the op unless its
+operator sets `WEBCHAT_VOICE_ENABLED`.
 
-The variable stays after phase 2 as the operator's off switch: set to `0`, the daemon
-neither advertises the feature nor admits the op. Who the operator is decides who can use
-it. An organization that runs its own daemons can turn voice input off. On a managed pool
-the deployment sets it for every organization at once, so an organization there has no
-switch of its own (§9, D2).
+**A deployment offers voice input with one switch.** The first plan had phase 2 turn the
+daemon's default on. Decided by the product owner on 2026-12-28 instead: the default stays
+off, and the chart's `features.voiceInput` turns on two things together, as
+`features.meetings` does for the notetaker. One is the console flag `voice-input`, without
+which no composer renders the button (§6.1). The other is `WEBCHAT_VOICE_ENABLED` on the
+members of the managed pool, which the chart refuses from `daemonPool.extraEnv` so that the
+switch has one source. A deployment that does not use the chart names the flag in the
+console's `FEATURE_FLAGS` itself. The switch is off by default (§8.3).
 
-Daemons and the console upgrade separately, so "the same release" does not mean the same
-moment. A newer daemon behind an older console admits the op while no console offers the
-button or shows the notice; only a custom client reaches it then, and such a client shows
-its own notice (§7).
+Who runs a daemon decides who can use it. An organization that runs its own daemons gets
+voice input only by setting the variable on them, so for it the feature is opt-in. On a
+managed pool the deployment sets it for every organization at once, so an organization
+there has no switch of its own (§9, D2).
+
+The two halves of the switch do not arrive at the same moment. A daemon with the variable
+behind a console without the flag admits the op while no console offers the button or
+shows the notice; only a custom client reaches it then, and such a client shows its own
+notice (§7).
 
 An organization switch, should one be added later (§9, D2), is read by the daemon at
 admission and answered `unavailable` while it is off; the console's read of the same
@@ -355,17 +368,18 @@ setting would only hide the button.
    whether a credential exists. The Control Plane serves `openai` to the daemon of any
    agent only because it is a Decision provider (`agentProviderKeys`); dictation depends on
    that rule, and D1 (b) would need a scope rule of its own.
-4. **Call `transcribeChunk`** with the clip, the model and an abort signal of the handler's
-   own: `WEBCHAT_VOICE_TIMEOUT_MS`, 25 seconds from admission, covering the credential
-   request of step 3 as well as the provider call. The request carries no prompt (§9, Q6).
+4. **Call `transcribeClip`**, the speech module's call that also returns what was billed,
+   with the clip, the model and an abort signal of the handler's own:
+   `WEBCHAT_VOICE_TIMEOUT_MS`, 25 seconds from admission, covering the credential request
+   of step 3 as well as the provider call. The request carries no prompt (§9, Q6).
    The relay op carries no signal, and
    `transcribeChunk`'s own 60-second limit suits a background meeting chunk, not a person
    waiting at a composer. The conversation's `close` op does not abort the call: the relay
    sends it when any browser leaves the conversation, another person's tab included, and
    names no connection. If the asker is the one who left, the relay drops the answer (§4.2).
-   `transcribeChunk` gains `audio/mp4` and the `.mp4` file name that goes with it; today it
-   names every non-WebM upload `.ogg`, and an OpenAI-compatible endpoint reads the format
-   from the name.
+   The module takes `audio/mp4` and gives it the `.mp4` file name that goes with it; it
+   named every non-WebM upload `.ogg` before, and an OpenAI-compatible endpoint reads the
+   format from the name.
 5. **Answer exactly once.** Nothing awaits the work after the ack, so the handler catches
    everything itself and always emits one `transcribe_result`. `TranscriptionError` kinds
    map onto three of the reasons (`refused` endpoint or key → `unavailable`, `chunk` →
@@ -485,13 +499,18 @@ recording is the console's limit, not the contract's. A client of its own can se
 back to back; 160 KiB of Opus at 6 kbit/s is about three and a half minutes of audio, and
 one call in flight for each user bounds how many run at once, not how many run in an hour.
 So the daemon keeps a budget, and it counts what was used where an owner can see it. Both
-are conditions of phase 2 turning the default on (§8.3, §9 Q4 and Q5).
+are conditions of a deployment turning voice input on (§8.3, §9 Q4 and Q5).
 
 **The unit is the second the provider bills.** A transcription answer reports them
-(§10.1), and `transcribeChunk` returns that figure beside the text. Where an endpoint
-reports none, the daemon counts the clip's bytes at the 16 kbit/s the console records at.
-That undercounts a client that encodes lower; reading the length from the container would
-close it, and is left until an endpoint without the figure is in use.
+(§10.1), and `transcribeClip` returns that figure beside the text. Where an endpoint
+reports none, or reports zero, the daemon counts the clip's bytes at the 16 kbit/s the
+console records at. That undercounts a client that encodes lower; reading the length from
+the container would close it, and is left until an endpoint without the figure is in use.
+A call that times out or faults after it has left is counted at the same estimate, since
+the provider may have served it and a caller could otherwise fail without end. A call the
+provider refused outright is not counted, and neither is one it answered with any other
+error status: a 429 from a provider over its own rate limit served nothing, and counting
+it would spend the user's hour on calls nobody was billed for.
 
 **Two budgets, each over a rolling hour.**
 
@@ -507,7 +526,12 @@ dollar. An operator sets either with `WEBCHAT_VOICE_USER_SECONDS_PER_HOUR` and
 conversation where there is none, as in step 2 of §5. The organization is the one the
 op's agent belongs to, which the daemon already knows for every agent it serves. That is
 the organization whose key is spent; the webchat message itself names an agent and no
-organization.
+organization. An agent whose organization the daemon cannot name shares one bucket with
+every other such agent, so the organization budget always binds. A budget of zero answers
+every call `limited`.
+
+A call with no `userId` has no user to bound it, so each conversation it opens gets a
+user's budget of its own. What bounds such a caller is the organization budget alone.
 
 **Where it is checked.** After the ack and before the credential request. A call from a
 user or an organization that has used its budget is answered `limited` (§4.2) and reaches
@@ -535,12 +559,23 @@ other report a daemon sends about an agent, and takes the organization from its 
 of the agent. A daemon's word for which organization a count belongs to is not taken: a
 self-hosted daemon runs on a machine its organization operates, and one that could name an
 organization could write on another's usage page. Each report carries an id, and the
-Control Plane adds a report once.
+Control Plane adds a report once. It remembers an id for a day, far longer than a daemon
+takes to send one again.
+
+The report is the frame `usage/webchat-voice`, an event with no reply, and the daemon
+sends it only to a Control Plane that advertises `webchat-voice-usage-v1`. What the link
+could not take, the daemon keeps and sends again under the same id. A report that left and
+did not arrive is not sent again, and toward a Control Plane that does not take the frame
+the daemon drops its additions instead of holding them without bound.
 
 The Control Plane keeps the counts as it keeps its other metering by organization and day:
 one row for an organization and a day, with a count of calls and a sum of seconds. The
 existing usage route serves it to the roles that already read usage, and the console's
-usage page shows it beside what is there.
+usage page shows it beside what is there. Every member role reads usage, and the two
+numbers name no agent, session or user, so every reader gets the same ones; someone who is
+not a member gets the route's 404. The numbers cover the whole UTC days of the window and
+do not follow the page's time zone or source filter. The page shows them as minutes and a
+count of clips, and only once something has been dictated.
 
 A report holds an agent, a day and two numbers. It names no conversation and no user, and
 holds no audio and no text, so it is the metadata the Control Plane may keep (§3). A minute
@@ -553,6 +588,8 @@ daemon also counts calls, seconds and outcomes on its own metrics, for the opera
 
 The button renders only when all of these hold:
 
+- the console carries the `voice-input` flag (§5); without it the console asks for neither
+  the relay's features nor the provider keys;
 - the conversation is served by the webchat socket, not over AHP (§2);
 - the owning daemon's registered features include `webchat-voice-v1`, and so do the
   connection's relay features — the same two reads that gate threads;
@@ -564,7 +601,13 @@ The button renders only when all of these hold:
 
 The relay features exist only once the connection is ready, so the button appears with the
 connection. A webchat session page connects when it loads. A page that continues a session
-from another platform connects on the first send, and the button appears then.
+from another platform connects on the first send, and the button appears then. They go
+with the connection too: when its socket closes the features are withdrawn and the button
+leaves until a connection is ready again, since a clip has no socket to travel on. A
+socket that closes late, after another connection has replaced it, withdraws nothing.
+
+An `unavailable` answer is remembered for its conversation as long as the page lives; a
+reload asks the daemon once more.
 
 The last two rules together are how an organization without a credential does not see the
 button. The provider-key list answers before the first click (§9, Q3). The `unavailable`
@@ -617,9 +660,14 @@ the speaker.
   both sides of such a cut came back with words that were never said (§10.5), and at a
   microphone one such cut turned a fall into a rise and another changed a number (§10.6).
   It is the last resort. How to soften it, a cut at the quietest moment near the limit or
-  two segments that overlap, is open and belongs to phase 2.
+  two segments that overlap, is open; phase 2 built neither.
 - A segment in which the level never reached the threshold is silence and is dropped
-  unsent.
+  unsent. Silence is a pause from its first moment, so a recording nobody speaks into is
+  cut every `VOICE_SEGMENT_MIN_MS` and sends nothing.
+- The level is the waveform's RMS over about 20 ms, read every 20 ms, and speech is 0.01
+  and above, the values the measured runs used (§10.5). A browser that gives the page no
+  running audio context has no level to read. Every moment then counts as speech, and
+  segments end at the time limit alone.
 - The recording stops itself at `VOICE_RECORDING_MAX_MS`, five minutes. These numbers are
   constants in the console and are tuned in phase 2; none is part of the wire contract.
 
@@ -629,15 +677,85 @@ screen or a tab left behind, can hand over one chunk far larger than its timesli
 finished segment is measured before it is queued. One over `WEBCHAT_VOICE_MAX_BYTES` is not
 sent, since the relay would refuse it (§4.2). The console drops that segment alone, says
 in the composer that a part of the recording was too long to transcribe, and goes on with
-the segments behind it; the gap falls after the last phrase inserted. To keep this rare, a
-recording ends as if Stop had been clicked when the page is hidden: a hidden page's timers
-and recorder are no longer dependable, and that is where the oversized chunk comes from.
+the segments behind it; the gap falls after the last phrase inserted.
+
+**A page behind another tab, and a page that was paused.** A recording goes on when the
+user switches to another tab, and it goes on by itself when a paused page comes back; the
+product owner decided both on 2026-12-29, replacing a rule that ended the recording as
+soon as the page was hidden. The recorder tells the two apart by how late its own 20 ms
+reading comes, and by whether the page is hidden:
+
+- A reading `VOICE_SLOW_TICK_MS` (250 ms) late or more on a hidden page is its slowed
+  timer. A visible page that is busy, rendering a long answer for one, reads late too and
+  is not treated so: its silence stays unsent. The level is then read too rarely to find
+  a pause or to tell silence from speech,
+  so the segment in progress ends at `VOICE_SEGMENT_MAX_MS` alone and is sent whatever its
+  level was. Text comes back about every fifteen seconds until the page is in front again.
+  A user who is silent behind another tab spends transcription on silence, bounded by the
+  recording's five minutes.
+- A reading `VOICE_STALL_MS` (3 s) late or more is a page that was paused, by a closed lid
+  or a locked screen, and has come back. The segment that spans the pause is cut at once
+  and sent if it fits the budget, the rule above dropping it if it does not, and the
+  recording goes on in a new segment. A page that comes back after the five minutes ends
+  at the limit, and one whose microphone was taken meanwhile ends as below.
+
+The stretch without a reading is counted within the segment and looked at wherever a
+segment closes, not only at the next reading: a paused page that comes back may hand over
+its audio first, and a cut by size or a Stop that runs before the late reading still
+sends the segment. A segment opened by such a cut has missed nothing, so the late reading
+leaves it alone.
+
+How much each browser slows a background page's timer, and whether it keeps giving the
+page audio there, has not been measured: the tabs the test tools open never leave the
+foreground. The rule assumes the worst of both. One person has tried it by hand, on
+2026-12-29 in one desktop browser on a local stack: about thirty seconds spoken behind
+another tab came back as complete text. The other browsers, a phone and a paused page
+have not been tried.
+
+The page is still watched while the microphone is being asked for: a user who switches
+tabs while the browser's permission prompt is open gets no recording behind the tab, and a
+microphone that arrives then is released at once. The composer says that the recording
+did not start because the page was hidden.
+
+**A composer out of reach.** A recording whose composer the page stops drawing, because
+the file viewer took the pane or another dock tab came forward, ends as Stop does. So does
+one the dock's drawer covers on a narrow screen, where the drawer is a dialog over the
+page, and so does one whose composer turns unusable under it. Its capsule and its Stop
+went with the
+composer, and the microphone would otherwise stay open for up to five minutes with
+nothing on screen to say so. This is a composer hidden in the visible tab; a page behind
+another tab goes on recording, as above.
+
+**A microphone the page cannot use.** A stream the level meter or the first recorder
+refuses, as a browser may for a device whose sample rate it will not mix, ends the attempt
+with the no-microphone message and with its tracks stopped: the stream is held as the
+live recording before either is tried, so every way out releases it.
+
+**A microphone that goes away.** A headset unplugged or a device revoked ends the tracks,
+and the browser then stops the recorder by itself, with its last data and one stop event.
+Each recorder's stop is therefore handled from the moment the recorder is made. A stop
+nobody asked for ends the recording as Stop does: what was said is still sent, the
+microphone is released, and the composer says that it was disconnected. Waiting for that
+stop only when a segment is closed would wait for an event that had already come, and
+Send would stay disabled behind a queue that never drains.
+
+**A recorder that cannot be made.** Each segment has its own recorder, so one can fail to
+be made or to start in the middle of a recording. The recording then ends as above: the
+microphone is released, the segments already cut still become text, and the composer says
+the recording stopped. A recorder becomes the segment in progress only once it has
+started, and one that refuses to stop is closed with the audio it has given, so neither
+leaves a segment whose file never arrives.
 
 **Queue.** Segments are sent in the order they were cut, one at a time, each through
 `pgTranscribe` (§6.3). That is also what the relay and the daemon allow: one waiting
-`callId` per connection and one call in flight per user (§4.2, §5). When more than
+`callId` per connection and one call in flight per user (§4.2, §5). The one call is the
+page's and not a composer's: a recording started in a thread's composer ends the
+conversation composer's as Stop does, and its own first clip waits behind whatever of
+that queue is still at the provider, where it would otherwise be refused as busy. When
+more than
 `VOICE_QUEUE_MAX`, eight, segments wait unsent, transcription is not keeping up; the
-recording stops and the composer says so.
+recording stops as if Stop had been clicked, so what is queued still becomes text, and the
+composer says so.
 
 **Ending a recording.** Stop and `Esc` differ in what they do with audio that has not
 become text yet.
@@ -650,6 +768,13 @@ become text yet.
   and no text appears after the cancel. The daemon still finishes or times out that call,
   so a recording started straight after holds its first segment until that answer or its
   timeout has passed.
+- An `Esc` that belongs to an input method, which uses it to close its candidates, is left
+  to it: a person correcting earlier text while the last phrases arrive loses nothing. The
+  recorder marks its own `Esc` handled, so a drawer around the composer does not close on
+  the same press. With two composers on a page, one whose recording was ended by the
+  other's start may still be waiting for its last phrases: `Esc` then goes to the composer
+  that holds the microphone, and the other's phrases go on arriving. A second `Esc`
+  discards those.
 - Phrases already inserted stay in both cases. Once inserted they are ordinary draft text,
   which the user may have edited since, and removing them would destroy those edits. `Esc`
   stops the listening; it does not undo. The composer's own undo removes inserted text.
@@ -679,20 +804,37 @@ conversation or the thread changes, when a new recording starts, and when the co
 unmounts. Otherwise a user who sends the text that did arrive and then presses Retry
 would find the rest of an old dictation in a new draft.
 
-The notice before the first recording (§1) is remembered in the browser's local storage, per
-browser and not per account.
+The notice before the first recording (§1) is shown in the capsule above the composer
+(§6.4) with **Start recording** and **Cancel**; the microphone is asked for only after
+Start. That it was shown is remembered in the browser's local storage, per browser and
+not per account.
+
+One recording runs at a time on a page. Starting one in a second composer ends the first
+as Stop does.
 
 ### 6.3 Sending and inserting
 
-The `PlaygroundData` contract gains `pgTranscribe(id, clip, conversationId?)`, named and
-keyed as its other methods are. Like `pgAppRpc` it resolves to a result the caller can
+The `PlaygroundData` contract gains `pgTranscribe(id, clip)`, named and keyed as its other
+methods are. Like `pgAppRpc` it resolves to a result the caller can
 branch on, `{ ok: true, text }` or `{ ok: false, reason }` with the reasons of §4.2 and
 any other reason read as `failed`, because the button needs the reason: `unavailable`
 hides it and only `failed` offers Retry.
-The webchat adapter uses the conversation's existing socket, mints the `callId`, and
-resolves from the matching `transcribe_result`. A closed socket, and
-`VOICE_CALL_TIMEOUT_MS`, 90 seconds, resolve as `failed`. That limit is a backstop. The
-relay answers every call it took, within 30 seconds of the daemon's ack and within 80 of
+The webchat adapter uses the conversation's open socket and opens none: the button
+exists only where one is ready (§6.1), and a clip is not a reason to dial. It mints the
+`callId` and resolves from the matching `transcribe_result`. A conversation with no ready
+socket, a socket that closes under the call, and
+`VOICE_CALL_TIMEOUT_MS`, 90 seconds, resolve as `failed`. A call belongs to the connection
+it was made on: a connection that closes fails its own calls and no later connection's.
+`pgTranscribe` also takes an abort signal, which the recorder raises whenever it discards
+audio (`Esc`, a new recording, a sent draft, a change of conversation). A call that has
+ended, by the signal or by the limit, while its socket was still coming up sends nothing
+when the socket is ready: audio the user discarded does not leave the page afterwards. A
+clip already on the wire cannot be recalled: it keeps its turn until its answer or the
+limit, so the next clip does not reach a relay and a daemon still busy with it, and its
+answer is dropped.
+
+The 90-second limit is a backstop. The relay answers every call it took, within 30
+seconds of the daemon's ack and within 80 of
 the frame at the very worst (§4.2). The console's limit stays above that so that an answer
 and not the console's guess decides the outcome, and so that the relay has let go of a
 call before the console replaces it; the 30 seconds the console waits for an `app_rpc`
@@ -700,18 +842,33 @@ would fall inside those limits. The AHP adapter resolves as
 `unavailable`.
 
 The answer arrives on a turn id that has no stream cursor. The webchat adapter drops such an
-event unless its kind is on a short allow list of card and RPC events, and
-`transcribe_result` joins that list, admitted only for a `callId` this browser sent. Like
-an RPC result, it is correlated by its own `callId` and needs no ordering.
+event unless its kind is on a short allow list of card and RPC events. A
+`transcribe_result` is taken ahead of that list and of every cursor: it settles the call
+whose `callId` this browser sent and is dropped otherwise, so it can neither open a lane
+nor be held by one. Like an RPC result, it is correlated by its own `callId` and needs no
+ordering.
 
 Each phrase is inserted at the caret through the composer's existing draft setter, with one
-space or newline of separation from what is already there. The button receives the
-composer's textarea ref and draft setter as props: it reads the selection when the answer
-arrives, sets the draft, and puts the caret after the inserted text on the next frame.
-Phrases therefore follow one another as typed text would, and a user who moves the caret
-during a recording gets the next phrase where they put it. The
-draft setter does not open the mention or command picker, so inserted text containing `@` or
-`/` behaves as pasted text does. Draft persistence and history recall see an ordinary draft.
+space of separation from the words beside it where neither side already ends in white
+space. No space is added next to a character of a script written without them, Han, kana,
+Hangul or full-width punctuation, so dictated Chinese reads as typed Chinese does.
+
+The button receives the composer's textarea ref and draft setter as props: it reads the
+selection when the answer arrives, sets the draft, and puts the caret after the inserted
+text on the next frame. Phrases therefore follow one another as typed text would, and a
+user who moves the caret during a recording gets the next phrase where they put it. A
+page behind another tab runs no frame, so the button also remembers where its last insert
+ended until a frame has placed the caret there. The next phrase goes to that place while
+the box still shows that insert, or the text before it, and to the box's own selection
+once the user has edited. The
+draft setter does not open the mention or command picker, so inserted text containing `@`
+or `/` behaves as pasted text does. Draft persistence and history recall see an ordinary
+draft.
+
+The composer owns the recorder, and three leaves read it: the button beside Send, the
+waveform's capsule, and the same capsule between recordings for the notice, a failure
+with its Retry, and why a recording ended by itself. Send reads the same recorder to know
+when to wait.
 
 The feature name and the byte budget are defined again in `packages/web/src/lib/`, beside
 `webchat-image.ts`. The console does not import values from `protocol`.
@@ -729,6 +886,52 @@ State changes — recording, finishing, stopped at the limit, each failure — a
 through a polite live region; inserted phrases are not, since the textarea already holds
 them. All strings are next-intl messages.
 
+**The waveform.** While a recording is open, `VoiceWaveform` is a capsule centered just
+above the composer, the session composer's and a thread's alike. It floats on a layer
+over the end of the transcript and takes no room in the layout, so nothing moves when a
+recording starts or ends: not the transcript, and not the box, its draft or its toolbar.
+The layer sits above whatever is stacked over the box, the queued messages and the
+approval cards, so it covers none of them, and while a capsule shows the jump-to-latest
+button moves up to sit above it. The layer takes no clicks; only the capsule does. Two
+earlier layouts were dropped. A capsule floating over the box's own edge covered the
+cards and the jump-to-latest button. A capsule in a row of its own covered nothing, and
+the transcript jumped by that row each time it came or went. What the floating capsule
+can cover is the bottom edge of the last message while the transcript is at its end: the
+gap there is 30 px, and the capsule is 28 px tall and 36 px on a touch screen. It
+holds a dot, thirty marks, the elapsed time and, while the recording runs, a round Stop
+button at its right end. Stop there does what the toolbar's button does: it ends the
+recording and gives the draft focus. The toolbar's button keeps its place, its name and
+`aria-pressed`, so a person who started with the keyboard stops with the same key and the
+toolbar does not shift. The marks are the level the recorder
+already reads (§6.2), the loudest reading of each 60 ms entering at the right and moving
+left: a gray dot below the speech threshold, a bar in the brand color above it, taller by
+the logarithm of the level, fading towards the left edge. The dot is the brand color and
+pulses while the recording runs. While the microphone is being asked for and while the
+last phrases arrive, the marks are still, the capsule is gray and the time has stopped,
+and in place of Stop it holds a button that discards what is not text yet, as `Esc` does,
+which is the only way to do so on a phone;
+the gray capsule is the one sign that text is still on its way, and there is no separate
+mark for a phrase being transcribed while the recording runs.
+Nothing in it moves for a person who asked for less motion. Its dot, marks and time are
+decoration to a screen reader, which has the live region; its Stop button is not. The
+level stays in the page.
+
+**Messages.** What voice input has to say goes in the same place, and the composer's box
+holds no line for it. Between recordings the capsule is `VoiceInputMessage`: the notice
+before a first recording with its two buttons, a failure in the error color with Retry
+where the audio is held, or one sentence on why a recording ended by itself. It grows as
+wide as its text up to the composer's width and wraps beyond that. A failure and the
+notice stay until they are answered or a recording starts, and a failure also has a
+button that closes it, since one with no Retry could not otherwise be answered; closing
+one that offers Retry lets go of the audio it held. A sentence on why a recording
+ended leaves after eight seconds or when the user next types, whichever is first, since
+nothing is asked of them. Each is announced through a polite live region that is always
+mounted, so the capsule's own text is hidden from a screen reader and its buttons are not.
+A message waits while the waveform is shown, and so does its announcement, so two regions
+do not speak at once. Pressing a button in the capsule gives the draft focus, since the
+capsule leaves with the press. A sentence that a part of the recording was left out does
+not replace the one on why the recording ended.
+
 ## 7. Limits, cost and privacy
 
 - **Who can use it.** Anyone who can already send a message on that webchat connection. The
@@ -740,7 +943,8 @@ them. All strings are next-intl messages.
   everyone who can send a message charge transcription to that one account.
 - **Cost.** Transcription is billed by the audio minute, so cutting a recording into
   segments changes the number of requests and little of the minutes; silent segments are
-  not sent and cost nothing. What it adds is rounding: the endpoint reported each call in
+  not sent and cost nothing, except behind another tab, where silence cannot be told from
+  speech and is sent (§6.2). What it adds is rounding: the endpoint reported each call in
   whole seconds, rounded up (§10.1), so a segment can add up to a second, which shows most
   when segments are short. In the one dictation measured, 23 segments were billed 114
   seconds for a recording billed 105 whole, nine percent more (§10.6). A console recording
@@ -792,7 +996,7 @@ Chrome on Android ran it (§10.5), with a dictation at a microphone (§10.6) and
 (§10.7). By the rules at the end of this section, §4.1 and §6.2 stand and the glossary is
 out. No iOS device was to hand. That does not hold phase 1: it merges with the operation
 off (§5), and the byte budget of §4.1 already holds a recorder at the 51 kbit/s desktop
-Safari produced, by the byte cut of §6.2. It does hold the default of phase 2 (§8.3). The
+Safari produced, by the byte cut of §6.2. It does hold the deployment switch (§8.3). The
 rest of this section is kept as what was asked.
 
 `webchat-voice-v1` fixes the one-frame contract of §4.1 the moment a daemon advertises it,
@@ -862,7 +1066,7 @@ answered: the first release sends no glossary (§9).
 | 1    | `packages/protocol/src/frames/webchat.ts`                                                                                                                             | `WEBCHAT_VOICE_FEATURE`, `WEBCHAT_VOICE_MAX_BYTES`, `WEBCHAT_VOICE_TEXT_MAX`, the bounded audio schema, and the `transcribe_result` member of `WebchatEvent` (§4.2).                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 2    | `packages/protocol/src/frames/relay-daemon.ts`                                                                                                                        | The `transcribe` member of `RelayWebchatOp` (§4.1) and its relay-to-daemon capability constant.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | 3    | `packages/relay/src/relay-browser-connection.ts`, `webchat-daemon-bridge.ts`, `webchat-router.ts`, `relay-daemon-connection.ts`, `relay-daemon-server.ts`, `index.ts` | Parse the browser frame, stamp the user, deliver to the primary agent with the capability argument, list the feature in `ready`, send the op under an id the relay mints, keep the entry of §4.2 for each waiting call, route a `transcribe_result` to that entry's connection only, in the router's `deliver`, with the browser's `callId` put back, and answer the cases of §4.2 itself, a failed delivery, the 30 seconds from the ack and a closed daemon link among them. The last three files widen `onChat` so that `deliver` learns which daemon link a frame came in on, as `onWebchatPost` already does. |
-| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                                                                                       | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4`, names the upload `.mp4`, and returns the seconds the provider billed beside the text. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                                                          |
+| 4    | `packages/daemon/src/meetings/transcription.ts` → `packages/daemon/src/speech/`                                                                                       | Move `transcribeChunk` to the speech module (§5); it accepts `audio/mp4` and names the upload `.mp4`, and `transcribeClip` beside it returns the seconds the provider billed with the text. Its importers follow the move: `daemon.ts`, `meetings/transcript.ts` and the two meeting tests. The meeting chunk type in `protocol` does not widen; only this function's parameter does.                                                                                                                                                                                                                              |
 | 5    | `packages/daemon/src/daemon.ts`, `packages/daemon/src/cp/relay-client.ts`                                                                                             | The `transcribe` case beside `app_rpc` with the ack-first order, guard, timeout and mapping of §5; the budgets of §5.2 and their two variables; `WEBCHAT_VOICE_ENABLED`, read from the daemon's environment once at start; the feature in the registered features and in the relay capabilities.                                                                                                                                                                                                                                                                                                                   |
 | 6    | `docs/designs/decisions.md`, `.oss-scanner/threat_model.md`                                                                                                           | The transcription-credential rule names dictation as its second caller beside meetings. The threat model gains an entry for a browser-reachable path that spends an organization's provider key and sends microphone audio to a third party; it records how the relay confines an answer to the connection that asked (§4.2) and the budgets that bound the spend (§5.2).                                                                                                                                                                                                                                          |
 
@@ -895,8 +1099,8 @@ daemon's hello capabilities gain the new entry. One test sends a
 against the schema the relay enforces and not only against the handler's own types.
 
 Phase 1 merges with the operation off (§5). A released daemon does not advertise the
-capability and refuses the op until phase 2 turns the default on, so no organization's
-credential is reachable through it in the meantime. The daemon tests cover both states of
+capability and refuses the op unless its operator turns it on, so no organization's
+credential is reachable through it otherwise. The daemon tests cover both states of
 the flag.
 
 Done when `pnpm typecheck`, `pnpm lint` and the three packages' tests pass, and a recorded
@@ -911,10 +1115,10 @@ duty claim kept it: §4.2 rests on that staying inside delivery's 25 seconds.
 | ---- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1    | `packages/web/src/lib/webchat-voice.ts` (new)                                                                | The console's copy of the feature name and byte budget, and the availability rule of §6.1.                                                                                                                                                                                                                                                                                                            |
 | 2    | `packages/web/src/lib/use-voice-input.ts` (new)                                                              | The state machine of §6.2: capture, the cut at pauses and at the limits, the ordered queue, Stop and `Esc`, a failed segment, and the track clean-up.                                                                                                                                                                                                                                                 |
-| 3    | `packages/web/src/components/console/playground/contract.ts`                                                 | `pgTranscribe(id, clip, conversationId?)` on `PlaygroundData`.                                                                                                                                                                                                                                                                                                                                        |
+| 3    | `packages/web/src/components/console/playground/contract.ts`                                                 | `pgTranscribe(id, clip)` on `PlaygroundData`.                                                                                                                                                                                                                                                                                                                                                         |
 | 4    | `playground/LegacyPlaygroundProvider.tsx`, under the same directory                                          | The method, its waiting calls by `callId`, the timeout, the `transcribe_result` handler, and that kind on the no-cursor allow list.                                                                                                                                                                                                                                                                   |
 | 5    | `playground/AhpPlaygroundStore.ts`                                                                           | The method, resolving as `unavailable`.                                                                                                                                                                                                                                                                                                                                                               |
-| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the pending mark, the live region, the first-recording notice, the inline error with Retry.                                                                                                                                                                                                                                                                                   |
+| 6    | `packages/web/src/components/console/VoiceInputButton.tsx` (new)                                             | The button, its states, the waveform capsule, the live region, the first-recording notice, the inline error with Retry.                                                                                                                                                                                                                                                                               |
 | 7    | `views/SessionDetailView.tsx` and `dock/ThreadPanel.tsx`, under the same directory                           | Place the button beside Send, pass it the textarea ref and draft setter, in the desktop and the mobile branch alike.                                                                                                                                                                                                                                                                                  |
 | 8    | `packages/web/messages/en.json`, `zh-CN.json`                                                                | The strings of §1, §4.2 and §6.2.                                                                                                                                                                                                                                                                                                                                                                     |
 | 9    | `docs/product-conventions.md`                                                                                | The two conventions of §7.                                                                                                                                                                                                                                                                                                                                                                            |
@@ -928,9 +1132,10 @@ segment dropped, answers inserted in the order the segments were cut, the queue 
 recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring the late
 answer, a failed segment with Retry, Retry withdrawn and its audio released on submit, on
 a change of conversation or thread and on a new recording, a segment over the byte budget
-dropped alone with the queue behind it kept, the recording ended when the page is hidden,
-Send and Enter refused while recording and finishing and allowed again after the queue
-empties, after `Esc` and after a failure, and every exit releasing the tracks. The webchat
+dropped alone with the queue behind it kept, the recording going on behind another tab
+and after a pause, Send and Enter refused while recording and finishing and allowed again
+after the queue empties, after `Esc` and after a failure, and every exit releasing the
+tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule. A `limited` answer stopping the
 recording with no Retry. For the count: a report added once though it is sent twice, two
@@ -938,21 +1143,32 @@ daemons' reports for one organization and day summed, a report for an agent that
 placed on the daemon that sent it refused and counted nowhere, and the route refusing a
 role that does not read usage.
 
-This phase also turns the daemon's default on (§5), in the same release as the console and
-its first-recording notice, and not before Safari on iOS has run the measurement of §8.1
-on the test environment, where the page is a secure context and a phone's own microphone
-can be used. It also waits for the budgets of §5.2, which phase 1 builds, and for the
-count of use, steps 11 and 12, which may land as a pull request of their own ahead of the
-console's. D2 (§9) is answered with the notice alone, so the phase adds no
-organization setting. The release notes say that an organization with an `openai`
-connection gets voice input with this daemon version, where the audio goes, and how an
-operator turns it off, and that on a managed pool each member counts the budgets of §5.2
+This phase also builds the deployment switch of §5: `features.voiceInput` in
+`charts/agentconnect`, the `voice-input` id in `packages/web/src/lib/feature-flags.ts`, and
+the button's read of it. A managed deployment turns the switch on with the console and its
+first-recording notice in place, and not before Safari on iOS has run the measurement of
+§8.1 on the test environment, where the page is a secure context and a phone's own
+microphone can be used. Turning it on also waits for the budgets of §5.2, which phase 1
+builds, and for the count of use, steps 11 and 12, which may land as a pull request of
+their own ahead of the console's. D2 (§9) is answered with the notice alone, so the phase
+adds no organization setting. The notes of the release in which a managed deployment turns
+it on say that an organization with an `openai` connection gets voice input, where the
+audio goes, and that on a managed pool each member counts the budgets of §5.2
 for itself, so the ceiling there is above the stated one; [decisions.md](decisions.md)
 asks that of a change to how the transcription credential is used.
 
 Done when a dictated message of several phrases appears phrase by phrase, and can be
 corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
 the mobile breakpoint.
+
+**Built, and what is left.** Steps 1 to 12 are built. One thing differs from the table:
+the button reads the daemon's features from its composer and not from an agent id, and
+the capsule's waveform and messages are leaves beside it (§6.4). The deployment switch is built and
+off by default. The recorder was run in one desktop browser with a tone in place of a
+microphone: it cut at each pause, the clips came back in order as text, and Stop, `Esc`,
+Retry and the limit read as §1 says, in both themes and at the mobile breakpoint. The check
+above, a person dictating on the test environment in three browsers, has not been run, and
+neither has the measurement on Safari on iOS.
 
 ### 8.4 Phase 3 — Home composer
 
@@ -997,9 +1213,11 @@ to the daemon that enforces it (§5) and a member-readable projection of it, in 
 making voice input something an organization chooses rather than something that arrives
 with an `openai` key.
 
-What the decision costs an organization that does not want voice input once phase 2 ships:
+What the decision costs an organization that does not want voice input where a deployment
+has turned it on (§5):
 
-- An organization that runs its own daemons sets `WEBCHAT_VOICE_ENABLED=0` on them (§5).
+- An organization that runs its own daemons has it only if it set `WEBCHAT_VOICE_ENABLED`
+  on them (§5).
 - An organization on a managed pool has no switch. The variable there belongs to the
   deployment and covers every organization on the pool. Short of asking the deployment's
   operator, its only way to stop voice input is to remove the `openai` connection, which
@@ -1124,20 +1342,20 @@ transcription there uses the organization's own `openai` connection
 reports `configured` per provider and the Meetings card already reads it (§6.1). The list
 route has no role guard; only its writes are owner-only, so every member role can read it.
 
-**Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before the
-default turns on.** Decided by the product owner on 2026-12-28, after a review put the
-exposure plainly: a client of its own is not held to the console's five minutes, and one
-call in flight bounds concurrency, not volume. §5.2 is the design. The daemon holds a
-budget of billed seconds for each user and each organization over a rolling hour and
-answers `limited` beyond it. It counts in memory and for itself, which §5.2 states as the
-ceiling it is; one ledger for a managed pool is not planned. A bound on one call, by
+**Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before a
+deployment turns voice input on.** Decided by the product owner on 2026-12-28, after a
+review put the exposure plainly: a client of its own is not held to the console's five
+minutes, and one call in flight bounds concurrency, not volume. §5.2 is the design. The
+daemon holds a budget of billed seconds for each user and each organization over a rolling
+hour and answers `limited` beyond it. It counts in memory and for itself, which §5.2 states
+as the ceiling it is; one ledger for a managed pool is not planned. A bound on one call, by
 reading a clip's length from its container before the provider is called, is still left
 out: one clip bills a cent or two at most, and the budget catches what adds up.
 
 **Q5. Visible spend — answered: a count for each organization and day.** Decided with Q4.
 The daemon reports calls and billed seconds, with no content and no name of a
 conversation or a user, and the Control Plane keeps them as it keeps its other metering by
-organization and day (§5.2). It is a condition of the default with the budgets (§8.3).
+organization and day (§5.2). It is a condition of the switch with the budgets (§8.3).
 
 **Q6. A glossary in the transcription prompt — answered: none in the first release.**
 Decided by the product owner on 2026-12-28, after the measurement of §10.7. An earlier

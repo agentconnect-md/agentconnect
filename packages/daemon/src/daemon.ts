@@ -155,6 +155,8 @@ import {
   COORDINATOR_FILTER_V1_FEATURE,
   WEBCHAT_THREADS_FEATURE,
   WEBCHAT_NEW_SESSION_FEATURE,
+  WEBCHAT_VOICE_FEATURE,
+  RD_WEBCHAT_VOICE_V1,
   CONTINUATION_THREADS_FEATURE,
   SESSION_THREAD_READS_FEATURE,
   CHAT_ACCESS_V1_FEATURE,
@@ -1550,7 +1552,10 @@ import { MEETING_RECORDING_MEDIA_TYPE, MEETING_RECORDING_PATH, MeetingRecordings
 import { MeetingInviteScheduler } from './meetings/invites.js'
 import { MeetingNotes } from './meetings/notes.js'
 import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
-import { meetingTranscriptionModel, transcribeChunk } from './meetings/transcription.js'
+import { meetingTranscriptionModel, transcribeChunk, transcribeClip } from './speech/transcription.js'
+import { WebchatVoice, webchatVoiceConfig } from './speech/webchat-voice.js'
+import { defaultWebchatVoiceMetrics } from './speech/webchat-voice-metrics.js'
+import { WebchatVoiceUsage } from './speech/webchat-voice-usage.js'
 import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
 import { judgesUnnamed } from './meetings/call-models.js'
@@ -3013,6 +3018,35 @@ export class Daemon {
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
   })
   private readonly meetingTranscriptionModel = meetingTranscriptionModel()
+  /** The count of voice input an owner sees (§5.2): additions by agent and UTC day, reported about once a minute and at stop. */
+  private readonly webchatVoiceUsage = new WebchatVoiceUsage({
+    clock: {
+      now: () => this.clock.now(),
+      setTimeout: (fn, ms) => this.clock.setTimeout(fn, ms),
+      clearTimeout: (handle) => this.clock.clearTimeout(handle)
+    },
+    send: (report) => this.cpClient?.emitWebchatVoiceUsage?.(report) ?? 'unavailable',
+    log: { info: (m) => this.log.info(m) }
+  })
+  /** Webchat voice input (webchat-voice-input.md §5), absent while the operator's switch is off: the daemon then neither advertises nor admits the op. */
+  private readonly webchatVoice = ((config) =>
+    config.enabled
+      ? new WebchatVoice({
+          config,
+          credentials: async (agentId, signal) => {
+            if (!this.cpClient) throw new Error('control plane unavailable')
+            return (await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' }, signal)).credentials
+          },
+          // The request carries no prompt (§9 Q6).
+          transcribe: (credentials, audio, mime, signal) =>
+            transcribeClip({ credentials, model: this.meetingTranscriptionModel, audio, mime, signal }),
+          orgOf: (agentId) => this.orgForAgent(agentId),
+          now: () => this.clock.now(),
+          log: { info: (m) => this.log.info(m) },
+          counted: (agentId, seconds) => this.webchatVoiceUsage.add(agentId, seconds),
+          metrics: defaultWebchatVoiceMetrics
+        })
+      : undefined)(webchatVoiceConfig())
   /** A meeting's notes (meeting-notetaker.md §6): one run once its transcript is complete, and the link to its conversation. */
   private meetingNotesService?: MeetingNotes
   private get meetingNotes(): MeetingNotes {
@@ -8458,6 +8492,11 @@ export class Daemon {
     return runtimeId === 'codex-acp' || isCodexRuntimeDef(runtime) ? 'codex' : 'other'
   }
 
+  /** The relay capabilities a running facet holds: Azure DevOps service hooks go only to a daemon advertising both strings (§11.9), a `transcribe` op only where voice input is on. */
+  private relayFacetCapabilities(): string[] {
+    return [...this.azureDevOpsFeatures(), ...(this.webchatVoice ? [RD_WEBCHAT_VOICE_V1] : [])]
+  }
+
   /** azure-devops-integration.md §6.1, §11.9: the provider and its hooks, advertised together exactly while the credential proxy carries them. */
   private azureDevOpsFeatures(): string[] {
     return this.credentialProxy ? [AZURE_DEVOPS_V1_FEATURE, AZURE_DEVOPS_HOOKS_V1_FEATURE] : []
@@ -11659,6 +11698,8 @@ export class Daemon {
       ...(this.cfg.features.autoSessionMode ? [WEBCHAT_THREADS_FEATURE] : []),
       // Starts a webchat conversation over: rotates its coordinator or clears an ordinary chat's context; static.
       WEBCHAT_NEW_SESSION_FEATURE,
+      // Transcribes a dictated clip (webchat-voice-input.md §4.3); only where the operator turned it on.
+      ...(this.webchatVoice ? [WEBCHAT_VOICE_FEATURE] : []),
       // Continues a platform coordinator in one of its threads, mirrored there (webchat-threads.md §7); the same switch.
       ...(this.cfg.features.autoSessionMode ? [CONTINUATION_THREADS_FEATURE] : []),
       // Answers the `roots` view and `session/thread` from the channel record (webchat-threads.md §8); static.
@@ -23587,6 +23628,29 @@ export class Daemon {
           await this.recordAppClose(op.appId, msg.chatId)
         }
         return { msgId: msg.msgId, accepted: true }
+      }
+      case 'transcribe': {
+        // Accepted means admitted: the transcription runs after this ack and reports only through its event, on this op's own connection.
+        const admitted = this.webchatVoice?.start(
+          {
+            agentId: msg.agentId,
+            conversationId: msg.chatId,
+            ...(op.userId !== undefined ? { userId: op.userId } : {}),
+            clip: op.audio
+          },
+          // The relay decodes only a UUID turn id, and matches this answer by the id it sent the op under.
+          (outcome) =>
+            sink.output({
+              conversationId: msg.chatId,
+              turnId: op.callId,
+              index: 0,
+              event: { kind: 'transcribe_result', callId: op.callId, outcome }
+            })
+        )
+        if (admitted === undefined) return { msgId: msg.msgId, accepted: false, reason: 'unsupported' }
+        return admitted
+          ? { msgId: msg.msgId, accepted: true }
+          : { msgId: msg.msgId, accepted: false, reason: 'busy', detail: 'a transcription of this caller is running' }
       }
       case 'close':
         // Every frame in this conversation stops being served with it: the reader has closed the
@@ -38229,8 +38293,7 @@ export class Daemon {
       apiKey: () => cpKey,
       ...(this.clusterIdentityToken ? { clusterIdentityToken: this.clusterIdentityToken } : {}),
       daemonId: () => this.cfg.daemonId,
-      // The relay dispatches Azure DevOps service hooks only to a daemon advertising both strings (§11.9).
-      capabilities: () => this.azureDevOpsFeatures(),
+      capabilities: () => this.relayFacetCapabilities(),
       clock: systemClock,
       connect: (relayUrl) =>
         ClientTransport.dial(relayUrl, {
@@ -39152,6 +39215,8 @@ export class Daemon {
     // A grant can land right up to the socket close; its release must be settled before that.
     if (this.shutdownDutyDrain) await this.dutyCoordinator.settleLateGrants(shutdownDrain)
     this.shutdownDutyDrain = undefined
+    // The last count of voice input leaves while the CP transport is still up.
+    this.webchatVoiceUsage.stop()
     await Promise.resolve(this.cpClient?.stop()).catch((e) => errors.push(e))
     await Promise.resolve(this.sessionMetadataOutbox.inFlightDrain()).catch((e) => errors.push(e))
     await Promise.resolve(this.cronReportOutbox.inFlightDrain()).catch((e) => errors.push(e))

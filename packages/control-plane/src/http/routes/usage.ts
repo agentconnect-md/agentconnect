@@ -28,7 +28,7 @@ export function usageRoutes(deps: HttpDeps) {
           tags: [Tag.Usage],
           summary: 'Get token usage',
           description:
-            'Sums persisted token usage over the half-open [from, to) window. Organization owners receive complete agent, model, and time-series attribution; other members receive access-scoped attribution and an unattributed residual. Totals and metering-source totals stay organization-wide. `coordinators` repeats, per agent, the part of its row spent by the coordinator sessions of its Auto conversations. Optionally scoped to one metering source.',
+            'Sums persisted token usage over the half-open [from, to) window. Organization owners receive complete agent, model, and time-series attribution; other members receive access-scoped attribution and an unattributed residual. Totals and metering-source totals stay organization-wide. `coordinators` repeats, per agent, the part of its row spent by the coordinator sessions of its Auto conversations. Optionally scoped to one metering source. `voiceInput` counts the webchat voice input calls served for the organization and the seconds the transcription provider billed for them, organization-wide for every reader and whatever `source` is given, over the whole UTC days from the day of `from` to the last one that starts before `to`; a daemon reports about once a minute, so the newest minute may be missing.',
           operationId: 'getUsage',
           querystring: UsageQueryDto,
           response: { 200: UsageDto }
@@ -37,6 +37,8 @@ export function usageRoutes(deps: HttpDeps) {
       async (req) => {
         const window = { from: new Date(req.query.from), to: new Date(req.query.to) }
         const orgId = req.usageServiceOrgId ?? orgOf(req)
+        // Two organization-wide numbers that name no agent, session or user, so every reader of usage gets the same ones.
+        const voiceInput = (await deps.repos.webchatVoiceUsage?.totals(orgId, window)) ?? { calls: 0, billedSeconds: 0 }
         // Owners and verified settlement workloads may attribute the whole org without resolving session audiences.
         if (req.usageServiceOrgId || can(ctxOf(req), { action: AuthorizationAction.UsageAttributeAll })) {
           const agg = await deps.repos.sessionUsage.aggregate(
@@ -55,6 +57,7 @@ export function usageRoutes(deps: HttpDeps) {
             models: agg.models,
             sources: agg.sources,
             coordinators: agg.coordinators,
+            voiceInput,
             series: agg.series
           }
         }
@@ -86,6 +89,7 @@ export function usageRoutes(deps: HttpDeps) {
           models: agg.models,
           sources: agg.sources,
           coordinators: agg.coordinators,
+          voiceInput,
           ...(agg.unattributed ? { unattributed: agg.unattributed } : {}),
           series: agg.series
         }

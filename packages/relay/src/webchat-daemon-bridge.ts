@@ -129,24 +129,27 @@ export function webchatRdMsg(
   }
 }
 
-/** Send one rd/msg, following a `not_holder` refusal once to the named holder (same msgId), and heal the participant's placement. */
+/** Send one rd/msg, following a `not_holder` refusal once to the named holder (same msgId), and heal the participant's placement; `onSend` names each link just before the message goes out on it. */
 export async function deliverWebchatMsg(
   deps: WebchatDaemonDeps,
   target: WebchatDaemonTarget,
   rdMsg: RdMsgWebchat,
   participant: WebchatParticipant | undefined,
-  capability?: string
+  capability?: string,
+  onSend?: (conn: RelayDaemonConnection) => void
 ): Promise<{ ack: RdAck } & WebchatDaemonTarget> {
   // A daemon that did not advertise `capability` cannot decode the op, so it is refused here rather than sent.
-  const send = (c: RelayDaemonConnection): Promise<RdAck> =>
-    capability && !c.supports(capability)
-      ? Promise.resolve({
-          msgId: rdMsg.msgId,
-          accepted: false,
-          reason: 'unsupported',
-          detail: "the agent's daemon must be upgraded to take this API"
-        })
-      : c.sendMsg(rdMsg)
+  const send = (c: RelayDaemonConnection): Promise<RdAck> => {
+    if (capability && !c.supports(capability))
+      return Promise.resolve({
+        msgId: rdMsg.msgId,
+        accepted: false,
+        reason: 'unsupported',
+        detail: "the agent's daemon must be upgraded to take this API"
+      })
+    onSend?.(c)
+    return c.sendMsg(rdMsg)
+  }
   let { daemonId, conn } = target
   let ack = await send(conn)
   if (!ack.accepted && ack.reason === RD_ACK_NOT_HOLDER && ack.holderDaemonId) {

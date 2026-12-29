@@ -1,28 +1,23 @@
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import type { AgentId, DaemonId, OrgId } from '../../domain/ids.js'
+import type { AgentRecord } from '../../persistence/ports.js'
 import type { DaemonWsDeps } from '../deps.js'
 
-/**
- * Run one daemon-originated agent write only while the authenticated reporting daemon actually
- * serves that agent — its placement, or a duty it currently holds. The shared mutation lease
- * prevents a cold move from racing the check and the write.
- *
- * `orgId` is the reporting frame's org (M4): the agent read is fenced on it, so a member of one
- * org can never name an agent of another on the same install-wide socket.
- */
+/** Run one daemon write for an agent only while the reporting daemon serves it (its placement or a held duty), under the mutation lease and with the agent read fenced on the frame's org (M4). */
 export async function runForReportingAgent(
   orgId: OrgId,
   agentId: AgentId,
   daemonId: DaemonId,
   deps: Pick<DaemonWsDeps, 'agent' | 'agentMutations' | 'placementResolver'>,
-  write: () => Promise<void>
+  // The write is handed the Control Plane's own record of the agent, for a report that takes its organization from it.
+  write: (agent: AgentRecord) => Promise<void>
 ): Promise<boolean> {
   const release = deps.agentMutations.tryBeginMutation(agentId)
   if (!release) return false
   try {
     const agent = await deps.agent.get(orgId, agentId)
     if (!agent || !(await (deps.placementResolver ?? PLACEMENT_ONLY).mayAct(agent, daemonId))) return false
-    await write()
+    await write(agent)
     return true
   } finally {
     release()

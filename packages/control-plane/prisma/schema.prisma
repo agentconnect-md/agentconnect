@@ -6182,6 +6182,26 @@ model ComputerScreenshotUsage {
   @@map("computer_screenshot_usage")
 }
 
+// Webchat voice input per organization and UTC day (webchat-voice-input.md §5.2): calls served and seconds billed, never audio or text.
+model WebchatVoiceUsage {
+  orgId         String
+  day           DateTime @db.Date
+  calls         Int      @default(0)
+  billedSeconds Float    @default(0) @db.DoublePrecision
+
+  @@id([orgId, day])
+  @@map("webchat_voice_usage")
+}
+
+// The daemon reports already added to `webchat_voice_usage`, so one sent twice is added once; a row goes after a day.
+model WebchatVoiceUsageReport {
+  id         String   @id @db.Uuid
+  receivedAt DateTime @db.Timestamptz(3)
+
+  @@index([receivedAt])
+  @@map("webchat_voice_usage_report")
+}
+
 // Metered Computer use per UTC day (computer-use.md §15.5): desktop time, kept volume and viewer media; kept after the Computer goes.
 model ComputerUsage {
   orgId            String

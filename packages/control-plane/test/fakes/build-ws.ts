@@ -41,6 +41,7 @@ import {
   PgHandbookRepo,
   PgHandbookPoolRepo,
   PgAgentSkillSourceStatusRepo,
+  PgWebchatVoiceUsageRepo,
   PgMcpProviderRepo,
   PgMcpGrantRepo,
   PgAgentMcpToolPolicyRepo,
@@ -438,6 +439,7 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     handbook: new HandbookReads(repos.handbook),
     ...(opts.handbookWrites === false ? {} : { handbookWrites: new HandbookWrites(new PgHandbookPoolRepo(prisma)) }),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
+    webchatVoiceUsage: new PgWebchatVoiceUsageRepo(prisma),
     relayRoster: async () => relays,
     clock,
     config: {

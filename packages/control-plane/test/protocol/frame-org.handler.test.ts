@@ -59,6 +59,10 @@ async function ready(h: ReturnType<typeof buildWsHarness>, mode: 'frame' | 'conn
 /** The org-scoped D→C families, each with the smallest valid payload naming the pinned agent. */
 const ORG_SCOPED: Array<{ type: FrameType; payload: unknown }> = [
   { type: 'usage/report', payload: usageReport() },
+  {
+    type: 'usage/webchat-voice',
+    payload: { reportId: randomUUID(), agentId: AGENT, day: '2026-07-05', calls: 1, billedSeconds: 2 }
+  },
   { type: 'event/session-activity', payload: { sessionId: 's1', agentId: AGENT, revision: '1', ts: now() } },
   { type: 'event/session-purged', payload: { agentId: AGENT, sessionIds: ['s1'], reason: 'retention', ts: now() } },
   { type: 'cron/report', payload: { cronId: randomUUID(), agentId: AGENT, firedAt: now() } },

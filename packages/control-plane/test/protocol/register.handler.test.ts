@@ -22,6 +22,7 @@ import {
   ARTIFACT_RECORDINGS_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
+  WEBCHAT_VOICE_USAGE_V1_FEATURE,
   FRAME_FRAGMENTS_FEATURE,
   GITLAB_COM_V1_FEATURE,
   GITLAB_DEFAULT_BASE_URL,
@@ -256,6 +257,8 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
     expect(snap.serverFeatures).toContain(READ_ACCESS_BATCH_V1_FEATURE)
     // source-cache.md §11: a daemon reports skill Source failures only to a CP that stores them.
     expect(snap.serverFeatures).toContain(AGENT_SKILL_STATUS_V1_FEATURE)
+    // webchat-voice-input.md §5.2: a daemon reports its count of voice input only to a CP that adds it.
+    expect(snap.serverFeatures).toContain(WEBCHAT_VOICE_USAGE_V1_FEATURE)
     // org-session-policy.md, Admission: a daemon asks to admit a new session only of a CP that answers it.
     expect(snap.serverFeatures).toContain(SESSION_ADMIT_FEATURE)
 

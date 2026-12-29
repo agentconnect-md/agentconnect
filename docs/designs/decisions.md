@@ -521,6 +521,10 @@ No deployment gateway serves transcription today, and no configuration tells a
 managed daemon that one does. Adding that configuration changes this rule: it moves
 a Cloud organization's transcription from its own key to AC credits, so it ships
 with a notice in the agent's Meetings settings and in the release notes.
+Webchat voice input ([webchat-voice-input.md](webchat-voice-input.md) §5) is the second
+caller of this rule. A dictated clip is transcribed with the same connection, read the
+same way, so a change to where a meeting's transcription is charged changes it for
+dictation too, and is said in the same release notes.
 Elsewhere, an invalid, exhausted, or temporarily unreadable organization key is still a
 configured key. Its failure must not silently start charging AC credits. The
 internal key store returns `null` only for an absent row and propagates decryption

@@ -38,7 +38,8 @@ afterEach(async () => {
 async function start(
   verify: RelayDaemonServerDeps['verify'],
   relayId: () => string | undefined = () => RELAY_ID,
-  onDaemonReady?: RelayDaemonServerDeps['onDaemonReady']
+  onDaemonReady?: RelayDaemonServerDeps['onDaemonReady'],
+  onDaemonLinkClosed?: RelayDaemonServerDeps['onDaemonLinkClosed']
 ): Promise<string> {
   http = createServer()
   await new Promise<void>((r) => http!.listen(0, '127.0.0.1', () => r()))
@@ -52,6 +53,7 @@ async function start(
     onRoute: async (_from, msg) => ({ deliveryId: msg.deliveryId, disposition: 'admitted' as const }),
     onRouteReport: () => ({ accepted: true }),
     ...(onDaemonReady ? { onDaemonReady } : {}),
+    ...(onDaemonLinkClosed ? { onDaemonLinkClosed } : {}),
     log: silentLog
   })
   const port = (http.address() as AddressInfo).port
@@ -83,6 +85,19 @@ const closeCode = (ws: WebSocket): Promise<number> => new Promise((r) => ws.once
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
 
 describe('createRelayDaemonServer (rd/* accept edge)', () => {
+  it('names the link that closed, so what waited for an answer on it can be answered', async () => {
+    const verify = vi.fn(async () => ({ ok: true, daemonId: DAEMON_ID, orgId: 'org-1' }) as RcVerifyResult)
+    const closed = vi.fn()
+    const base = await start(verify, undefined, undefined, closed)
+    const ws = await dial(base, RELAY_DAEMON_SUBPROTOCOL)
+    ws.send(JSON.stringify(buildRelayDaemonFrame('rd/hello', { apiKey: 'k', daemonId: DAEMON_ID })))
+    await nextFrame(ws, 'rd/hello/ok')
+    const link = rd!.get(DAEMON_ID)
+    expect(link).toBeDefined()
+    ws.close()
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledExactlyOnceWith(link))
+  })
+
   it('rd/hello → rd/hello/ok, tracks the daemon, and revoke() drops its socket', async () => {
     const verify = vi.fn(async () => ({ ok: true, daemonId: DAEMON_ID, orgId: 'org-1' }) as RcVerifyResult)
     const base = await start(verify)

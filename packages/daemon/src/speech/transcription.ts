@@ -1,4 +1,4 @@
-// A meeting chunk's transcription (meeting-notetaker.md §4.3): OpenAI's transcription endpoint with the organization's `openai` connection (D3).
+// One audio file's transcription, for a meeting chunk (meeting-notetaker.md §4.3) and a dictated clip (webchat-voice-input.md §5): OpenAI's transcription endpoint with the organization's `openai` connection.
 import {
   PROVIDER_KEY_PROFILES,
   ProviderEndpoint,
@@ -24,7 +24,9 @@ export type TranscriptionErrorKind = 'refused' | 'chunk' | 'transient'
 export class TranscriptionError extends Error {
   constructor(
     readonly kind: TranscriptionErrorKind,
-    message: string
+    message: string,
+    /** The error status the endpoint answered with, where it answered: it served nothing. */
+    readonly status?: number
   ) {
     super(message)
     this.name = 'TranscriptionError'
@@ -34,17 +36,31 @@ export class TranscriptionError extends Error {
 export interface TranscribeRequest {
   credentials: ProviderCredential
   model: string
-  /** One standalone file: Ogg Opus from a Computer, webm (Opus) from this daemon's own join. */
+  /** One standalone file: Ogg Opus from a Computer, webm (Opus) from this daemon's own join, any of the three from a browser. */
   audio: Buffer
-  mime?: MeetingAudioChunk['mime']
+  mime?: MeetingAudioChunk['mime'] | 'audio/mp4'
   /** A short glossary of names and terms the speech may use. */
   prompt?: string | undefined
   signal?: AbortSignal | undefined
   fetcher?: typeof fetch
 }
 
+/** A file's text, empty for silence, and the seconds the endpoint says it billed, where it says. */
+export interface Transcription {
+  text: string
+  billedSeconds?: number
+}
+
+/** The upload's name: an OpenAI-compatible endpoint reads the container from it. */
+const FILE_NAMES = { 'audio/webm': 'chunk.webm', 'audio/ogg': 'chunk.ogg', 'audio/mp4': 'chunk.mp4' } as const
+
 /** Transcribe one chunk; its text, empty for silence, or a {@link TranscriptionError}. */
 export async function transcribeChunk(req: TranscribeRequest): Promise<string> {
+  return (await transcribeClip(req)).text
+}
+
+/** Transcribe one file and report what it was billed; a {@link TranscriptionError} when there is no text. */
+export async function transcribeClip(req: TranscribeRequest): Promise<Transcription> {
   const base = ProviderEndpoint.safeParse(req.credentials.endpoint ?? PROVIDER_KEY_PROFILES.openai.defaultEndpoint)
   if (!base.success) throw new TranscriptionError('refused', "The organization's OpenAI endpoint is not a valid URL.")
   const url = new URL('audio/transcriptions', `${base.data.replace(/\/+$/, '')}/`)
@@ -52,11 +68,7 @@ export async function transcribeChunk(req: TranscribeRequest): Promise<string> {
   headers.set('authorization', `Bearer ${req.credentials.apiKey}`)
   const form = new FormData()
   const mime = req.mime ?? 'audio/ogg'
-  form.append(
-    'file',
-    new Blob([new Uint8Array(req.audio)], { type: mime }),
-    mime === 'audio/webm' ? 'chunk.webm' : 'chunk.ogg'
-  )
+  form.append('file', new Blob([new Uint8Array(req.audio)], { type: mime }), FILE_NAMES[mime])
   form.append('model', req.model)
   form.append('response_format', 'json')
   if (req.prompt) form.append('prompt', req.prompt)
@@ -77,7 +89,7 @@ export async function transcribeChunk(req: TranscribeRequest): Promise<string> {
       throw new TranscriptionError('refused', `The OpenAI endpoint answered ${status} to transcription.`)
     if (status === 400 || status === 413 || status === 415 || status === 422)
       throw new TranscriptionError('chunk', `The OpenAI endpoint refused this chunk (${status}).`)
-    throw new TranscriptionError('transient', `The OpenAI endpoint answered ${status}.`)
+    throw new TranscriptionError('transient', `The OpenAI endpoint answered ${status}.`, status)
   }
   let body: unknown
   try {
@@ -87,7 +99,11 @@ export async function transcribeChunk(req: TranscribeRequest): Promise<string> {
   }
   const text = (body as { text?: unknown } | null)?.text
   if (typeof text !== 'string') throw new TranscriptionError('transient', 'The OpenAI endpoint answered with no text.')
-  return text.trim()
+  // `usage: { type: 'duration', seconds }` on OpenAI's endpoint; another compatible one may send none.
+  const seconds = (body as { usage?: { seconds?: unknown } }).usage?.seconds
+  // A figure of zero is no figure: the caller's own estimate must not be switched off by an endpoint that reports nothing real.
+  const billed = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+  return { text: text.trim(), ...(billed ? { billedSeconds: seconds } : {}) }
 }
 
 async function readText(response: Response): Promise<string> {

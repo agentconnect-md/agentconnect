@@ -63,7 +63,7 @@ export interface RelayDaemonConnDeps {
   /** Called on close — unbind. */
   onClosed: (daemonId: string, conn: RelayDaemonConnection) => void
   /** Route an inbound `rd/chat` (agent reply chunk) back to the browser for its `chatId`. */
-  onChat: (chat: RdChat) => void
+  onChat: (chat: RdChat, from: RelayDaemonConnection) => void
   /** Route an inbound `rd/webchat-post` (a participant's completed reply post) to the
    *  conversation's browser connection, which renders it and fans the context copies
    *  to the other participants' daemons (webchat-multi-agents.md §5.2). The socket's
@@ -239,7 +239,7 @@ export class RelayDaemonConnection {
           return
         case 'rd/chat':
           // Agent reply chunk → route to the browser owning this chatId.
-          this.deps.onChat(frame.payload)
+          this.deps.onChat(frame.payload, this)
           return
         case 'rd/webchat-post':
           // Completed reply post → browser render + context fan-out. Bound to the

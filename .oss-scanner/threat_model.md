@@ -741,6 +741,36 @@ and operator control of deployment secrets.
   kind. A merge given `expectedHeadOid` merges that head or is refused `PULL_REQUEST_HEAD_MOVED`, never a later
   push; an arm outlives the caller's later loss of access, and of the device that armed it.
 
+- **A browser spending an organization's transcription key** (`webchat-voice-input.md` §4.2, §5, §5.2): the
+  webchat `transcribe` op carries a clip of microphone audio from a browser through the relay to the agent's
+  daemon, which sends it to the provider behind the organization's `openai` connection. Anyone who may send a
+  message on that webchat connection may call it, a token minted for an API key included. A daemon serves it
+  only where its operator set `WEBCHAT_VOICE_ENABLED`; otherwise it neither advertises `webchat-voice-v1` nor
+  admits the op. The spend is bounded by one call in flight for a user and by the daemon's budget of billed
+  seconds for a user and for an organization over a rolling hour, answered `limited` beyond it. A token that
+  names no user is counted by its conversation, so only the organization budget bounds what it spends across
+  conversations. Those counts
+  are in one daemon's memory, so a restart empties them and a pool's ceiling is the budget times its members;
+  that is stated, not a finding. The text is a draft for the one connection that asked. The relay forwards the
+  op under an id it mints, never the browser's `callId`, and hands a `transcribe_result` to a browser only when
+  it arrives on the daemon link and the conversation the op went out on. In scope: an answer reaching another
+  subscriber of the conversation or a connection that did not ask, a daemon placing text by naming an id, a
+  clip over 160 KiB reaching a daemon, a call served past its budget on one daemon, and audio or text kept or
+  logged at any hop. The request carries no prompt, so no word of a conversation goes to the provider.
+- **A daemon counting voice input against an organization it does not serve** (`webchat-voice-input.md` §5.2):
+  a daemon adds up, for each agent and UTC day, the dictation calls it served and the seconds billed, and sends
+  the additions to the Control Plane as `usage/webchat-voice`, which the usage route and the console's Usage
+  page show. A self-hosted daemon runs on a machine its organization operates, so the report is its word. It
+  names one agent, a day and two numbers under a report id, and the schema refuses an organization, a
+  conversation, a user or any other field. The Control Plane adds it only when that agent is placed on the
+  daemon that sent it, under the same mutation lease and placement check as `usage/report`, writes the row for
+  the organization of its own record of the agent, and adds a report id once. A daemon can therefore overstate
+  only the count of an organization whose agents it serves; that is stated, not a finding, and the figure is a
+  view of use and bills nothing. In scope: a report counted for an agent placed on another daemon or belonging
+  to another organization, an organization taken from the frame or the envelope instead of the agent's record,
+  a report id added twice, a report carrying audio, text, a user or a conversation, and the route serving
+  another organization's count or serving it to someone who is not a member.
+
 ## AHP boundaries to audit before public rollout
 
 - **Independent admission gates:** CP and relay `AHP_MODE` must be `on`, the

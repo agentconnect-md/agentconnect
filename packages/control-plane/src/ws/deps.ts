@@ -40,6 +40,7 @@ import type {
   ProviderKeyStore,
   DecisionRepo,
   AgentSkillSourceStatusRepo,
+  WebchatVoiceUsageRepo,
   OrgSessionPolicyRepo
 } from '../persistence/ports.js'
 import type { AgentMemoryStoreService } from '../agent-memory/store.service.js'
@@ -289,6 +290,8 @@ export interface DaemonWsDeps {
   agentMemoryHistory?: Pick<AgentMemoryHistoryRepo, 'append' | 'page'>
   /** Stores `agent/skill-status` reports; absent ⇒ the frame is ignored and `agent-skill-status-v1` not advertised. */
   agentSkillSourceStatus?: Pick<AgentSkillSourceStatusRepo, 'replace'>
+  /** Adds `usage/webchat-voice` reports; absent ⇒ the frame is ignored and `webchat-voice-usage-v1` not advertised. */
+  webchatVoiceUsage?: Pick<WebchatVoiceUsageRepo, 'add'>
   /** github-app workspaces façade; absent ⇒ gitcred/request answers SCOPE_DENIED. */
   github?: GithubService
   /** The selector's installation and GitLab group rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */

@@ -491,6 +491,8 @@ Product conventions apply: no internal component names, audience language for vi
 - Session detail: the existing transcript view shows utterance rows with a speaker label,
   a small `voice` badge and the offset; the join/leave notices are ordinary chrome rows.
 - Phase 3 adds the console's own microphone and playback controls to the Playground.
+  Dictation into the composer is a separate feature with its own design,
+  [webchat-voice-input.md](webchat-voice-input.md): it produces a draft and joins no room.
 
 ## 6. Phases
 
@@ -647,7 +649,10 @@ on. Phase 0's TTS seam is the prerequisite.
   browser-side recognition and synthesis sending ordinary `turn` and `steer: true` frames —
   zero server audio, uneven quality and privacy, worth shipping as the no-provider mode. A
   webchat conversation has one human owner, so this is the issue's first ask done live, not
-  a group room.
+  a group room. The composer's microphone already ships as dictation
+  ([webchat-voice-input.md](webchat-voice-input.md)): short clips cut at pauses ride the
+  webchat socket as bounded frames and come back as text for a draft. A live room here
+  reuses its button and its notice, not its transport.
 
 ### 6.5 Phase 4 — Zoom, Teams, and huddles
 

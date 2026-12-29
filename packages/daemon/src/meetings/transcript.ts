@@ -6,7 +6,7 @@ import {
   type ProviderCredential
 } from '@agentconnect.md/protocol'
 import type { MeetingTranscriptRow } from '../store/meetings.js'
-import { TranscriptionError } from './transcription.js'
+import { TranscriptionError } from '../speech/transcription.js'
 
 /** Waits before each retry of a chunk; past the last, the chunk is a gap. */
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000]

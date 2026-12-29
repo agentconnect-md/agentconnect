@@ -5171,6 +5171,8 @@ export interface UsageDto {
   unattributed?: Omit<UsageAgentDto, 'agentId'>
   /** The part of each agent's row its Auto coordinators spent (auto-session-mode.md §4.6); absent from an older Control Plane. */
   coordinators?: UsageAgentDto[]
+  /** Webchat voice input over the window's UTC days, organization-wide (webchat-voice-input.md §5.2); absent from an older Control Plane. */
+  voiceInput?: { calls: number; billedSeconds: number }
   // Zero-filled hourly (up to two days) or daily buckets; start is a UTC ISO instant and model '' means unreported.
   // Optional agent/model groupings preserve compatibility with older servers.
   // Series follows attribution: complete for owners, otherwise excluding the unattributed residual from every bucket.

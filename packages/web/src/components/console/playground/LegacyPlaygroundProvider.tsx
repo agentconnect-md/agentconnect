@@ -84,6 +84,7 @@ import {
 import { createWebchatDeltaBuffer, type WebchatDeltaBuffer } from '@/lib/webchat-delta-buffer'
 import { createWebchatStallWatch, type WebchatStallWatch } from '@/lib/webchat-stall-watch'
 import { filesMarker, type ComposerFile } from '@/lib/webchat-file'
+import { VOICE_CALL_TIMEOUT_MS, voiceOutcome, type VoiceClip, type VoiceOutcome } from '@/lib/webchat-voice'
 import { WEBCHAT_UPLOADS_FEATURE } from '@/lib/shared-file'
 import { applyPendingShare } from '@/lib/session-share'
 import {
@@ -234,6 +235,7 @@ type WebchatEvent =
   | { kind: 'app_template'; appId: string; seq: number; chunk: string }
   | { kind: 'app_resolved'; appId: string; outcome: McpAppOutcome }
   | { kind: 'app_rpc_result'; appId: string; callId: string; outcome: McpAppRpcResult }
+  | { kind: 'transcribe_result'; callId: string; outcome: unknown }
   | { kind: 'fill_request'; card: FillCardBody }
   | { kind: 'fill_resolved'; requestId: string; outcome: NonNullable<FillCardBody['resolved']> }
   | ({ kind: 'image'; postId: string; at: number; text: string } & SharedImageState)
@@ -444,6 +446,13 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   const appCalls = useRef(
     new Map<string, (outcome: { ok: true; result: unknown } | { ok: false; error: string }) => void>()
   )
+  /** Dictated clips awaiting their `transcribe_result`, by the browser-minted `callId`, with the connection that carries each. */
+  const voiceCalls = useRef(new Map<string, { conn: Conn; settle: (outcome: VoiceOutcome) => void }>())
+  /** A connection that closed takes its own waiting clips with it, and no later connection's: the relay has already let go of them. */
+  const failVoiceCalls = useCallback((conn: Conn): void => {
+    for (const call of [...voiceCalls.current.values()])
+      if (call.conn === conn) call.settle({ ok: false, reason: 'failed' })
+  }, [])
   const { activeOrg } = useOrgs()
 
   const stageRuntimeChange = useCallback((id: string, patch: WebchatRuntimeConfig): void => {
@@ -521,6 +530,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const map = conns.current
     const dials = pendingDials.current
+    // Strict mode runs this cleanup once on mount in development; without the reset every later dial reads as cancelled.
+    closingAll.current = false
     return () => {
       closingAll.current = true
       for (const cancel of dials.values()) cancel()
@@ -1373,6 +1384,11 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   const openedFills = useRef<Set<string>>(new Set())
   const receiveOutput = useCallback(
     (id: string, output: WebchatOutput): void => {
+      // A dictated clip's answer rides a turn id no cursor holds: it settles the call this browser made and reaches no lane (webchat-voice-input.md §6.3).
+      if (output.event?.kind === 'transcribe_result') {
+        voiceCalls.current.get(output.event.callId)?.settle(voiceOutcome(output.event.outcome))
+        return
+      }
       if (output.thread) streamThreads.current.set(`${id}\n${output.turnId}`, output.thread)
       let key = cursorKeyFor(id, output.agentId)
       // A warm session's first stream frame can beat the participant's ack to
@@ -1632,8 +1648,14 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
             ws.onerror = () => reject(new Error('webchat connection failed'))
             ws.onclose = () => {
               reject(new Error('webchat connection closed before ready'))
+              failVoiceCalls(conn)
               if (conn.reconnectTimer) window.clearTimeout(conn.reconnectTimer)
               conn.reconnectTimer = undefined
+              // What the relay offered went with this socket; a later connection's offer is not this one's to take back.
+              if (conns.current.get(id) === conn)
+                setRelayFeaturesBy((cur) =>
+                  id in cur ? Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id)) : cur
+                )
               dropSelf()
               markUnstreamed(id, undefined, false)
               if (busyRef.current[id] || hasUnackedSteers(id)) scheduleReconnect()
@@ -2349,6 +2371,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       // Drop a connection whose dial died under this turn. Its handlers go first: the close would otherwise clear the composer's busy flag out from under the rebuild that replaces it.
       const abandon = (conn: Conn): void => {
         conn.closing = true
+        failVoiceCalls(conn)
         if (conn.reconnectTimer) window.clearTimeout(conn.reconnectTimer)
         if (conn.ws) {
           conn.ws.onclose = null
@@ -2804,6 +2827,34 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     [connect]
   )
 
+  /** Send one dictated clip on the conversation's open socket and wait for its answer; it opens no socket, and a closed one, the backstop or `signal` reads as `failed`. */
+  const pgTranscribe = useCallback((id: string, clip: VoiceClip, signal?: AbortSignal): Promise<VoiceOutcome> => {
+    const conn = conns.current.get(id)
+    if (!conn || signal?.aborted) return Promise.resolve({ ok: false, reason: 'failed' })
+    const callId = crypto.randomUUID()
+    return new Promise((resolve) => {
+      const settle = (outcome: VoiceOutcome): void => {
+        if (!voiceCalls.current.delete(callId)) return
+        clearTimeout(timer)
+        resolve(outcome)
+      }
+      const timer = setTimeout(() => settle({ ok: false, reason: 'failed' }), VOICE_CALL_TIMEOUT_MS)
+      voiceCalls.current.set(callId, { conn, settle })
+      // A clip already on the wire keeps its turn until its answer: ending it here would let the next clip reach a relay and a daemon still busy with this one.
+      let sent = false
+      signal?.addEventListener('abort', () => !sent && settle({ ok: false, reason: 'failed' }), { once: true })
+      conn.ready
+        .then((ws) => {
+          // A call that ended while the socket was still coming up, by the backstop or because its audio was discarded, sends nothing.
+          if (!voiceCalls.current.has(callId)) return
+          if (ws.readyState !== WebSocket.OPEN) throw new Error('webchat connection closed')
+          ws.send(JSON.stringify({ type: 'transcribe', callId, audio: clip }))
+          sent = true
+        })
+        .catch(() => settle({ ok: false, reason: 'failed' }))
+    })
+  }, [])
+
   /** Tell the daemon the reader closed a frame (fire-and-forget) — the daemon settles the card
    *  and stops serving its bridge, and the `app_resolved` event is what renders it inert here. */
   const pgCloseApp = useCallback(
@@ -3055,6 +3106,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       pgSetFast,
       pgAnswerElicitation,
       pgAppRpc,
+      pgTranscribe,
       pgCloseApp,
       pgAnswerFill,
       pgOpenFill,
@@ -3102,6 +3154,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       stageRuntimeChange,
       pgAnswerElicitation,
       pgAppRpc,
+      pgTranscribe,
       pgCloseApp,
       pgAnswerFill,
       pgOpenFill,

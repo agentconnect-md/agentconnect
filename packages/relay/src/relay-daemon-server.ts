@@ -40,6 +40,8 @@ export interface RelayDaemonServerDeps {
   log: RelayDaemonConnDeps['log']
   /** A daemon's `rd/*` link became READY (first dial or redial); frames it streamed while unlinked were dropped. */
   onDaemonReady?: (daemonId: string) => void
+  /** One of a daemon's `rd/*` links closed; what waited for an answer on it will not get one. */
+  onDaemonLinkClosed?: (conn: RelayDaemonConnection) => void
   /** Half-open ping/pong sweep cadence (ms). */
   keepaliveMs?: number
 }
@@ -93,6 +95,7 @@ export function createRelayDaemonServer(app: FastifyInstance, deps: RelayDaemonS
       deps.onDaemonReady?.(daemonId)
     },
     onClosed: (daemonId, conn) => {
+      deps.onDaemonLinkClosed?.(conn)
       const set = byDaemon.get(daemonId)
       if (!set) return
       set.delete(conn)

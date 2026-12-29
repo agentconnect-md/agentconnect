@@ -60,6 +60,7 @@ import { handleEventSession, handleEventSessionSync } from './event-session.js'
 import { handleSessionActivity } from './event-session-activity.js'
 import { handleAgentActivity } from './agent-activity.js'
 import { handleAgentSkillStatus } from './agent-skill-status.js'
+import { handleWebchatVoiceUsage } from './webchat-voice-usage.js'
 import { handleSessionPurged } from './event-session-purged.js'
 import { handleSessionAdmit } from './session-admit.js'
 import { handleHistoryRetentionConfirm } from './history-retention-confirm.js'
@@ -198,6 +199,7 @@ export class FrameRouter {
       'event/session-activity': handleSessionActivity,
       'agent/activity': handleAgentActivity,
       'agent/skill-status': handleAgentSkillStatus,
+      'usage/webchat-voice': handleWebchatVoiceUsage,
       'event/session-purged': handleSessionPurged,
       'session/admit': handleSessionAdmit,
       'history-retention/confirm': handleHistoryRetentionConfirm,
@@ -276,6 +278,7 @@ export {
   handleSessionActivity,
   handleAgentActivity,
   handleAgentSkillStatus,
+  handleWebchatVoiceUsage,
   handleSessionPurged,
   handleSessionAdmit,
   handleHistoryRetentionConfirm,

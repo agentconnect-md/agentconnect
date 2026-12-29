@@ -624,6 +624,10 @@ Before default-on and deletion of old streaming code, cover:
   service remains usable; an AHP-only client never receives legacy frames.
 - Legacy and AHP services have separate protocol tests plus shared application
   contract tests. Import-boundary checks prevent cross-protocol dependencies.
+- Voice input has a counterpart. The composer's microphone sends a dictated clip as a
+  legacy webchat op and reads its text from a legacy event
+  ([webchat-voice-input.md](webchat-voice-input.md) §4). The AHP adapter answers
+  `unavailable`, so the button is absent on a conversation served over AHP.
 
 | Scenario                                                 | Required observation                                                                            |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |

@@ -9626,6 +9626,30 @@ export interface AgentSkillSourceStatusRecord {
   reportedAt: Date
 }
 
+/** One daemon report of webchat voice input, under the organization the Control Plane holds for its agent. */
+export interface WebchatVoiceUsageAddition {
+  reportId: string
+  orgId: OrgId
+  /** The UTC day, `YYYY-MM-DD`. */
+  day: string
+  calls: number
+  billedSeconds: number
+}
+
+/** An organization's webchat voice input over a window: calls served and seconds billed. */
+export interface WebchatVoiceUsageTotals {
+  calls: number
+  billedSeconds: number
+}
+
+/** Webchat voice input per organization and UTC day (webchat-voice-input.md §5.2); callers authorize the report. */
+export interface WebchatVoiceUsageRepo {
+  /** Add one report to its organization's day; false when that report id was added before. */
+  add(addition: WebchatVoiceUsageAddition, at: Date): Promise<boolean>
+  /** Sums the UTC days from the day of `from` up to `to`. */
+  totals(orgId: string, window: { from: Date; to: Date }): Promise<WebchatVoiceUsageTotals>
+}
+
 /** Daemon-reported skill Source failures, keyed by agent and Source name; callers fence the agent's org. */
 export interface AgentSkillSourceStatusRepo {
   /** Make `failed` the agent's whole status: a Source not named installed, so its row goes. */

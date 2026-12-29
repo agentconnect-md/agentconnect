@@ -281,6 +281,25 @@ export const UsageReport = z.object({
 })
 export type UsageReport = z.infer<typeof UsageReport>
 
+/** Bounds on one report, far above what a day of one agent's budgeted dictation reaches. */
+export const WEBCHAT_VOICE_USAGE_MAX_CALLS = 100_000
+export const WEBCHAT_VOICE_USAGE_MAX_SECONDS = 10_000_000
+
+// D→C EVT `usage/webchat-voice` (webchat-voice-input.md §5.2), sent only to a CP advertising `webchat-voice-usage-v1`: one agent's dictation calls and billed seconds since its last report, for one UTC day.
+export const WebchatVoiceUsageReport = z
+  .object({
+    // The CP adds a report once, so a re-sent one is not counted twice.
+    reportId: z.string().uuid(),
+    // One agent per frame and never an organization: the CP checks this agent is placed on the reporting daemon and takes the organization from its own record.
+    agentId: z.string().uuid(),
+    // The UTC day the calls were served on, `YYYY-MM-DD`.
+    day: z.iso.date(),
+    calls: z.number().int().min(1).max(WEBCHAT_VOICE_USAGE_MAX_CALLS),
+    billedSeconds: z.number().min(0).max(WEBCHAT_VOICE_USAGE_MAX_SECONDS)
+  })
+  .strict()
+export type WebchatVoiceUsageReport = z.infer<typeof WebchatVoiceUsageReport>
+
 /**
  * Observed capabilities of an installed runtime — protocol §7.3. The element
  * type of the `facts/daemon-runtimes` snapshot. As a standalone per-runtime

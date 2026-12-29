@@ -1,5 +1,6 @@
 // Fan conversation output to its verified browser connections; cache rosters separately for peer-daemon context.
 import { randomUUID } from 'node:crypto'
+import { systemClock, type Clock } from '@agentconnect.md/connection'
 import {
   RD_WEBCHAT_IMAGES_V1,
   type RdChat,
@@ -8,6 +9,7 @@ import {
   type RdWebchatPromptSuggestion,
   type RdWebchatPost
 } from '@agentconnect.md/protocol'
+import { WebchatVoiceCalls } from './webchat-voice.js'
 
 /** The browser sink the router delivers a reply chunk to. */
 export interface ChatSink {
@@ -82,6 +84,12 @@ export function bindWebchatPostAuthor(
 export class WebchatRouter {
   private byChatId = new Map<string, Set<ChatSink>>()
   private rosterByChatId = new Map<string, { participants: CachedParticipant[]; asOfMs: number }>()
+  /** The waiting voice calls, which alone place a `transcribe_result`. */
+  readonly voice: WebchatVoiceCalls
+
+  constructor(clock: Clock = systemClock) {
+    this.voice = new WebchatVoiceCalls(clock)
+  }
 
   register(chatId: string, sink: ChatSink): void {
     let sinks = this.byChatId.get(chatId)
@@ -116,8 +124,13 @@ export class WebchatRouter {
     if (sinks.size === 0) this.byChatId.delete(chatId)
   }
 
-  /** Route output and completion to every browser subscribed to this conversation. */
-  deliver(chat: RdChat): void {
+  /** Route output and completion to every browser subscribed to this conversation; `link` is the daemon connection the frame came in on. */
+  deliver(chat: RdChat, link?: object): void {
+    // A dictated clip's answer is a draft for the one connection that asked (webchat-voice-input.md §4.2), so it stops here, ahead of every subscriber.
+    if (chat.event.kind === 'output' && chat.event.output.event?.kind === 'transcribe_result') {
+      this.voice.answer(chat, link)
+      return
+    }
     for (const sink of this.byChatId.get(chat.chatId) ?? []) sink.onChat(chat)
   }
 
