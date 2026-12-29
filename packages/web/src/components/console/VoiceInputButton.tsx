@@ -107,7 +107,8 @@ export function VoiceWaveform({
   return (
     <div
       data-voice-wave={state}
-      className={`mx-auto mb-2 flex h-7 w-max items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) pl-3 shadow-(--shadow-sm) pointer-coarse:h-9 ${state === 'requesting' ? 'pr-3' : 'pr-1'}`}
+      data-voice-capsule=""
+      className={`pointer-events-auto flex h-7 w-max flex-none items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) pl-3 shadow-(--shadow-sm) pointer-coarse:h-9 ${state === 'requesting' ? 'pr-3' : 'pr-1'}`}
     >
       <span
         aria-hidden="true"
@@ -351,13 +352,16 @@ export function VoiceInputMessage({
         ? t(NOTE_KEY[note])
         : ''
   return (
-    <div data-voice-message="">
+    <div data-voice-message="" className="contents">
       {/* Always mounted, so a message that appears is announced. */}
       <span role="status" aria-live="polite" className="sr-only">
         {open ? '' : text}
       </span>
       {text && !open ? (
-        <div className="mx-auto mb-2 flex min-h-7 w-max max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)">
+        <div
+          data-voice-capsule=""
+          className="pointer-events-auto flex min-h-7 w-max max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)"
+        >
           {snapshot.confirming ? null : (
             <span
               className={`size-[6px] flex-none rounded-full ${failed ? 'bg-(--status-error)' : 'bg-(--text-tertiary)'}`}
@@ -394,6 +398,27 @@ export function VoiceInputMessage({
           ) : null}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** Both capsules on a layer over the transcript's foot, so nothing moves when one comes or goes; `className` places the layer. */
+export function VoiceFloat({
+  voice,
+  textareaRef,
+  className
+}: {
+  voice: VoiceInput
+  textareaRef: RefObject<HTMLTextAreaElement | null>
+  className: string
+}) {
+  return (
+    <div
+      data-voice-float=""
+      className={`pointer-events-none absolute z-10 flex flex-col items-center gap-1 ${className}`}
+    >
+      <VoiceInputMessage voice={voice} textareaRef={textareaRef} />
+      <VoiceWaveform voice={voice} textareaRef={textareaRef} />
     </div>
   )
 }

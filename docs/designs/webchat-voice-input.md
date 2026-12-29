@@ -886,13 +886,18 @@ State changes — recording, finishing, stopped at the limit, each failure — a
 through a polite live region; inserted phrases are not, since the textarea already holds
 them. All strings are next-intl messages.
 
-**The waveform.** While a recording is open, `VoiceWaveform` is a capsule centered in a
-row of its own just above the composer's box, the session composer's and a thread's
-alike. The box, its draft and its toolbar do not move when a recording starts or ends,
-and the runtime and the other settings stay visible. What is above the box moves up by
-that row: the cards that sit there, the jump-to-latest button and the end of the
-transcript. A capsule floating over them was tried first and covered whichever was last,
-and its buttons took the clicks meant for what lay under them. It
+**The waveform.** While a recording is open, `VoiceWaveform` is a capsule centered just
+above the composer, the session composer's and a thread's alike. It floats on a layer
+over the end of the transcript and takes no room in the layout, so nothing moves when a
+recording starts or ends: not the transcript, and not the box, its draft or its toolbar.
+The layer sits above whatever is stacked over the box, the queued messages and the
+approval cards, so it covers none of them, and while a capsule shows the jump-to-latest
+button moves up to sit above it. The layer takes no clicks; only the capsule does. Two
+earlier layouts were dropped. A capsule floating over the box's own edge covered the
+cards and the jump-to-latest button. A capsule in a row of its own covered nothing, and
+the transcript jumped by that row each time it came or went. What the floating capsule
+can cover is the bottom edge of the last message while the transcript is at its end: the
+gap there is 30 px, and the capsule is 28 px tall and 36 px on a touch screen. It
 holds a dot, thirty marks, the elapsed time and, while the recording runs, a round Stop
 button at its right end. Stop there does what the toolbar's button does: it ends the
 recording and gives the draft focus. The toolbar's button keeps its place, its name and

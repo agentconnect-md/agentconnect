@@ -199,7 +199,7 @@ import { StateIcon, sessionState } from '@/components/console/StateIcon'
 import { TaskBrief } from '@/components/console/TaskBrief'
 import { SessionKindIcon, sessionKindName } from '@/components/console/SessionKindTag'
 import { SendButton } from '@/components/console/SendButton'
-import { VoiceInputButton, VoiceInputMessage, VoiceWaveform } from '@/components/console/VoiceInputButton'
+import { VoiceFloat, VoiceInputButton } from '@/components/console/VoiceInputButton'
 import { useVoiceInput, useVoiceOpen, type VoiceInput } from '@/lib/use-voice-input'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
@@ -4738,7 +4738,7 @@ export default function SessionDetailView() {
             }
             style={{ '--transcript-gutter': `${transcriptGutter}px` } as CSSProperties}
           >
-            <div className="relative mx-auto w-full min-w-0 max-w-[880px]">
+            <div className="group/voice relative mx-auto w-full min-w-0 max-w-[880px]">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 -top-5 h-5 bg-gradient-to-b from-transparent to-(--surface-app)"
@@ -4752,7 +4752,7 @@ export default function SessionDetailView() {
                   data-jump-latest=""
                   onClick={() => stickToBottom()}
                   title={t('scrollLatest')}
-                  className="absolute -top-3 left-1/2 z-10 inline-flex h-9 -translate-x-1/2 -translate-y-full cursor-pointer items-center gap-[7px] rounded-full border border-(--border-default) bg-(--surface-card) px-4 font-sans text-[13px] font-medium leading-normal whitespace-nowrap text-(--text-primary) shadow-(--shadow-md) transition-colors hover:border-(--border-strong) hover:bg-(--surface-hover)"
+                  className="absolute -top-3 left-1/2 z-10 inline-flex h-9 -translate-x-1/2 group-has-[[data-voice-capsule]]/voice:-top-9 pointer-coarse:group-has-[[data-voice-capsule]]/voice:-top-11 -translate-y-full cursor-pointer items-center gap-[7px] rounded-full border border-(--border-default) bg-(--surface-card) px-4 font-sans text-[13px] font-medium leading-normal whitespace-nowrap text-(--text-primary) shadow-(--shadow-md) transition-colors hover:border-(--border-strong) hover:bg-(--surface-hover)"
                 >
                   <Icon name="arrow-down" size={15} />
                   {t('jumpToLatest')}
@@ -4804,8 +4804,7 @@ export default function SessionDetailView() {
                   busy={sessionBusy}
                 />
               ) : null}
-              <VoiceWaveform voice={voice} textareaRef={composerBoxRef} />
-              <VoiceInputMessage voice={voice} textareaRef={composerBoxRef} />
+              <VoiceFloat voice={voice} textareaRef={composerBoxRef} className="inset-x-0 bottom-full mb-[2px]" />
               <div
                 className="relative min-w-0 rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)"
                 inert={resumeDisabled}

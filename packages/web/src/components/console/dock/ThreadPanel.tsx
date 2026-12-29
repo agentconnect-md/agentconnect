@@ -13,7 +13,7 @@ import { usePgDraft, usePgDraftHasText, usePlayground } from '@/components/conso
 import { taskStateKey, taskTone, useTaskStops } from '@/components/console/task-list'
 import { StateIcon } from '@/components/console/StateIcon'
 import { SendButton } from '@/components/console/SendButton'
-import { VoiceInputButton, VoiceInputMessage, VoiceWaveform } from '@/components/console/VoiceInputButton'
+import { VoiceFloat, VoiceInputButton } from '@/components/console/VoiceInputButton'
 import { useVoiceInput, useVoiceOpen } from '@/lib/use-voice-input'
 import { QueuedTurns } from '@/components/console/QueuedTurns'
 import { taskStopKey } from '@/components/console/follow-up'
@@ -906,8 +906,7 @@ export function ThreadComposer({
       {dropEnabled && fileDrop.over ? <FileDropOverlay /> : null}
       {dock}
       <div className="mb-2 empty:hidden">{queue}</div>
-      <VoiceWaveform voice={recorder} textareaRef={boxRef} />
-      <VoiceInputMessage voice={recorder} textareaRef={boxRef} />
+      <VoiceFloat voice={recorder} textareaRef={boxRef} className="inset-x-3 top-2 -translate-y-full" />
       <div className="flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
         {attach ? (
           <AttachmentCards
