@@ -248,7 +248,11 @@ describe('a recording', () => {
     box.value = 'ship it'
     box.setSelectionRange(7, 7)
     await dictate({ ok: true, text: 'on Friday' })
-    expect(mocks.transcribe).toHaveBeenCalledWith(session, expect.objectContaining({ mimeType: 'audio/webm' }))
+    expect(mocks.transcribe).toHaveBeenCalledWith(
+      session,
+      expect.objectContaining({ mimeType: 'audio/webm' }),
+      expect.any(AbortSignal)
+    )
     expect((mocks.transcribe.mock.calls[0]![1] as VoiceClip).data).toBe(btoa('\u0001\u0002\u0003'))
     expect(setDraft).toHaveBeenCalledWith('ship it on Friday')
     expect(document.activeElement).toBe(box)
@@ -335,4 +339,22 @@ describe('a recording', () => {
     expect(track.stop).toHaveBeenCalled()
     root = createRoot(host)
   })
+})
+
+it('keeps two phrases at the insertion point before the next animation frame', async () => {
+  const bind = vi.spyOn(voice, 'bind')
+  await render()
+  const paints: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => paints.push(cb))
+  try {
+    box.value = 'left right'
+    box.setSelectionRange(4, 4)
+    const binding = bind.mock.calls.at(-1)![0]!
+    binding.insert('one')
+    binding.insert('two')
+    for (const cb of paints) cb(0)
+    expect(box.value).toBe('left one two right')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

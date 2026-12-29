@@ -183,16 +183,30 @@ export function VoiceInputButton({
       markedUnavailable: refused === sessionId || voiceMarkedUnavailable(sessionId)
     })
 
+  // The last insert until the page has put the caret after it: a background page runs no animation frame, and the next phrase must still follow this one.
+  const placing = useRef<{ before: string; value: string; caret: number } | null>(null)
   useEffect(() => {
     voice.bind({
-      transcribe: (clip) => pgTranscribe(sessionId, clip),
+      transcribe: (clip, signal) => pgTranscribe(sessionId, clip, signal),
       insert: (text) => {
         const box = textareaRef.current
-        const value = box?.value ?? ''
-        const next = insertPhrase(value, box?.selectionStart ?? value.length, box?.selectionEnd ?? value.length, text)
+        const shown = box?.value ?? ''
+        const last = placing.current
+        // Trusted only while the box still shows that insert or the text before it; anything else is the user's edit.
+        const held = last && (shown === last.value || shown === last.before) ? last : null
+        const value = held?.value ?? shown
+        const start = held?.caret ?? box?.selectionStart ?? value.length
+        const end = held?.caret ?? box?.selectionEnd ?? value.length
+        const next = insertPhrase(value, start, end, text)
         setDraft(next.value)
+        const placed = { before: shown, value: next.value, caret: next.caret }
+        placing.current = placed
         // After the draft has rendered, or the browser puts the caret at the end of the new value.
-        requestAnimationFrame(() => box?.setSelectionRange(next.caret, next.caret))
+        requestAnimationFrame(() => {
+          if (placing.current !== placed) return
+          placing.current = null
+          box?.setSelectionRange(next.caret, next.caret)
+        })
       },
       onUnavailable: () => {
         markVoiceUnavailable(sessionId)

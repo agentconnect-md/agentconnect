@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 //
 // A dictated clip over the webchat socket (webchat-voice-input.md §6.3): the answer rides a turn id no stream cursor holds, and a call that gets none still ends.
+import { VoiceInput, type VoiceRecorder } from '@/lib/use-voice-input'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -183,5 +184,113 @@ describe('pgTranscribe on the webchat socket', () => {
     })
     expect(outcome).toEqual({ ok: false, reason: 'failed' })
     expect(VoiceSocket.instances).toHaveLength(0)
+  })
+})
+
+describe('voice during socket replacement', () => {
+  async function reconnect() {
+    const old = await openConversation()
+    await act(async () => {
+      old.readyState = 3
+      old.onclose?.()
+    })
+    await act(async () => {
+      pg.pgAttach('s1', 'agent-1', 'c1', null)
+    })
+    const current = VoiceSocket.instances.at(-1)!
+    expect(current).not.toBe(old)
+    return current
+  }
+  const ready = (socket: VoiceSocket) =>
+    act(async () => {
+      socket.readyState = 1
+      socket.onopen?.()
+      socket.onmessage?.({ data: JSON.stringify({ type: 'ready', features: ['webchat-voice-v1'] }) })
+    })
+  const clips = (socket: VoiceSocket) =>
+    socket.send.mock.calls
+      .map(([raw]) => JSON.parse(String(raw)) as { type: string; callId: string })
+      .filter((frame) => frame.type === 'transcribe')
+
+  it('withdraws the voice capability on idle disconnect', async () => {
+    const s = await openConversation()
+    expect(pg.isPgBusy('s1')).toBe(false)
+    expect(pg.getPgRelayFeatures('s1')).toContain('webchat-voice-v1')
+    await act(async () => {
+      s.readyState = 3
+      s.onclose?.()
+    })
+    expect(pg.getPgRelayFeatures('s1') ?? []).not.toContain('webchat-voice-v1')
+  })
+
+  it('does not fail a new call on a delayed close from the previous socket', async () => {
+    const old = await openConversation()
+    old.readyState = 2
+    await act(async () => {
+      pg.pgAttach('s1', 'agent-1', 'c1', null)
+    })
+    const current = VoiceSocket.instances.at(-1)!
+    expect(current).not.toBe(old)
+    await ready(current)
+    const result = pg.pgTranscribe('s1', CLIP)
+    await act(async () => {})
+    expect(clips(current)).toHaveLength(1)
+    await act(async () => {
+      old.onclose?.()
+    })
+    await answer(current, clips(current)[0]!.callId, { ok: true, text: 'fresh' })
+    expect(await result).toEqual({ ok: true, text: 'fresh' })
+  })
+
+  it('never sends a timed-out clip after reconnect', async () => {
+    const current = await reconnect()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const result = pg.pgTranscribe('s1', CLIP)
+    vi.advanceTimersByTime(VOICE_CALL_TIMEOUT_MS)
+    expect(await result).toEqual({ ok: false, reason: 'failed' })
+    expect(clips(current)).toHaveLength(0)
+    await ready(current)
+    expect(clips(current)).toHaveLength(0)
+  })
+
+  it('discards audio cancelled before the replacement socket is ready', async () => {
+    const current = await reconnect()
+    const recorder: VoiceRecorder = {
+      mimeType: 'audio/webm',
+      ondataavailable: null,
+      onstop: null,
+      start() {},
+      stop() {
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])]) })
+        this.onstop?.()
+      }
+    }
+    const voice = new VoiceInput({
+      getStream: async () => ({ getTracks: () => [] }),
+      recorder: () => recorder,
+      meter: () => ({
+        attach() {},
+        level() {
+          return 1
+        },
+        close() {}
+      }),
+      hidden: () => false,
+      onHidden: () => () => {},
+      noticeSeen: () => true,
+      markNoticeSeen() {}
+    })
+    const transcribe = vi.fn((clip: Parameters<typeof pg.pgTranscribe>[1], signal: AbortSignal) =>
+      pg.pgTranscribe('s1', clip, signal)
+    )
+    voice.bind({ transcribe, insert: vi.fn() })
+    voice.start()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    voice.stop()
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
+    expect(clips(current)).toHaveLength(0)
+    voice.cancel()
+    await ready(current)
+    expect(clips(current)).toHaveLength(0)
   })
 })

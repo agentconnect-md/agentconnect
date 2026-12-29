@@ -24,7 +24,9 @@ export type TranscriptionErrorKind = 'refused' | 'chunk' | 'transient'
 export class TranscriptionError extends Error {
   constructor(
     readonly kind: TranscriptionErrorKind,
-    message: string
+    message: string,
+    /** The error status the endpoint answered with, where it answered: it served nothing. */
+    readonly status?: number
   ) {
     super(message)
     this.name = 'TranscriptionError'
@@ -87,7 +89,7 @@ export async function transcribeClip(req: TranscribeRequest): Promise<Transcript
       throw new TranscriptionError('refused', `The OpenAI endpoint answered ${status} to transcription.`)
     if (status === 400 || status === 413 || status === 415 || status === 422)
       throw new TranscriptionError('chunk', `The OpenAI endpoint refused this chunk (${status}).`)
-    throw new TranscriptionError('transient', `The OpenAI endpoint answered ${status}.`)
+    throw new TranscriptionError('transient', `The OpenAI endpoint answered ${status}.`, status)
   }
   let body: unknown
   try {

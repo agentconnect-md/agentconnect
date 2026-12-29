@@ -507,7 +507,9 @@ console records at. That undercounts a client that encodes lower; reading the le
 the container would close it, and is left until an endpoint without the figure is in use.
 A call that times out or faults after it has left is counted at the same estimate, since
 the provider may have served it and a caller could otherwise fail without end. A call the
-provider refused outright is not counted.
+provider refused outright is not counted, and neither is one it answered with any other
+error status: a 429 from a provider over its own rate limit served nothing, and counting
+it would spend the user's hour on calls nobody was billed for.
 
 **Two budgets, each over a rolling hour.**
 
@@ -598,7 +600,10 @@ The button renders only when all of these hold:
 
 The relay features exist only once the connection is ready, so the button appears with the
 connection. A webchat session page connects when it loads. A page that continues a session
-from another platform connects on the first send, and the button appears then.
+from another platform connects on the first send, and the button appears then. They go
+with the connection too: when its socket closes the features are withdrawn and the button
+leaves until a connection is ready again, since a clip has no socket to travel on. A
+socket that closes late, after another connection has replaced it, withdraws nothing.
 
 An `unavailable` answer is remembered for its conversation as long as the page lives; a
 reload asks the daemon once more.
@@ -717,6 +722,13 @@ microphone is released, and the composer says that it was disconnected. Waiting 
 stop only when a segment is closed would wait for an event that had already come, and
 Send would stay disabled behind a queue that never drains.
 
+**A recorder that cannot be made.** Each segment has its own recorder, so one can fail to
+be made or to start in the middle of a recording. The recording then ends as above: the
+microphone is released, the segments already cut still become text, and the composer says
+the recording stopped. A recorder becomes the segment in progress only once it has
+started, and one that refuses to stop is closed with the audio it has given, so neither
+leaves a segment whose file never arrives.
+
 **Queue.** Segments are sent in the order they were cut, one at a time, each through
 `pgTranscribe` (§6.3). That is also what the relay and the daemon allow: one waiting
 `callId` per connection and one call in flight per user (§4.2, §5). When more than
@@ -783,8 +795,16 @@ The webchat adapter uses the conversation's open socket and opens none: the butt
 exists only where one is ready (§6.1), and a clip is not a reason to dial. It mints the
 `callId` and resolves from the matching `transcribe_result`. A conversation with no ready
 socket, a socket that closes under the call, and
-`VOICE_CALL_TIMEOUT_MS`, 90 seconds, resolve as `failed`. That limit is a backstop. The
-relay answers every call it took, within 30 seconds of the daemon's ack and within 80 of
+`VOICE_CALL_TIMEOUT_MS`, 90 seconds, resolve as `failed`. A call belongs to the connection
+it was made on: a connection that closes fails its own calls and no later connection's.
+`pgTranscribe` also takes an abort signal, which the recorder raises whenever it discards
+audio (`Esc`, a new recording, a sent draft, a change of conversation). A call that has
+ended, by the signal or by the limit, while its socket was still coming up sends nothing
+when the socket is ready: audio the user discarded does not leave the page afterwards. A
+clip already on the wire cannot be recalled, and its answer is dropped.
+
+The 90-second limit is a backstop. The relay answers every call it took, within 30
+seconds of the daemon's ack and within 80 of
 the frame at the very worst (§4.2). The console's limit stays above that so that an answer
 and not the console's guess decides the outcome, and so that the relay has let go of a
 call before the console replaces it; the 30 seconds the console waits for an `app_rpc`
@@ -806,7 +826,11 @@ Hangul or full-width punctuation, so dictated Chinese reads as typed Chinese doe
 The button receives the composer's textarea ref and draft setter as props: it reads the
 selection when the answer arrives, sets the draft, and puts the caret after the inserted
 text on the next frame. Phrases therefore follow one another as typed text would, and a
-user who moves the caret during a recording gets the next phrase where they put it. The
+user who moves the caret during a recording gets the next phrase where they put it. A
+page behind another tab runs no frame, so the button also remembers where its last insert
+ended until a frame has placed the caret there. The next phrase goes to that place while
+the box still shows that insert, or the text before it, and to the box's own selection
+once the user has edited. The
 draft setter does not open the mention or command picker, so inserted text containing `@`
 or `/` behaves as pasted text does. Draft persistence and history recall see an ordinary
 draft.

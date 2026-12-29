@@ -150,7 +150,7 @@ export interface PlaygroundData {
     conversationId?: string
   ) => Promise<{ ok: true; result: unknown } | { ok: false; error: string }>
   /** Send one dictated clip on the conversation's open socket; resolves with its text or the reason it has none (webchat-voice-input.md §6.3). */
-  pgTranscribe: (id: string, clip: VoiceClip) => Promise<VoiceOutcome>
+  pgTranscribe: (id: string, clip: VoiceClip, signal?: AbortSignal) => Promise<VoiceOutcome>
   /** Tell the daemon the reader closed an MCP App frame. */
   pgCloseApp: (id: string, agentId: string, appId: string, conversationId?: string) => void
   /** Answer a Fill card (computer-form-fill-and-vault.md §6); the values go only to the daemon, never kept here. */

@@ -122,7 +122,11 @@ describe('sending from a composer with a recording open', () => {
     await click(mic())
     await settle()
     expect(mic().getAttribute('data-voice-input')).toBe('finishing')
-    expect(mocks.transcribe).toHaveBeenCalledWith('s1', { mimeType: 'audio/webm', data: btoa('\u0007') })
+    expect(mocks.transcribe).toHaveBeenCalledWith(
+      's1',
+      { mimeType: 'audio/webm', data: btoa('\u0007') },
+      expect.any(AbortSignal)
+    )
     expect(sendButton().disabled).toBe(true)
     await enter()
     await click(sendButton())

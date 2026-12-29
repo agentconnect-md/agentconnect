@@ -147,8 +147,9 @@ export class WebchatVoice {
     try {
       result = await this.deps.transcribe(credentials, audio, call.clip.mimeType, signal)
     } catch (error) {
-      // A call the provider may have served, one that timed out or faulted after it left, is counted at the estimate; one it refused outright was not billed.
-      if (!(error instanceof TranscriptionError) || error.kind === 'transient') count(estimate)
+      // A call the provider may have served, one that timed out or faulted after it left, is counted at the estimate; one it answered with an error status, a 429 included, was not billed.
+      if (!(error instanceof TranscriptionError) || (error.kind === 'transient' && error.status === undefined))
+        count(estimate)
       throw error
     }
     // Counted whatever becomes of the text: the provider billed it.

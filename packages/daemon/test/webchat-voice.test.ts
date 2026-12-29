@@ -1,7 +1,7 @@
 // The daemon's webchat voice handler (webchat-voice-input.md §5, §5.2): admission, the error mapping, the timeout and the budgets.
 import { describe, expect, it, vi } from 'vitest'
 import { WEBCHAT_VOICE_TEXT_MAX, type ProviderCredential, type WebchatVoiceOutcome } from '@agentconnect.md/protocol'
-import { TranscriptionError, type Transcription } from '../src/speech/transcription.js'
+import { transcribeClip, TranscriptionError, type Transcription } from '../src/speech/transcription.js'
 import {
   VOICE_ORG_SECONDS_PER_HOUR,
   VOICE_USER_SECONDS_PER_HOUR,
@@ -334,4 +334,16 @@ describe('webchatVoiceConfig', () => {
       )
     }
   })
+})
+
+it('keeps 429 retryable without reporting usage or consuming the user budget', async () => {
+  const counted = vi.fn()
+  const fetcher = vi.fn(async () => new Response(null, { status: 429 }))
+  const { ask } = setup({
+    counted,
+    transcribe: (credentials, audio, mime, signal) =>
+      transcribeClip({ credentials, audio, mime, signal, model: 'test', fetcher })
+  })
+  for (let i = 0; i < 4; i++) expect.soft(await ask({ clip: clip(20000) })).toEqual({ ok: false, reason: 'failed' })
+  expect(counted).not.toHaveBeenCalled()
 })

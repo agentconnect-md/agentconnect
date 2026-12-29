@@ -259,7 +259,11 @@ describe('the conversation composer with a recording open', () => {
     await act(async () => mic()!.click())
     await settle()
     expect(mic()?.getAttribute('data-voice-input')).toBe('finishing')
-    expect(live.pgTranscribe).toHaveBeenCalledWith('session-1', { mimeType: 'audio/webm', data: btoa('\u0007') })
+    expect(live.pgTranscribe).toHaveBeenCalledWith(
+      'session-1',
+      { mimeType: 'audio/webm', data: btoa('\u0007') },
+      expect.any(AbortSignal)
+    )
     await enter()
     expect(live.pgSend).not.toHaveBeenCalled()
 

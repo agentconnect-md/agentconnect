@@ -83,7 +83,8 @@ export interface VoiceEnv {
 }
 /** What a composer gives the recorder: where a clip goes and where its text lands. */
 export interface VoiceBinding {
-  transcribe(clip: VoiceClip): Promise<VoiceOutcome>
+  /** `signal` aborts when the clip's audio is discarded; a clip not yet on the wire must then not be sent. */
+  transcribe(clip: VoiceClip, signal: AbortSignal): Promise<VoiceOutcome>
   insert(text: string): void
   onUnavailable?(): void
 }
@@ -99,6 +100,8 @@ interface Segment {
   ended: boolean
   /** The segment's file, there once the recorder has stopped. */
   cut: Promise<Blob>
+  /** Make the file from the chunks so far; once. */
+  finish(): void
 }
 interface Live {
   stream: VoiceStream
@@ -199,6 +202,8 @@ export class VoiceInput {
   private flight: Promise<unknown> = Promise.resolve()
   // Raised whenever held audio is dropped, so an answer that comes later is ignored.
   private generation = 0
+  // Aborted with each raise of the generation, so a clip still waiting for its socket is never sent.
+  private abort = new AbortController()
   private attempt = 0
   // Watches for the page being hidden while the microphone is being asked for; a recording that has begun goes on behind another tab.
   private unwatch: (() => void) | undefined
@@ -257,8 +262,7 @@ export class VoiceInput {
   withdraw(): void {
     if (this.snapshot.state === 'requesting' || this.isOpen()) return
     if (this.snapshot === IDLE) return
-    this.generation++
-    this.queue = []
+    this.drop()
     this.set(IDLE)
   }
 
@@ -285,8 +289,7 @@ export class VoiceInput {
     if (recording && recording !== this) recording.end()
     recording = this
     // A new recording withdraws Retry and releases its audio.
-    this.generation++
-    this.queue = []
+    this.drop()
     // Made inside the click, where a browser lets an audio context start.
     const meter = this.env.meter()
     const attempt = ++this.attempt
@@ -349,13 +352,16 @@ export class VoiceInput {
       lastLoud: now,
       spoke: false,
       ended: false,
-      cut
+      cut,
+      finish: () => {
+        segment.ended = true
+        settle(new Blob(segment.chunks, { type: recorder.mimeType.split(';')[0] }))
+      }
     }
     // Set when the recorder is made, not when it is asked to stop: a microphone that goes away stops it unasked, and that stop is the only one it sends.
     recorder.onstop = () => {
       if (segment.ended) return
-      segment.ended = true
-      settle(new Blob(segment.chunks, { type: recorder.mimeType.split(';')[0] }))
+      segment.finish()
       if (this.live?.segment === segment) this.end('lost')
     }
     recorder.ondataavailable = (event) => {
@@ -364,8 +370,9 @@ export class VoiceInput {
       segment.bytes += event.data.size
       if (live.segment === segment && segment.bytes >= VOICE_CUT_BYTES) this.cut()
     }
-    live.segment = segment
+    // Started before it becomes the segment in progress: a recorder that refuses to start leaves none behind.
     recorder.start(TIMESLICE_MS)
+    live.segment = segment
   }
 
   /** Stop the segment in progress; a kept one that held speech joins the queue in the order it was cut. */
@@ -375,8 +382,14 @@ export class VoiceInput {
     // Whatever closes it, a segment with a stretch nobody read the level in is not known to be silence.
     if (this.unheard(this.live, segment, Date.now()) >= VOICE_SLOW_TICK_MS) segment.spoke = true
     this.live.segment = undefined
-    // A recorder that already stopped refuses a second stop and sends no second event.
-    if (!segment.ended) segment.recorder.stop()
+    // A recorder that already stopped refuses a second stop and sends no second event; one that refuses this stop sends none either.
+    if (!segment.ended) {
+      try {
+        segment.recorder.stop()
+      } catch {
+        segment.finish()
+      }
+    }
     // A segment in which the level never reached the threshold is silence and is not sent.
     if (!keep || !segment.spoke) return
     this.queue.push(segment.cut)
@@ -388,7 +401,12 @@ export class VoiceInput {
     this.closeSegment(true)
     // More than the limit waiting unsent means transcription is not keeping up.
     if (this.queue.length - (this.sending ? 1 : 0) > VOICE_QUEUE_MAX) return this.end('behind')
-    this.openSegment()
+    try {
+      this.openSegment()
+    } catch {
+      // No recorder for the next segment: the microphone is released and what was said so far still becomes text.
+      this.end('lost')
+    }
   }
 
   /** How long this segment has gone without a level reading. */
@@ -456,8 +474,15 @@ export class VoiceInput {
   private discard(): void {
     this.closeSegment(false)
     this.release()
+    this.drop()
+  }
+
+  /** Let go of every clip that is not text yet, the one in flight included. */
+  private drop(): void {
     this.generation++
     this.queue = []
+    this.abort.abort()
+    this.abort = new AbortController()
   }
 
   private shift(): void {
@@ -471,6 +496,7 @@ export class VoiceInput {
     try {
       while (this.queue.length) {
         const generation = this.generation
+        const { signal } = this.abort
         const blob = await this.queue[0]!
         if (generation !== this.generation) continue
         if (!blob.size) {
@@ -485,7 +511,7 @@ export class VoiceInput {
         }
         const clip = await clipOf(blob)
         if (generation !== this.generation) continue
-        const call = this.flight.then(() => this.binding?.transcribe(clip) ?? FAILED)
+        const call = this.flight.then(() => this.binding?.transcribe(clip, signal) ?? FAILED)
         this.flight = call.catch(() => undefined)
         const outcome = await call.catch(() => FAILED)
         if (generation !== this.generation) continue

@@ -562,3 +562,38 @@ describe('before a recording', () => {
     expect(t.meterClose).toHaveBeenCalled()
   })
 })
+
+describe('recorder failures at a segment boundary', () => {
+  it.each(['construct', 'start'])(
+    'releases the microphone and drains previous speech if the next recorder cannot %s',
+    async (stage) => {
+      const t = setup({ answer: { ok: true, text: 'first' } })
+      await t.begin()
+      const fail = (): never => {
+        throw new DOMException('codec error', 'NotSupportedError')
+      }
+      t.env.recorder = () => {
+        if (stage === 'construct') return fail()
+        const r = new FakeRecorder(2)
+        r.start = fail
+        r.stop = () => {}
+        return r
+      }
+      try {
+        await t.speak(VOICE_SEGMENT_MIN_MS)
+        t.state.level = 0
+        const cut = () => vi.advanceTimersByTime(VOICE_PAUSE_MS)
+        expect.soft(cut).not.toThrow()
+        await flush()
+        expect.soft(t.track.stop).toHaveBeenCalled()
+        expect.soft(t.inserted).toEqual(['first'])
+        await t.speak(100)
+        t.voice.stop()
+        await flush()
+        expect(t.voice.isOpen()).toBe(false)
+      } finally {
+        t.voice.reset()
+      }
+    }
+  )
+})
