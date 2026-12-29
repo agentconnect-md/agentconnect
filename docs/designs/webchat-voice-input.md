@@ -691,6 +691,12 @@ reading comes, which needs no browser-specific event:
   recording goes on in a new segment. A page that comes back after the five minutes ends
   at the limit, and one whose microphone was taken meanwhile ends as below.
 
+The stretch without a reading is counted within the segment and looked at wherever a
+segment closes, not only at the next reading: a paused page that comes back may hand over
+its audio first, and a cut by size or a Stop that runs before the late reading still
+sends the segment. A segment opened by such a cut has missed nothing, so the late reading
+leaves it alone.
+
 How much each browser slows a background page's timer, and whether it keeps giving the
 page audio there, has not been measured: the tabs the test tools open never leave the
 foreground. The rule assumes the worst of both.

@@ -332,6 +332,31 @@ describe('ending a recording', () => {
     expect(t.track.stop).not.toHaveBeenCalled()
   })
 
+  it('sends the segment across a pause when its size cuts it before the late reading comes', async () => {
+    const t = setup()
+    await t.begin()
+    await t.quiet(1_000)
+    vi.setSystemTime(Date.now() + 5_000)
+    t.recorders[0]!.feed(new Uint8Array(VOICE_CUT_BYTES))
+    await flush()
+    expect(t.calls).toHaveLength(1)
+    // The late reading finds a segment that has missed nothing, and leaves it alone.
+    await t.quiet(20)
+    expect(t.recorders).toHaveLength(2)
+    expect(t.calls).toHaveLength(1)
+    expect(t.voice.getSnapshot().state).toBe('recording')
+  })
+
+  it('sends the segment across a pause when Stop comes before the late reading', async () => {
+    const t = setup()
+    await t.begin()
+    await t.quiet(1_000)
+    vi.setSystemTime(Date.now() + 5_000)
+    t.voice.stop()
+    await flush()
+    expect(t.calls).toHaveLength(1)
+  })
+
   it('ends at the limit when a paused page comes back after it', async () => {
     const t = setup()
     await t.begin()

@@ -372,6 +372,8 @@ export class VoiceInput {
   private closeSegment(keep: boolean): void {
     const segment = this.live?.segment
     if (!this.live || !segment) return
+    // Whatever closes it, a segment with a stretch nobody read the level in is not known to be silence.
+    if (this.unheard(this.live, segment, Date.now()) >= VOICE_SLOW_TICK_MS) segment.spoke = true
     this.live.segment = undefined
     // A recorder that already stopped refuses a second stop and sends no second event.
     if (!segment.ended) segment.recorder.stop()
@@ -389,12 +391,18 @@ export class VoiceInput {
     this.openSegment()
   }
 
+  /** How long this segment has gone without a level reading. */
+  private unheard(live: Live, segment: Segment, now: number): number {
+    return now - Math.max(live.lastTick, segment.startedAt)
+  }
+
   private tick(): void {
     const live = this.live
     const segment = live?.segment
     if (!live || !segment) return
     const now = Date.now()
-    const late = now - live.lastTick
+    // Counted within this segment: one opened by a cut that ran before this late reading has missed nothing.
+    const late = this.unheard(live, segment, now)
     live.lastTick = now
     const level = live.meter.level()
     live.peak = Math.max(live.peak, level)
