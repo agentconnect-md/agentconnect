@@ -138,7 +138,6 @@ function useAvailableHeight(
 }
 
 interface Dictation {
-  key: string
   id: Promise<string | undefined>
   minted?: string
 }
@@ -476,7 +475,7 @@ export default function HomeView() {
   // Dictation needs a conversation's socket before the first message, so the one Send would open is opened when the first clip is cut (webchat-voice-input.md §8.4).
   const voice = useVoiceInput()
   const voiceOpen = useVoiceOpen(voice)
-  // `minted` is a playground session this page made for it: Send reuses it for the same selection, and one never sent is discarded.
+  // Held for the selection it was opened for. `minted` is a playground session this page made for it: Send reuses it, and one never sent is discarded.
   const dictation = useRef<Dictation | undefined>(undefined)
   const [dictationId, setDictationId] = useState<string | undefined>(undefined)
   const playgroundOptions = !multi && gitWorkspace ? { worktree } : undefined
@@ -485,13 +484,16 @@ export default function HomeView() {
     if (dictation.current) return dictation.current.id
     if (!agent) return Promise.resolve(undefined)
     const target = agent
-    const entry: Dictation = { key: selectionKey, id: Promise.resolve(undefined) }
+    const entry: Dictation = { id: Promise.resolve(undefined) }
+    dictation.current = entry
     const mint = (options?: Parameters<typeof openPlayground>[2]): string =>
       (entry.minted = openPlayground(target, options?.coordinator ? undefined : members, options))
     entry.id =
       coordinated && activeOrg
         ? openCoordinatorConversation(activeOrg.id, target.id).then(
             (opened) => {
+              // The page was left or the selection changed while the coordinator opened: nothing is opened for a composer that no longer asks.
+              if (dictation.current !== entry) return undefined
               if (!opened.sessionId) return mint({ conversationId: opened.conversationId, coordinator: true })
               pgAttach(opened.sessionId, target.id, opened.conversationId)
               return opened.sessionId
@@ -499,7 +501,6 @@ export default function HomeView() {
             () => undefined
           )
         : Promise.resolve(mint(playgroundOptions))
-    dictation.current = entry
     void entry.id.then((id) => {
       if (dictation.current !== entry) return
       // A coordinator that did not open is asked for again by the next clip.
@@ -508,23 +509,24 @@ export default function HomeView() {
     })
     return entry.id
   }
-  /** The dictation's session where Send can use it; one opened for another selection is discarded. */
+  /** The dictation's session where Send can use it. */
   const takeDictation = (): string | undefined => {
     const held = dictation.current
     dictation.current = undefined
     setDictationId(undefined)
-    if (!held?.minted) return undefined
-    if (held.key === selectionKey) return held.minted
-    pgDiscard(held.minted)
-    return undefined
+    return held?.minted
   }
   const discardDictation = useRef(pgDiscard)
   discardDictation.current = pgDiscard
+  // A session opened for one selection carries no clip for another, on another daemon it may be: it goes when the selection changes and when the page is left, and the next clip opens the new selection's.
   useEffect(
     () => () => {
-      if (dictation.current?.minted) discardDictation.current(dictation.current.minted)
+      const held = dictation.current
+      dictation.current = undefined
+      setDictationId(undefined)
+      if (held?.minted) discardDictation.current(held.minted)
     },
-    []
+    [selectionKey]
   )
 
   // Send only after the coordinator opens; a refusal leaves the draft available for retry.

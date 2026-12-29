@@ -1201,11 +1201,15 @@ browser and the organization's key, and the relay's answer is read as in a conve
 once the socket is ready. A conversation that does not open reads as a failed clip, kept
 for Retry, and the next clip asks again. An agent reached over AHP has no button.
 
-Send reuses the session a dictation opened when the selection is still the one it was
-opened for. One opened for another agent, roster or worktree choice is discarded and Send
-opens its own; the text stays in the box. A session the page opened and never sent is
-discarded when the page is left, so no empty entry stays in the session list; the
-coordinator's own session is never discarded. Send and Enter over a recording behave as in
+A session is held for the selection it was opened for. When the agent, the roster or the
+worktree choice changes it is let go at once, a session the page opened being discarded,
+and the next clip opens the new selection's: a clip must not travel on a socket to the
+agent chosen before, whose daemon may be another one. The text stays in the box, and a
+clip that was on that socket fails and is kept for Retry. Send reuses the session a
+dictation opened. A session the page opened and never sent is discarded when the page is
+left, so no empty entry stays in the session list; the coordinator's own session is never
+discarded. A coordinator that answers after the page was left or the selection changed
+opens nothing. Send and Enter over a recording behave as in
 a conversation (§6.2).
 
 The capsule floats over the composer's top edge as it does in a conversation (§6.4). The

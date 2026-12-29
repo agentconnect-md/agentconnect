@@ -1026,17 +1026,47 @@ describe('HomeView dictation', () => {
     expect(mocks.pgDiscard).toHaveBeenCalledWith('pg_1')
   })
 
-  it('discards it and opens another when the selection changed before Send', async () => {
+  it('discards it as soon as the selection changes, and the next clip opens the new selection\u2019s', async () => {
     mocks.agents = [agent(), agent({ id: 'a2', name: 'deploy' })]
     mocks.daemons = [daemon()]
     await render()
     await openSession()
     mocks.openPlayground.mockReturnValue('pg_2')
     await act(async () => mocks.picker!.onToggleAgent('a2'))
-    await sendText('hello')
     expect(mocks.pgDiscard).toHaveBeenCalledWith('pg_1')
+    expect(mocks.voice!.sessionId).toBeUndefined()
+    expect(await openSession()).toBe('pg_2')
+    expect(mocks.openPlayground).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'a1' }),
+      [expect.objectContaining({ id: 'a2' })],
+      undefined
+    )
+    await sendText('hello')
     expect(mocks.openPlayground).toHaveBeenCalledTimes(2)
     expect(mocks.pgSend.mock.calls[0]![0]).toBe('pg_2')
+    expect(mocks.pgDiscard).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens nothing for a coordinator that answers after the page is left or the selection changed', async () => {
+    mocks.agents = [agent(), agent({ id: 'a2', name: 'deploy' })]
+    mocks.daemons = [daemon({ caps: { features: ['session-mode-auto-v1'] } })]
+    const answers: Array<(entry: { conversationId: string; sessionId?: string }) => void> = []
+    const pending = () =>
+      new Promise<{ conversationId: string; sessionId?: string }>((resolve) => answers.push(resolve))
+    mocks.openCoordinator.mockImplementationOnce(pending).mockImplementationOnce(pending)
+    await render()
+    const first = mocks.voice!.openSession()
+    await act(async () => mocks.picker!.onToggleAgent('a2'))
+    await act(async () => answers[0]!({ conversationId: 'conv-co', sessionId: 'sess-co' }))
+    expect(await first).toBeUndefined()
+    await act(async () => mocks.picker!.onToggleAgent('a2'))
+    const second = mocks.voice!.openSession()
+    await leave()
+    await act(async () => answers[1]!({ conversationId: 'conv-co' }))
+    expect(await second).toBeUndefined()
+    expect(mocks.pgAttach).not.toHaveBeenCalled()
+    expect(mocks.openPlayground).not.toHaveBeenCalled()
+    expect(mocks.pgDiscard).not.toHaveBeenCalled()
   })
 
   it('attaches the coordinator session the member already has, and leaves it alone', async () => {
