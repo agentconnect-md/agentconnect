@@ -37,7 +37,6 @@ export interface MeetingJoinAsk {
   url: string
   record?: MeetingRecord
   joinMode?: MeetingJoinMode
-  allowLookups?: boolean
   hosted?: MeetingHost
 }
 

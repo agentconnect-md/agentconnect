@@ -1905,8 +1905,8 @@ writes as "Writing to other conversations" allows, takes follow-ups and sends to
 ## The agent in a meeting
 
 Being built behind the `meetings` flag; the design is
-[google-meeting-service.md](designs/google-meeting-service.md) §8.5. An agent on an older daemon behaves as before until
-that daemon is updated.
+[google-meeting-service.md](designs/google-meeting-service.md) §8.5. An agent on an older daemon
+answers nothing in a call: its meetings are only recorded and transcribed until that daemon is updated.
 
 - **Every meeting has one session of its own.** It hears the whole call, answers in the meeting's chat, keeps the notes
   while people talk, and finishes them when the call is over. The console names it "Meeting". Asked for in a chat or an

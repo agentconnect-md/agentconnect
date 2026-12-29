@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
-  MEETING_IN_CALL_FEATURE,
   MEETING_SESSION_FEATURE,
   MEETING_SERVICE_FEATURE,
+  type MeetingEventKind,
   type MeetingRouteTicketClaims,
   type SessionMeetingEvent,
   type SessionMeetingEventResult
@@ -28,7 +28,7 @@ const claims: MeetingRouteTicketClaims = {
   exp: 1
 }
 
-const event = (n: number, route = 'good', kind: 'admitted' | 'ended' | 'ready' | 'speech' = 'admitted') => ({
+const event = (n: number, route = 'good', kind: MeetingEventKind = 'admitted') => ({
   id: `00000000-0000-4000-8000-00000000000${n}`,
   route,
   meetingId: MEETING,
@@ -112,18 +112,24 @@ describe('meeting event relay', () => {
   })
 
   it('relays speech only to a daemon that follows the call, and is done with it otherwise (§8.5)', async () => {
-    const old = build()
-    expect(await old.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'delivered' }])
-    expect(old.sent).toEqual([])
-    for (const feature of [MEETING_IN_CALL_FEATURE, MEETING_SESSION_FEATURE]) {
-      const able = build({
-        daemon: () => ({ state: 'READY', capabilities: { features: [MEETING_SERVICE_FEATURE, feature] } })
-      })
-      await able.relay.relay([event(1, 'good', 'speech')])
-      expect(able.sent.map((frame) => frame.kind)).toEqual(['speech'])
+    const offering = (...features: string[]) =>
+      build({ daemon: () => ({ state: 'READY', capabilities: { features: [MEETING_SERVICE_FEATURE, ...features] } }) })
+    for (const old of [offering(), offering('meeting-in-call-v3')]) {
+      expect(await old.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'delivered' }])
+      expect(old.sent).toEqual([])
     }
+    const able = offering(MEETING_SESSION_FEATURE)
+    await able.relay.relay([event(1, 'good', 'speech')])
+    expect(able.sent.map((frame) => frame.kind)).toEqual(['speech'])
     const away = build({ daemon: () => undefined })
     expect(await away.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'retry' }])
+  })
+
+  it('is done with a mentioned event of an older service, and goes on with the next one (§20)', async () => {
+    const { relay, sent } = build()
+    const results = await relay.relay([event(1, 'good', 'mentioned'), event(2, 'good', 'ended')])
+    expect(results.map((r) => r.status)).toEqual(['delivered', 'delivered'])
+    expect(sent.map((frame) => frame.kind)).toEqual(['ended'])
   })
 
   it('rejects a bad ticket and a purged session, and sends nothing for them', async () => {
@@ -262,18 +268,6 @@ describe('a console join, whose session does not exist yet (§14)', () => {
     const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current })
     expect(await relay.relay([event(1)])).toEqual([{ id: event(1).id, status: 'delivered' }])
     expect(sent[0]).toMatchObject({ sessionId: 'session-1', conversationId: CONVERSATION })
-    expect(sent[0]).not.toHaveProperty('lookups')
-  })
-
-  it('says that its sender allowed internal lookups, from the ticket alone (§8.5)', async () => {
-    const readTicket = () => ({ ...claims, lk: true as const })
-    const { relay, sent } = build({ sessions: none, reservations: reserved(), daemon: current, readTicket })
-    await relay.relay([event(1)])
-    expect(sent[0]).toMatchObject({ conversationId: CONVERSATION, lookups: true })
-    // Once the session is there its own switch decides.
-    const later = build({ readTicket })
-    await later.relay.relay([event(1)])
-    expect(later.sent[0]).not.toHaveProperty('lookups')
   })
 
   it('says who hosts beside the conversation, from the ticket alone (§8.5)', async () => {

@@ -1,4 +1,4 @@
-// The live pass (google-meeting-service.md §7.2): each utterance or chunk transcribed with its speaker, stored on the meeting's clock, and the event that tells the agent: `speech`, or `mentioned` where it cannot answer.
+// The live pass (google-meeting-service.md §7.2): each utterance or chunk transcribed with its speaker, stored on the meeting's clock, and the `speech` event that tells an agent which can answer.
 import { MEETING_LIVE_STATES, type SlotAudioTurn, type SlotScreenTurn } from '@agentconnect.md/protocol'
 import type { Clock } from '../clock.js'
 import { countTranscription } from '../meetings/usage.js'
@@ -6,7 +6,7 @@ import type { Db, PrismaClient } from '../persistence/prisma.js'
 import type { AudioChunk, AudioSink, MissedAudio, RunnerHub } from '../runner/hub.js'
 import type { Credentials } from './credentials.js'
 import { speakerContext } from './context.js'
-import { mentionDue, mentions, callsAgent, spokenCommand } from './mention.js'
+import { callsAgent, spokenCommand } from './mention.js'
 import { TranscribeError, transcriptIssueOf, type TranscriptionClient } from './openai.js'
 import { errorName } from '../errors.js'
 
@@ -25,7 +25,6 @@ export interface LiveTranscriberDeps {
   credentials: Credentials
   client: TranscriptionClient
   model: string
-  mentionMinIntervalSec: number
   /** Reaches the runner's switches for audio and shared screens. */
   turn?: RunnerHub['turn']
   /** Waits between tries; tests pass a short one. */
@@ -187,14 +186,14 @@ export class LiveTranscriber implements AudioSink {
     await this.store(chunk, rowId, text)
   }
 
-  /** Turns the held row into speech, or removes it when nothing was said, and, under the meeting's lock, decides the event, so replicas share one allowance. */
+  /** Turns the held row into speech, or removes it when nothing was said, and, under the meeting's lock, queues the event. */
   private async store(chunk: AudioChunk, rowId: bigint, text: string): Promise<void> {
     const { prisma, clock } = this.deps
     let used: { podId: string; slot: number; turns: (SlotScreenTurn | SlotAudioTurn)[] } | undefined
-    const told = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM meeting WHERE id = ${chunk.meetingId}::uuid FOR UPDATE`
       const meeting = await tx.meeting.findUnique({ where: { id: chunk.meetingId } })
-      if (!meeting) return false
+      if (!meeting) return
       const now = clock.now()
       // Counted before anything else: the call was answered, and billed.
       await countTranscription(tx, meeting, 1, chunk.durationMs, now)
@@ -202,12 +201,11 @@ export class LiveTranscriber implements AudioSink {
         await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptIssue: null } })
       // The row is the utterance's only while it is still missed; the after-call retry may have taken it.
       const held = await tx.transcriptSegment.findFirst({ where: { id: rowId, kind: 'missed' }, select: { id: true } })
-      if (!held) return false
+      if (!held) return
       if (!text) {
         await tx.transcriptSegment.delete({ where: { id: rowId } })
-        return false
+        return
       }
-      const live = (MEETING_LIVE_STATES as readonly string[]).includes(meeting.state)
       // A command for a switch is nobody's question; any other use of a name still counts.
       const spoken = spokenCommand(text, meeting.agentName, meeting.screenAllowed)
       const { audio, screen, both } = spoken.turn
@@ -239,27 +237,10 @@ export class LiveTranscriber implements AudioSink {
         where: { id: rowId },
         data: { kind: 'speech', text, mentioned: asked, seq: await nextSeq(tx, meeting.id), createdAt: now }
       })
-      const kind = meeting.spokenName ? 'speech' : 'mentioned'
-      const due =
-        kind === 'speech'
-          ? spoken.rest.trim() !== ''
-          : mentions(spoken.rest, meeting.agentName) &&
-            mentionDue(meeting.lastMentionAt, now, this.deps.mentionMinIntervalSec)
       if (meeting.transcriptState === 'none')
         await tx.meeting.update({ where: { id: meeting.id }, data: { transcriptState: 'live' } })
-      if (!live || !due) return false
-      if (kind === 'speech') await queueSpeech(tx, meeting, now)
-      else {
-        const seq = meeting.lastEventSeq + 1
-        await tx.meeting.update({ where: { id: meeting.id }, data: { lastEventSeq: seq, lastMentionAt: now } })
-        await tx.eventOutbox.create({
-          data: { meetingId: meeting.id, seq, kind, createdAt: now, nextAttemptAt: now }
-        })
-      }
-      return kind
+      if (meeting.spokenName && spoken.rest.trim() !== '') await queueSpeech(tx, meeting, now)
     })
-    // Only the rare one is logged: speech has an event every few seconds.
-    if (told === 'mentioned') this.log('mentioned', { meeting: chunk.meetingId })
     for (const turn of used?.turns ?? []) {
       this.log('command-spoken', { meeting: chunk.meetingId, what: turn.type, on: turn.on })
       await this.deps.turn?.(used!.podId, used!.slot, turn)

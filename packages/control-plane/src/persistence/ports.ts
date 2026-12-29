@@ -4095,7 +4095,6 @@ export interface MeetingScheduleAsk {
   record: MeetingRecord
   joinMode: MeetingJoinMode
   hosted: MeetingHost | null
-  allowLookups: boolean
 }
 
 /** When it goes: a wall-clock start in a zone, how it repeats, and its next occurrence. */

@@ -1,4 +1,4 @@
-// The `mentioned` event (google-meeting-service.md §8.5): the agent's name in the live text, at most once per interval where no question can be answered.
+// What a text says to the agent (google-meeting-service.md §7.6, §8.5): its name, which marks the segment, and the commands for the recording switches.
 
 import { RECORDING_COMMANDS, type RecordingCommand } from '@agentconnect.md/protocol'
 
@@ -7,25 +7,22 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Whether `text` says `name`: as a whole word, case and accents aside, or anywhere for a name in an unspaced script. */
-export const mentions = (text: string, name: string): boolean => says(text, name, '[\\p{L}\\p{N}]')
-
 /** What every agent answers to beside its own name (§8.5). */
 export const NOTETAKER_NAMES = ['notetaker', 'note taker', '会议纪要员', '纪要员']
 
-/** Whether `text` calls the agent (§8.5), `name` null where no question can be answered: as `mentions`, but hyphens and underscores are spaces, and a neighbour in an unspaced script does not make a name part of a longer word. */
+/** Whether `text` calls the agent (§8.5), `name` null where no question can be answered: as a whole word, or anywhere for a name in an unspaced script. Case, accents, hyphens and underscores do not count, and a neighbour in an unspaced script does not make a name part of a longer word. */
 export const callsAgent = (text: string, name: string | null): boolean =>
-  name !== null &&
-  [name, ...NOTETAKER_NAMES].some((n) => says(spaced(text), spaced(n), `(?!${UNSPACED.source})[\\p{L}\\p{N}]`))
+  name !== null && [name, ...NOTETAKER_NAMES].some((n) => says(spaced(text), spaced(n)))
 
 const spaced = (value: string): string => value.normalize('NFKD').replace(/[\p{Pd}_]/gu, ' ')
 
-function says(text: string, name: string, wordChar: string): boolean {
+function says(text: string, name: string): boolean {
   const fold = (value: string): string => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
   const wanted = fold(name).trim().replace(/\s+/g, ' ')
   if (!wanted) return false
   const said = fold(text).replace(/\s+/g, ' ')
   if (UNSPACED.test(wanted)) return said.includes(wanted)
+  const wordChar = `(?!${UNSPACED.source})[\\p{L}\\p{N}]`
   return new RegExp(`(?<!${wordChar})${escape(wanted)}(?!${wordChar})`, 'u').test(said)
 }
 
@@ -79,9 +76,4 @@ export function isTypedCommand(text: string, screens: boolean): boolean {
     .replace(/\s+/g, ' ')
     .toLowerCase()
   return commandOf(said, screens) !== undefined
-}
-
-/** Whether a mention may be sent now, given when the last one was. */
-export function mentionDue(last: Date | null, now: Date, minIntervalSec: number): boolean {
-  return !last || now.getTime() - last.getTime() >= minIntervalSec * 1000
 }

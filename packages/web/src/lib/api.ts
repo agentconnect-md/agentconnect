@@ -10103,12 +10103,11 @@ export function fetchSessionMeeting(sessionId: string): Promise<{ meeting: Meeti
   return apiGet(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/meeting`)
 }
 
-/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `screens` allows `record: 'screen'`, `lookups` allows `allowLookups`, `hosted` takes who hosts (google-meeting-service.md §14). */
+/** The agent's recent meetings, and what a join can do now: `outOfCredits` refuses every one, `transcribeOnly` allows `record: 'none'`, `screens` allows `record: 'screen'`, `hosted` takes who hosts (google-meeting-service.md §14). */
 export interface AgentMeetingsDto {
   meetings: AgentMeeting[]
   outOfCredits?: boolean
   transcribeOnly?: boolean
-  lookups?: boolean
   screens?: boolean
   hosted?: boolean
   /** The caller's own scheduled joins that are being sent or were not sent (§14.1); absent when there are none. */
@@ -10129,7 +10128,6 @@ export interface MeetingJoinInput {
   url: string
   record: MeetingRecord
   joinMode?: MeetingJoinMode
-  allowLookups?: boolean
   hosted?: MeetingHost
 }
 
@@ -10148,7 +10146,6 @@ export interface MeetingScheduleDto {
   record: MeetingRecord
   joinMode: MeetingJoinMode
   hosted?: MeetingHost
-  allowLookups?: boolean
   timezone: string
   date: string
   time: string

@@ -1889,8 +1889,8 @@ call from its start to its end, answers in the meeting's chat, keeps the notes w
 when the call is over. There is no second session beside it and no separate reading of the whole transcript
 afterwards.
 
-A daemon that can do this advertises `meeting-session-v1`. For an agent on an older daemon the Control Plane and the
-service keep doing what they did before this revision, until that daemon is updated.
+A daemon that can do this advertises `meeting-session-v1`. On an older daemon nothing is answered in the call: the meeting
+is only recorded and transcribed until that daemon is updated.
 
 **One risk is open.** No live call has shown somebody who joined without a Google Account. The rule below counts them as
 from outside by the anonymous field, which was read in Meet's page code only. If Meet marked them in another way, an answer
@@ -2306,9 +2306,9 @@ meeting/grant/result  { ok: true, token, expiresAt, serviceUrl }
 | `unavailable`   | The Control Plane could not decide.                                                                                                                         |
 
 - **`spn` and `cht`** are set together for a daemon that advertises `meeting-session-v1`, where the deployment stores
-  artifacts, since without a notes page nobody could approve. A daemon with `meeting-in-call-v3` alone gets `spn` as
-  before. For a console join while the daemon is away the Control Plane does not know and leaves both out: nothing is
-  answered in that call, and the last turn writes its notes.
+  artifacts, since without a notes page nobody could approve. An older daemon gets neither.
+  For a console join while the daemon is away the Control Plane does not know and leaves both out: nothing is answered in
+  that call, and the last turn writes its notes.
 - For example, the claims of a join that uses them (the ids are made up):
 
   ```json
@@ -2539,6 +2539,8 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
 - **`speech` holds nothing up.** The service sends it in a request of its own, never makes a later event
   wait for it, and gives it up after two minutes. For a daemon without the capability the Control Plane drops it and answers `delivered`.
   An older Control Plane refuses the kind, and with it only that request.
+- **`mentioned`** is an event of older releases, which no service sends any more. For the release that drops it the Control
+  Plane answers `delivered` for one and passes it to no daemon, so that an older service beside a new one goes on (§20).
 - **No content.** The frame has no field for text. The daemon's sentence is chosen by `kind`.
   The ticket id, session, agent and requester on the frame come from the ticket, never from the service's
   own fields.
@@ -3261,8 +3263,8 @@ The meeting session's own state, in the daemon's store: SQLite on a self-hosted 
 | `hosted`            | text      | `ours`, `other` or `unknown`.                                             |
 | `notesArtifactId`   | text null | Once the notes are published.                                             |
 
-`lookups` is no longer used. **`meeting_service_ticket`** keeps the read position, the counts of rounds and answers, and when the last
-answer was posted, as today.
+**`meeting_service_ticket`** keeps the read position, the counts of rounds and answers, and when the last answer was
+posted, as today.
 
 **`meeting_approval`**: one request (§8.5).
 
@@ -3842,7 +3844,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   like any other, and its use is billed to that session.
   - **Who may.** Whoever may view the agent, the rule of the console's chat with it.
   - **Hosted by** shows only while the agent's daemon is here and advertises `meeting-session-v1`, since any other answers
-    by the older rules. At the bottom the dialog says: "The notes page appears in a new conversation for you once the
+    nothing in the call. At the bottom the dialog says: "The notes page appears in a new conversation for you once the
     meeting starts."
   - **What refuses it**, each with its own words in the dialog: a link that is not a Meet link; the
     agent paused, without a daemon, or without the integration; the organization out of credits; the
@@ -4023,16 +4025,16 @@ All other settings stay and hold for every occurrence. A start in the past is re
 
 `meeting_schedule`, one row per scheduled join:
 
-| Column                                         | Type      | Notes                                                                                   |
-| ---------------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
-| `id`                                           | uuid PK   |                                                                                         |
-| `agentId`                                      | uuid      | References `agent_meeting_integration`; removing the integration deletes the row.       |
-| `orgId`, `userId`                              | text      | Who scheduled it; references `membership`, so leaving the organization deletes the row. |
-| `meetingCode`                                  | text      | The link, reduced to its code.                                                          |
-| `record`, `joinMode`, `hosted`, `allowLookups` |           | The settings of the join.                                                               |
-| `timezone`, `startTime`, `repeat`              | text      | An IANA zone, `10:00`, and `none`, `daily`, `weekdays`, `weekly` or `biweekly`.         |
-| `nextDate`, `nextAt`                           |           | The next occurrence: its date in that zone, and its instant. `nextAt` is indexed.       |
-| `createdAt`, `updatedAt`                       | timestamp |                                                                                         |
+| Column                            | Type      | Notes                                                                                   |
+| --------------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `id`                              | uuid PK   |                                                                                         |
+| `agentId`                         | uuid      | References `agent_meeting_integration`; removing the integration deletes the row.       |
+| `orgId`, `userId`                 | text      | Who scheduled it; references `membership`, so leaving the organization deletes the row. |
+| `meetingCode`                     | text      | The link, reduced to its code.                                                          |
+| `record`, `joinMode`, `hosted`    |           | The settings of the join.                                                               |
+| `timezone`, `startTime`, `repeat` | text      | An IANA zone, `10:00`, and `none`, `daily`, `weekdays`, `weekly` or `biweekly`.         |
+| `nextDate`, `nextAt`              |           | The next occurrence: its date in that zone, and its instant. `nextAt` is indexed.       |
+| `createdAt`, `updatedAt`          | timestamp |                                                                                         |
 
 The next date alone says which day of the week and which of the two weeks, so nothing else of the rule is kept, and skipping
 is moving on to the next date. Each `nextAt` is computed from date, time and zone, so ten o'clock stays ten o'clock when the clocks
@@ -4097,7 +4099,7 @@ scheduled it, and every route answers 404 with `MEETINGS_NOT_ENABLED` without a 
 
 ```text
 GET    /agents/:agentId/meeting-schedules
-→ 200 { schedules: [{ id, code, record, joinMode, hosted?, allowLookups?, timezone, date, time, repeat, nextAt, scheduledBy?, canEdit? }],
+→ 200 { schedules: [{ id, code, record, joinMode, hosted?, timezone, date, time, repeat, nextAt, scheduledBy?, canEdit? }],
         invited: [{ id, startsAt, repeats, title?, invitedBy? }],
         invitedUnread?: true }                         // the agent has an address, and its daemon is away
 POST   /agents/:agentId/meeting-schedules              // url, the settings of a join, timezone, date, time, repeat
@@ -4306,7 +4308,7 @@ meeting code appears only as a hash, since the code is what lets someone knock.
 - unreachable against lost: silence reserves and never replaces; a container the cluster
   reports terminated does; the bound that releases a pod, and the clock that does not run while
   the service is down;
-- the chat limiter with the signature counted, the `mentioned` matcher, the Meet URL rebuild, download
+- the chat limiter with the signature counted, the matcher of the agent's name, the Meet URL rebuild, download
   signatures;
 - utterances on recorded frames: the pause and longest-length cuts, trailing silence trimmed,
   the loudest source above the floor among those played within 100 ms, a frame with no such
@@ -4499,8 +4501,8 @@ On live Meet, on the test deployment, with the owner's agreement:
   they are read;
 - **the matcher:** a Latin name beside Chinese text, a name in Chinese, case, accents and width, a
   name inside a longer word, a name with hyphens said as words, each fixed name, and all of it typed;
-- **versions:** an older daemon with a new service and Control Plane, which answers and records as before; a session that
-  moves to an older daemon during the call;
+- **versions:** an older daemon with a new service and Control Plane, whose meetings are only recorded and
+  transcribed; a session that moves to an older daemon during the call;
 - **the judgement**, on the real models, offline and not in CI: the measurement that §8.5 asks for, run again whenever the
   prompt changes, and for a model before it joins the list;
 - **on live Meet**, with the owner's agreement: the fields of somebody not signed in, when one first
@@ -4640,7 +4642,11 @@ integration, and the status of
       meeting;
    7. the end of the old way: the Control Plane and the service drop `meeting-in-call-v3`, the lookups and the `mentioned` event, once
       every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
-      anywhere else. An older daemon's meetings are then only recorded and transcribed.
+      anywhere else. An older daemon's meetings are then only recorded and transcribed. It takes two releases, since old and
+      new processes run side by side during a rollout. The first sends, reads and writes nothing of it, but still accepts a
+      `mentioned` event. The second drops that kind from the contract and from the service's `event_kind`, the columns
+      `allowLookups` of the two tables of §14.1 and `last_mention_at` of `meeting`, and, with that store's next change,
+      `lookups` and `mentionedAt` of the daemon's tables.
 
 10. **The switch for audio** (§7.5, §7.6), behind `MEETINGS_ENABLED`, in two pull requests:
     1. the protocol, the service and the runner: the silence, the stretches, the lines, the typed and spoken commands, `turnAudio`;

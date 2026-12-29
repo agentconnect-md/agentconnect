@@ -170,6 +170,7 @@ enum EventKind {
   failed
   ended
   ready
+  // Written no more; dropped once no row can hold it.
   mentioned
   speech
 
@@ -219,7 +220,8 @@ model Meeting {
   lastEventSeq     Int             @default(0) @map("last_event_seq")
   chatSentCount    Int             @default(0) @map("chat_sent_count")
   lastChatAt       DateTime?       @map("last_chat_at") @db.Timestamptz(3)
-  lastMentionAt    DateTime?       @map("last_mention_at") @db.Timestamptz(3)
+  // Unused; ignored for one release, so that an older service beside this one keeps its column, then dropped.
+  lastMentionAt    DateTime?       @map("last_mention_at") @db.Timestamptz(3) @ignore
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   admittedAt       DateTime?       @map("admitted_at") @db.Timestamptz(3)
   endedAt          DateTime?       @map("ended_at") @db.Timestamptz(3)

@@ -1,24 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { mentionDue, mentions, callsAgent, isTypedCommand } from './mention.js'
+import { callsAgent, isTypedCommand } from './mention.js'
 
-describe('a mention of the agent (§8.3)', () => {
+describe('what a text says to the agent (§8.5)', () => {
   it('matches the name as a whole word, whatever its case or accents', () => {
-    expect(mentions('OK helper, what did we decide?', 'Helper')).toBe(true)
-    expect(mentions('Thanks, HÉLPER.', 'Helper')).toBe(true)
-    expect(mentions('Ask Review Bot about it', 'review  bot')).toBe(true)
-    expect(mentions('that was helpful', 'Helper')).toBe(false)
-    expect(mentions('the helpers are here', 'Helper')).toBe(false)
-    expect(mentions('anything', '  ')).toBe(false)
+    expect(callsAgent('OK helper, what did we decide?', 'Helper')).toBe(true)
+    expect(callsAgent('Thanks, HÉLPER.', 'Helper')).toBe(true)
+    expect(callsAgent('Ask Review Bot about it', 'review  bot')).toBe(true)
+    expect(callsAgent('that was helpful', 'Helper')).toBe(false)
+    expect(callsAgent('the helpers are here', 'Helper')).toBe(false)
+    expect(callsAgent('anything', '  ')).toBe(false)
   })
 
   it('matches a name in an unspaced script anywhere in the text', () => {
-    expect(mentions('小助手你记一下', '小助手')).toBe(true)
-    expect(mentions('我们下周再说', '小助手')).toBe(false)
+    expect(callsAgent('小助手你记一下', '小助手')).toBe(true)
+    expect(callsAgent('我们下周再说', '小助手')).toBe(false)
   })
 
   it('takes a name with pattern characters literally', () => {
-    expect(mentions('ask c++ bot now', 'C++ Bot')).toBe(true)
-    expect(mentions('ask cxx bot now', 'C.. Bot')).toBe(false)
+    expect(callsAgent('ask c++ bot now', 'C++ Bot')).toBe(true)
+    expect(callsAgent('ask cxx bot now', 'C.. Bot')).toBe(false)
   })
 
   it('finds the name right beside a script written without spaces, and never inside a longer word (§8.5)', () => {
@@ -28,8 +28,6 @@ describe('a mention of the agent (§8.3)', () => {
       expect(callsAgent(text, 'Nova')).toBe(false)
     expect(callsAgent('小诺你记一下', '小诺')).toBe(true)
     expect(callsAgent('问一下小诺2号', '小诺2号')).toBe(true)
-    // Where no question can be answered nothing is matched better than before.
-    expect(mentions('那个Nova你查一下', 'Nova')).toBe(false)
   })
 
   it('hears a name as people say it, with hyphens, underscores and spaces alike (§8.5)', () => {
@@ -45,7 +43,6 @@ describe('a mention of the agent (§8.3)', () => {
       expect(callsAgent(text, 'test-cloud-4')).toBe(false)
     expect(callsAgent('anything - at all', '--')).toBe(false)
     expect(callsAgent('test cloud 4, is it merged?', null)).toBe(false)
-    expect(mentions('test cloud 4, is it merged?', 'test-cloud-4')).toBe(false)
   })
 
   it('hears the names every agent answers to beside its own, where questions can be answered (§8.5)', () => {
@@ -70,13 +67,5 @@ describe('a mention of the agent (§8.3)', () => {
     for (const text of ['Start audio', '关闭录音。', 'stop recording']) expect(isTypedCommand(text, false)).toBe(true)
     for (const text of ['please stop video', 'stop video now', '', 'video'])
       expect(isTypedCommand(text, true)).toBe(false)
-  })
-
-  it('lets one mention through per interval', () => {
-    const at = (s: number) => new Date(1_000_000 + s * 1000)
-    expect(mentionDue(null, at(0), 60)).toBe(true)
-    expect(mentionDue(at(0), at(59), 60)).toBe(false)
-    expect(mentionDue(at(0), at(60), 60)).toBe(true)
-    expect(mentionDue(at(0), at(0), 0)).toBe(true)
   })
 })

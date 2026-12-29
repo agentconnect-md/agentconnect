@@ -3,8 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   MEETING_DIRECT_JOIN_FEATURE,
-  MEETING_IN_CALL_FEATURE,
-  MEETING_LOOKUPS_FEATURE,
   MEETING_SESSION_FEATURE,
   MEETING_TRANSCRIBE_ONLY_FEATURE,
   MEETING_SERVICE_EVENTS_PATH,
@@ -155,6 +153,7 @@ async function setup(
       read: async () => 'meeting-token-key-0123456789abcdefghijklmn\n'
     }),
     clock: systemClock,
+    notesPage: true,
     ...(opts.standing ? { standing: opts.standing } : {}),
     ...(opts.screenRecording ? { screenRecording: true } : {}),
     integration: async (id) => (await new PgAgentMeetingIntegrationRepo(prisma).get(id)) !== null,
@@ -218,11 +217,11 @@ async function setup(
     await stub.expectFrame('register/ok')
     return stub
   }
-  const join = (userId: string, url = LINK, record?: 'screen' | 'none', allowLookups?: boolean) =>
+  const join = (userId: string, url = LINK, record?: 'screen' | 'none') =>
     as(userId).inject({
       method: 'POST',
       url: `${ORG}/agents/${agentId}/meetings`,
-      payload: { url, ...(record ? { record } : {}), ...(allowLookups === undefined ? {} : { allowLookups }) }
+      payload: { url, ...(record ? { record } : {}) }
     })
   const list = async (userId: string) =>
     (await as(userId).inject({ method: 'GET', url: `${ORG}/agents/${agentId}/meetings` })).json().meetings as Record<
@@ -322,7 +321,7 @@ describe('POST /agents/:agentId/meetings', () => {
     const s = await setup({ agent: { name: 'test-cloud-4' } })
     const dana = await makeUser('dana')
     await s.join(dana)
-    await s.connect([...CURRENT, MEETING_IN_CALL_FEATURE])
+    await s.connect([...CURRENT, MEETING_SESSION_FEATURE])
     await s.join(dana, 'https://meet.google.com/xyz-abcd-efg')
     expect(s.service.bots.map((b) => b.spokenName)).toEqual([undefined, 'test-cloud-4'])
   })
@@ -439,20 +438,6 @@ describe('POST /agents/:agentId/meetings', () => {
     expect(res.statusCode).toBe(201)
     expect(res.json()).toMatchObject({ record: 'none' })
     expect(s.service.bots[0]).toMatchObject({ record: 'none' })
-  })
-
-  it('offers internal lookups while a daemon that can do them is here, and tells it what the sender chose (§8.5)', async () => {
-    const s = await setup()
-    const dana = await makeUser('dana')
-    const read = async () =>
-      (await s.as(dana).inject({ method: 'GET', url: `${ORG}/agents/${s.agentId}/meetings` })).json()
-    expect(await read()).not.toHaveProperty('lookups')
-    const seen = answering(await s.connect([...CURRENT, MEETING_LOOKUPS_FEATURE]))
-    expect(await read()).toMatchObject({ lookups: true })
-    await s.join(dana, LINK, undefined, true)
-    await s.join(dana, 'https://meet.google.com/xyz-abcd-efg')
-    for (const bot of s.service.bots) expect((await s.post(bot, 1)).status).toBe('delivered')
-    expect(seen.map((event) => event.lookups)).toEqual([true, undefined])
   })
 
   it('asks who hosts while a daemon that goes by it is here, and tells it what the sender said (§8.5)', async () => {

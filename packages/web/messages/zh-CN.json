@@ -3066,10 +3066,6 @@
           "anonymous": "匿名",
           "anonymousHint": "以名为 AgentConnect Notetaker 的访客身份加入。需要主持人准入，Google 也可能拒绝访客。"
         },
-        "lookups": {
-          "title": "允许查询内部信息",
-          "description": "会议中的任何人都可以提问，所有人都能看到回答。"
-        },
         "notesHint": "会议纪要将发送到为你新建的对话中。",
         "notesPageHint": "会议开始后，会议纪要会出现在为你新建的对话中。",
         "hostedBy": {

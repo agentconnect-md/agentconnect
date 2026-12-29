@@ -3066,10 +3066,6 @@
           "anonymous": "Anonymous",
           "anonymousHint": "Joins as a guest named AgentConnect Notetaker. The host has to admit it, and Google may refuse guests."
         },
-        "lookups": {
-          "title": "Allow internal lookups",
-          "description": "Anyone in the call can ask, and everyone sees the answers."
-        },
         "notesHint": "Notes will appear in a new conversation for you.",
         "notesPageHint": "Live notes will appear in a new conversation once the meeting starts.",
         "hostedBy": {

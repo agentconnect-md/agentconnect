@@ -206,7 +206,7 @@ const WEBCHAT_THREAD_TASK: Origin = {
   channel: 'conv-1',
   thread: '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 }
-// The questions asked in a call: under the conversation that sent the bot, whatever its kind.
+// A meeting's session: under the conversation that asked for the bot, whatever its kind.
 const CALL: Origin = { platform: 'webchat', channel: 'conv-1', thread: 'subsession:call-meeting-1' }
 const SLACK: Origin = { platform: 'slack', channel: 'C0123', thread: '1700000000.000100' }
 
@@ -594,7 +594,7 @@ describe.each([
     expect(header?.querySelector('[data-state-icon="done"]')).not.toBeNull()
   })
 
-  it('shows an answer given in a call as the result of its questions, on any conversation', async () => {
+  it('shows an answer of a meeting’s session as its result, on any conversation', async () => {
     wire.messages = [
       {
         ...message(1, 'agent-1', 'ANSWER MARKER'),
@@ -602,7 +602,7 @@ describe.each([
           taskReply: {
             taskId: CALL.thread,
             sessionId: 'call-1',
-            title: 'Questions in the call',
+            title: 'Google Meet abc-defg-hij',
             messageId: 'record-1',
             inReplyTo: 'record-1'
           }
@@ -613,7 +613,7 @@ describe.each([
     wire.subsessions = [
       {
         sessionId: 'call-1',
-        title: 'Questions in the call',
+        title: 'Google Meet abc-defg-hij',
         state: 'done',
         startedAt: '2026-10-01T00:00:00.000Z',
         visible: true,
@@ -625,7 +625,7 @@ describe.each([
 
     const card = container?.querySelector('[data-task-result-card]')
     expect(card?.textContent).toContain('ANSWER MARKER')
-    expect(card?.textContent).toContain('Questions in the call')
+    expect(card?.textContent).toContain('Google Meet abc-defg-hij')
     expect(text().match(/ANSWER MARKER/g)).toHaveLength(1)
     expect(card?.querySelector('[data-state-icon="done"]')).not.toBeNull()
     expect(wire.taskReads).toEqual([])

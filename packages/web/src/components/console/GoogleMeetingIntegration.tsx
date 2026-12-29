@@ -282,7 +282,6 @@ export function AgentGoogleMeetingCard({
           agent={agent}
           name={name}
           transcribeOnly={joins.read?.transcribeOnly === true}
-          lookups={joins.read?.lookups === true}
           hosts={joins.read?.hosted === true}
           screens={joins.read?.screens === true}
           schedule={joining.schedule}
@@ -584,7 +583,6 @@ function JoinMeetingDialog({
   agent,
   name,
   transcribeOnly,
-  lookups,
   hosts,
   screens,
   schedule,
@@ -595,8 +593,7 @@ function JoinMeetingDialog({
   agent: Agent
   name: string
   transcribeOnly: boolean
-  lookups: boolean
-  /** The agent's meetings have one session, which goes by who hosts (§8.5); it has no lookups to allow. */
+  /** The agent's meetings have one session, which goes by who hosts (§8.5). */
   hosts: boolean
   screens: boolean
   /** The scheduled join to change; absent for a new meeting. */
@@ -614,7 +611,6 @@ function JoinMeetingDialog({
   const [value, setValue] = useState(schedule ? meetUrl(schedule.code) : '')
   const [record, setRecord] = useState<MeetingRecord>(schedule?.record ?? 'audio')
   const [joinMode, setJoinMode] = useState<MeetingJoinMode>(schedule?.joinMode ?? 'account')
-  const [allowLookups, setAllowLookups] = useState(schedule?.allowLookups === true)
   const [hosted, setHosted] = useState<MeetingHost>(schedule?.hosted ?? 'ours')
   // Null while the notetaker is to go now; a scheduled join keeps the zone it was made in.
   const [when, setWhen] = useState<MeetingWhen | null>(schedule ? whenOf(schedule) : null)
@@ -655,7 +651,6 @@ function JoinMeetingDialog({
         setValue(meetUrl(now.code))
         setRecord(now.record)
         setJoinMode(now.joinMode)
-        setAllowLookups(now.allowLookups === true)
         setHosted(now.hosted ?? 'ours')
         setWhen(whenOf(now))
       }
@@ -675,7 +670,7 @@ function JoinMeetingDialog({
       url,
       record,
       ...(joinMode === 'anonymous' ? { joinMode } : {}),
-      ...(asksHost ? { hosted } : allowLookups ? { allowLookups } : {})
+      ...(asksHost ? { hosted } : {})
     }
     try {
       if (when) return await save(ask, when)
@@ -832,26 +827,6 @@ function JoinMeetingDialog({
                   {t(`hostedBy.${hosted}Hint`)}
                 </p>
               </div>
-            )}
-            {!asksHost && (lookups || allowLookups) && (
-              <label className="flex cursor-pointer items-start gap-[10px]">
-                <input
-                  type="checkbox"
-                  className="mt-[2px] flex-none accent-(--brand)"
-                  checked={allowLookups}
-                  disabled={sending}
-                  onChange={(event) => setAllowLookups(event.target.checked)}
-                  data-allow-lookups
-                />
-                <span className="min-w-0">
-                  <span className="block font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-                    {t('lookups.title')}
-                  </span>
-                  <span className="mt-[2px] block font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('lookups.description')}
-                  </span>
-                </span>
-              </label>
             )}
             <p className="m-0 font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
               {asksHost ? t('notesPageHint') : t('notesHint')}

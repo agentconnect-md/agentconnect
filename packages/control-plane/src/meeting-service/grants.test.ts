@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   MEETING_ROUTE_TICKET_MAX_TTL_MS,
   MEETING_AGENT_MEETINGS_PATH,
-  MEETING_IN_CALL_FEATURE,
   MEETING_SESSION_FEATURE,
   meetingLeavePath,
   MEETING_SESSION_STATUS_PATH,
@@ -193,16 +192,16 @@ describe('meeting grants', () => {
 
   it('names what the agent is asked by only where its daemon can answer in the call, whatever the runtime (§8.5)', async () => {
     const spn = async (runtime: string | null, features?: string[]) => {
-      const { grants, clock } = build()
+      const { grants, clock } = build({ notesPage: true })
       const result = await grants.grant(ORG, { ...agent, runtime }, DAEMON, join, features)
       if (!result.ok) throw new Error(result.message)
       return meetingSessionToken.verify(result.token, () => key, clock.now())!.spn
     }
-    const able = [MEETING_IN_CALL_FEATURE]
+    const able = [MEETING_SESSION_FEATURE]
     for (const runtime of ['claude-acp', 'codex-acp', 'dsh-acp', null])
       expect(await spn(runtime, able)).toBe('Helper Bot')
-    // One with v2 answers on some runtimes only.
-    expect(await spn('claude-acp', ['meeting-service-v1', 'meeting-in-call-v2'])).toBeUndefined()
+    // An older daemon's meetings are only recorded and transcribed.
+    expect(await spn('claude-acp', ['meeting-service-v1', 'meeting-in-call-v3'])).toBeUndefined()
     // A console join while the daemon is away.
     expect(await spn('claude-acp')).toBeUndefined()
   })
@@ -215,11 +214,8 @@ describe('meeting grants', () => {
       const { spn, cht } = meetingSessionToken.verify(result.token, () => key, clock.now())!
       return { spn, cht }
     }
-    const both = [MEETING_IN_CALL_FEATURE, MEETING_SESSION_FEATURE]
     expect(await claims(true, [MEETING_SESSION_FEATURE])).toEqual({ spn: 'Helper Bot', cht: true })
-    expect(await claims(true, both)).toEqual({ spn: 'Helper Bot', cht: true })
-    expect(await claims(false, both)).toEqual({ spn: undefined, cht: undefined })
-    expect(await claims(true, [MEETING_IN_CALL_FEATURE])).toEqual({ spn: 'Helper Bot', cht: undefined })
+    expect(await claims(false, [MEETING_SESSION_FEATURE])).toEqual({ spn: undefined, cht: undefined })
   })
 
   it('keeps who hosts in the ticket, as the console said, and nothing when it did not (§8.5)', async () => {
@@ -378,14 +374,6 @@ describe('meeting grants', () => {
       dmn: '00000000-0000-0000-0000-000000000000'
     })
     expect(grants.readTicket(claims!.rte!)).toMatchObject({ ses: 'session-1', usr: 'user-1', agt: AGENT })
-    expect(grants.readTicket(claims!.rte!)).not.toHaveProperty('lk')
-    // The service is told nothing of internal lookups: only the ticket it cannot read holds them.
-    await grants.join(ORG, agent, 'session-1', 'user-1', { url: link, allowLookups: true })
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ url: link })
-    const allowed = new Headers(calls[1]!.init.headers).get('authorization')!.slice('Bearer '.length)
-    expect(grants.readTicket(meetingSessionToken.verify(allowed, () => key, clock.now())!.rte!)).toMatchObject({
-      lk: true
-    })
     answer = () => Response.json({ ok: false, code: 'already_joined', message: 'taken' })
     expect(await send()).toEqual({ ok: false, code: 'already_joined', message: 'taken' })
     // A service from before this route joined nothing; a failure or a lost answer leaves that open.

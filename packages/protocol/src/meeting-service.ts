@@ -7,13 +7,9 @@ import { AGENT_PERMISSION_MAX_OPTIONS, AGENT_PERMISSION_OPTION_ID_MAX, AgentPerm
 export const MEETING_SERVICE_FEATURE = 'meeting-service-v1'
 /** The daemon opens a quick join's conversation from its first event, under the session id the CP fixed at the click (§14). */
 export const MEETING_DIRECT_JOIN_FEATURE = 'meeting-direct-join-v1'
-/** The daemon follows the call and answers in it on any runtime (§8.5), where v2 refused some; the CP sets `spn`, and relays `speech`, only toward one. */
-export const MEETING_IN_CALL_FEATURE = 'meeting-in-call-v3'
 /** The daemon knows a meeting that keeps no audio (§7.5); the CP joins with `record: 'none'` from the console only for one. */
 export const MEETING_TRANSCRIBE_ONLY_FEATURE = 'meeting-transcribe-only-v1'
-/** A daemon whose agents may look things up for a question in a call, where the meeting's requester allowed it (§8.5). */
-export const MEETING_LOOKUPS_FEATURE = 'meeting-lookups-v1'
-/** The daemon gives a meeting one session that hears the call, answers, keeps the notes and asks a member for approval (§8.5); the CP sets `spn` and `cht` for it. */
+/** The daemon gives a meeting one session that hears the call, answers, keeps the notes and asks a member for approval (§8.5); the CP sets `spn` and `cht`, and relays `speech`, only toward one. */
 export const MEETING_SESSION_FEATURE = 'meeting-session-v1'
 /** A daemon that answers `meeting/upcoming` (§14.1); the CP asks only one that says so. */
 export const MEETING_UPCOMING_FEATURE = 'meeting-upcoming-v1'
@@ -95,8 +91,6 @@ export const MeetingRouteTicketClaims = z
     agt: z.string().uuid(),
     ses: Id,
     usr: Id,
-    // The console's join allowed internal lookups (§8.5).
-    lk: z.literal(true).optional(),
     // Who hosts, as the console's join said (§8.5).
     hst: MeetingHost.optional(),
     iat: z.number().int().nonnegative(),
@@ -967,6 +961,7 @@ export type RunnerVideoPart = z.infer<typeof RunnerVideoPart>
 
 // ---------------------------------------------------------------- events (§8.3, §9.3)
 
+/** `mentioned` is sent no more; it is still read, since a service of an older release may send it during a rollout (§20). */
 export const MEETING_EVENT_KINDS = ['admitted', 'failed', 'ended', 'ready', 'mentioned', 'speech'] as const
 export const MeetingEventKind = z.enum(MEETING_EVENT_KINDS)
 export type MeetingEventKind = z.infer<typeof MeetingEventKind>
@@ -1050,8 +1045,6 @@ export const SessionMeetingEvent = z.object({
   at: Iso,
   // A quick join's conversation, which `sessionId` was fixed for before its session existed (§14).
   conversationId: z.string().uuid().optional(),
-  // Beside `conversationId`: whoever sent the bot allowed internal lookups (§8.5).
-  lookups: z.boolean().optional(),
   // Beside `conversationId`: who hosts, as the console's join said (§8.5).
   hosted: MeetingHost.optional()
 })
