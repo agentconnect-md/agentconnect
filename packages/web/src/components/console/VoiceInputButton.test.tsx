@@ -78,7 +78,8 @@ const settle = (ms = 60) => act(async () => void (await new Promise((resolve) =>
 const button = () => host.querySelector<HTMLButtonElement>('button[data-voice-input]')
 const message = () => host.querySelector('[data-voice-message]')!
 const wave = () => host.querySelector<HTMLElement>('[data-voice-wave]')
-const bars = () => [...wave()!.querySelectorAll<HTMLElement>('span > span')]
+const bars = () => [...wave()!.querySelectorAll<HTMLElement>('[data-voice-bars] > span')]
+const stop = () => host.querySelector<HTMLButtonElement>('button[data-voice-stop]')
 const lastBar = () => bars().at(-1)!.style.height
 const byText = (text: string) =>
   [...host.querySelectorAll('button')].find((candidate) => candidate.textContent === text)
@@ -88,7 +89,7 @@ async function render(scope = 'draft-1') {
     root.render(
       <>
         <VoiceInputMessage voice={voice} />
-        <VoiceWaveform voice={voice} />
+        <VoiceWaveform voice={voice} textareaRef={boxRef} />
         <VoiceInputButton
           voice={voice}
           sessionId={session}
@@ -180,7 +181,8 @@ describe('the waveform', () => {
     await act(async () => button()!.click())
     await settle(200)
     expect(wave()?.getAttribute('data-voice-wave')).toBe('recording')
-    expect(wave()?.getAttribute('aria-hidden')).toBe('true')
+    expect(wave()!.querySelector('[data-voice-bars]')?.getAttribute('aria-hidden')).toBe('true')
+    expect(stop()?.getAttribute('aria-label')).toBe('Stop recording')
     expect(bars()).toHaveLength(30)
     expect(lastBar()).toBe('16px')
     expect(bars().at(-1)!.hasAttribute('data-on')).toBe(true)
@@ -193,11 +195,26 @@ describe('the waveform', () => {
     expect(wave()?.getAttribute('data-voice-wave')).toBe('finishing')
     expect(lastBar()).toBe('16px')
     expect(bars().some((bar) => bar.hasAttribute('data-on'))).toBe(false)
+    expect(stop()).toBeNull()
     expect(wave()!.textContent).toBe('0:00')
 
     await act(async () => answer({ ok: true, text: 'on Friday' }))
     await settle()
     expect(wave()).toBeNull()
+  })
+
+  it('stops from the capsule as the button does, and returns focus to the draft', async () => {
+    mocks.transcribe.mockReturnValue({ ok: true, text: 'on Friday' })
+    await render()
+    await act(async () => button()!.click())
+    await settle()
+    expect(button()?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => stop()!.click())
+    await settle()
+    expect(button()?.getAttribute('aria-pressed')).toBe('false')
+    expect(setDraft).toHaveBeenCalledWith('on Friday')
+    expect(document.activeElement).toBe(box)
+    expect(track.stop).toHaveBeenCalled()
   })
 
   it('does not move for a person who asked for less motion', async () => {

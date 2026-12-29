@@ -34,9 +34,9 @@ What the user sees:
 2. Clicking it asks for microphone permission the first time, then records. Before the first
    recording in a browser, the composer says once that the audio is sent to the
    organization's transcription provider and that AgentConnect does not keep it (§7). The
-   button becomes Stop, and a small capsule above the composer shows a waveform of the
-   microphone's level and the elapsed time, so the speaker sees that they are heard
-   (§6.4).
+   button stays where it is, lit in the brand color, and a small capsule above the
+   composer shows a waveform of the microphone's level, the elapsed time and Stop, so the
+   speaker sees that they are heard (§6.4). The lit button stops the recording too.
 3. Text appears while the user speaks, a phrase at a time: each phrase is inserted at the
    caret shortly after the pause that ends it (§6.2, §9 D3). A second or two is the target.
    In the runs made on four desktop browsers and one phone, a phrase's text came 0.5 to 4.1
@@ -836,7 +836,11 @@ them. All strings are next-intl messages.
 above the composer's box, the session composer's and a thread's alike. It floats over the
 end of the transcript, so it takes no room from the draft or the toolbar: the runtime and
 the other settings stay visible and nothing moves when a recording starts or ends. It
-holds a dot, thirty marks and the elapsed time. The marks are the level the recorder
+holds a dot, thirty marks, the elapsed time and, while the recording runs, a round Stop
+button at its right end. Stop there does what the toolbar's button does: it ends the
+recording and gives the draft focus. The toolbar's button keeps its place, its name and
+`aria-pressed`, so a person who started with the keyboard stops with the same key and the
+toolbar does not shift. The marks are the level the recorder
 already reads (§6.2), the loudest reading of each 60 ms entering at the right and moving
 left: a gray dot below the speech threshold, a bar in the brand color above it, taller by
 the logarithm of the level, fading towards the left edge. The dot is the brand color and
@@ -844,8 +848,9 @@ pulses while the recording runs. While the microphone is being asked for and whi
 last phrases arrive, the marks are still, the capsule is gray and the time has stopped;
 the gray capsule is the one sign that text is still on its way, and there is no separate
 mark for a phrase being transcribed while the recording runs.
-Nothing in it moves for a person who asked for less motion. It is decoration to a screen
-reader, which has the live region. The level stays in the page.
+Nothing in it moves for a person who asked for less motion. Its dot, marks and time are
+decoration to a screen reader, which has the live region; its Stop button is not. The
+level stays in the page.
 
 **Messages.** What voice input has to say goes in the same place, and the composer's box
 holds no line for it. Between recordings the capsule is `VoiceInputMessage`: the notice

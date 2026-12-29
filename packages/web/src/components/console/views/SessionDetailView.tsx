@@ -4813,7 +4813,7 @@ export default function SessionDetailView() {
                   setComposerMenuOpen(null)
                 }}
               >
-                <VoiceWaveform voice={voice} />
+                <VoiceWaveform voice={voice} textareaRef={composerBoxRef} />
                 {resumeDisabled && (
                   <textarea
                     className={`${COMPOSER_TEXT} absolute inset-0 z-10 block h-full min-h-[92px] w-full resize-none rounded-[13px] border-0 bg-(--surface-sunken) text-(--text-tertiary) outline-none placeholder:text-(--text-tertiary) disabled:cursor-not-allowed`}

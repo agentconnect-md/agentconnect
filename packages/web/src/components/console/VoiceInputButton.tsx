@@ -48,7 +48,7 @@ function Elapsed({ since }: { since: number | undefined }) {
     return () => window.clearInterval(timer)
   }, [since])
   return (
-    <span className="mono flex-none text-[12px] leading-normal text-(--text-secondary) tabular-nums">
+    <span aria-hidden="true" className="mono flex-none text-[12px] leading-normal text-(--text-secondary) tabular-nums">
       {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
     </span>
   )
@@ -58,8 +58,15 @@ const WAVE_BARS = 30
 const WAVE_STEP_MS = 60
 const WAVE_HEIGHT = 16
 
-/** A capsule centered above its composer while a recording is open, so the positioned ancestor is the composer's box: the level scrolling leftwards in the brand color, and the elapsed time. */
-export function VoiceWaveform({ voice }: { voice: VoiceInput }) {
+/** A capsule centered above its composer while a recording is open, so the positioned ancestor is the composer's box: the level scrolling leftwards in the brand color, the elapsed time, and Stop. */
+export function VoiceWaveform({
+  voice,
+  textareaRef
+}: {
+  voice: VoiceInput
+  textareaRef: RefObject<HTMLTextAreaElement | null>
+}) {
+  const t = useTranslations('Sessions.voice')
   const { state, startedAt } = useVoiceSnapshot(voice)
   const row = useRef<HTMLSpanElement>(null)
   const bars = useRef<number[]>([])
@@ -89,15 +96,17 @@ export function VoiceWaveform({ voice }: { voice: VoiceInput }) {
   const recording = state === 'recording'
   return (
     <div
-      aria-hidden="true"
       data-voice-wave={state}
-      className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 flex h-7 -translate-x-1/2 items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) px-3 shadow-(--shadow-sm)"
+      className={`pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 flex h-7 -translate-x-1/2 items-center gap-2 rounded-full border border-(--border-default) bg-(--surface-card) pl-3 shadow-(--shadow-sm) pointer-coarse:h-9 ${recording ? 'pr-1' : 'pr-3'}`}
     >
       <span
+        aria-hidden="true"
         className={`size-[6px] flex-none rounded-full ${recording ? 'bg-(--brand) motion-safe:animate-pulse' : 'bg-(--text-tertiary)'}`}
       />
       <span
         ref={row}
+        aria-hidden="true"
+        data-voice-bars=""
         className="flex h-4 flex-none items-center gap-[2px] [mask-image:linear-gradient(90deg,transparent,#000_45%)]"
       >
         {Array.from({ length: WAVE_BARS }, (_, i) => (
@@ -108,6 +117,21 @@ export function VoiceWaveform({ voice }: { voice: VoiceInput }) {
         ))}
       </span>
       {state !== 'requesting' && <Elapsed since={startedAt} />}
+      {recording && (
+        <button
+          type="button"
+          data-voice-stop=""
+          aria-label={t('stop')}
+          title={t('stop')}
+          className="pointer-events-auto inline-flex size-5 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-(--surface-active) transition-colors hover:bg-(--surface-hover) focus-visible:shadow-(--focus-ring) focus-visible:outline-none pointer-coarse:size-7"
+          onClick={() => {
+            voice.stop()
+            textareaRef.current?.focus()
+          }}
+        >
+          <span className="size-2 rounded-[2px] bg-(--text-primary)" />
+        </button>
+      )}
     </div>
   )
 }
@@ -200,14 +224,14 @@ export function VoiceInputButton({
         aria-pressed={recording}
         title={recording ? t('stop') : t('name')}
         disabled={disabled || snapshot.state === 'requesting' || snapshot.state === 'finishing'}
-        className={`inline-flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 text-(--text-tertiary) transition-colors hover:enabled:text-(--text-secondary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:size-10 ${recording ? 'bg-(--surface-active)' : 'bg-transparent hover:enabled:bg-(--surface-hover)'}`}
+        className={`inline-flex size-[30px] flex-none cursor-pointer items-center justify-center rounded-sm border-0 transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:size-10 ${recording ? 'bg-(--brand-soft) text-(--brand-soft-text)' : 'bg-transparent text-(--text-tertiary) hover:enabled:bg-(--surface-hover) hover:enabled:text-(--text-secondary)'}`}
         onClick={() => {
           if (!recording) return voice.start()
           voice.stop()
           textareaRef.current?.focus()
         }}
       >
-        {recording ? <span className="size-[10px] rounded-[2px] bg-(--text-primary)" /> : <Icon name="mic" size={15} />}
+        <Icon name="mic" size={15} />
       </button>
       <span role="status" aria-live="polite" className="sr-only">
         {recording ? t('recording') : snapshot.state === 'finishing' ? t('finishing') : ''}

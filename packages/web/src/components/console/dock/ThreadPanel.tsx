@@ -907,7 +907,7 @@ export function ThreadComposer({
       {dock}
       <div className="mb-2 empty:hidden">{queue}</div>
       <div className="relative flex flex-col rounded-[14px] border border-(--border-default) bg-(--surface-card) transition-colors focus-within:border-(--brand)">
-        <VoiceWaveform voice={recorder} />
+        <VoiceWaveform voice={recorder} textareaRef={boxRef} />
         {attach ? (
           <AttachmentCards
             className="px-4 pt-3"
