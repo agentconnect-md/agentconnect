@@ -5945,8 +5945,8 @@ export class Daemon {
     // session read-back can label channels/senders without a live Slack call.
     this.nameResolver = new SlackNameResolver(
       async (id, name) => {
-        await this.store.setDisplayName(id, name, Date.now())
-        await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id)
+        if (await this.store.setDisplayName(id, name, Date.now()))
+          await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id)
       },
       this.log,
       Date.now,
@@ -5958,8 +5958,8 @@ export class Daemon {
     // Same cache-then-emit sink for Discord/Telegram/Feishu channel and user names.
     this.channelNameResolver = new ChannelNameResolver(
       async (id, name, transportScope) => {
-        await this.store.setDisplayName(id, name, Date.now(), transportScope)
-        await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id, transportScope)
+        if (await this.store.setDisplayName(id, name, Date.now(), transportScope))
+          await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id, transportScope)
         // A new name also refreshes the observed-channel snapshot, so the console shows it instead of the raw id.
         await this.observedChannelsSync.refreshObservedChannels()
       },

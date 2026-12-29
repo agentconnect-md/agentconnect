@@ -9717,7 +9717,8 @@ export class LocalStore {
   }
 
   /** Cache a platform id's display name, latest-wins; with a transport scope it is kept for that bot only and read only by a reader passing the same scope. */
-  async setDisplayName(id: string, name: string, updatedAt: number, transportScope?: string): Promise<void> {
+  async setDisplayName(id: string, name: string, updatedAt: number, transportScope?: string): Promise<boolean> {
+    const changed = (await this.getDisplayNames([id], transportScope)).get(id) !== name
     if (transportScope) {
       await this.db
         .prepare(
@@ -9725,7 +9726,7 @@ export class LocalStore {
            ON CONFLICT(transportScope, id) DO UPDATE SET name=excluded.name, updatedAt=excluded.updatedAt`
         )
         .run(transportScope, id, name, updatedAt)
-      return
+      return changed
     }
     await this.db
       .prepare(
@@ -9733,6 +9734,7 @@ export class LocalStore {
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, updatedAt=excluded.updatedAt`
       )
       .run(id, name, updatedAt)
+    return changed
   }
 
   /** Forget one bot's name for an id, only while it is still `name`; true when one was removed. */

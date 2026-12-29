@@ -1736,6 +1736,16 @@ describe('LocalStore session/transcript read-back (session/list, session/history
     await s.close()
   })
 
+  it('display names: a save reports whether the name read for that scope changed', async () => {
+    const s = await store()
+    expect(await s.setDisplayName('C1', 'general', 1)).toBe(true)
+    expect(await s.setDisplayName('C1', 'general', 2)).toBe(false)
+    expect(await s.setDisplayName('C1', 'general-renamed', 3)).toBe(true)
+    expect(await s.setDisplayName('C1', 'team-general', 4, 'T0BOT1')).toBe(true)
+    expect(await s.setDisplayName('C1', 'team-general', 5, 'T0BOT1')).toBe(false)
+    await s.close()
+  })
+
   it("display names kept for one bot are read only with that bot's scope, over the shared ones", async () => {
     const s = await store()
     await s.setDisplayName('chat-shared', 'Release team', 1)

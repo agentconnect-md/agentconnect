@@ -263,3 +263,44 @@ describe('ConnectionReconciler — Mattermost pool & bindings', () => {
     await reconciler.dispose()
   })
 })
+
+describe('ConnectionReconciler.refreshChannels', () => {
+  it('re-emits the sessions a channel labels only when its name changed, and always reports the channels', async () => {
+    const names = new Map([
+      ['C1', 'general'],
+      ['C2', 'random']
+    ])
+    const emitted: string[] = []
+    const reported: unknown[] = []
+    const conn = {
+      botUserId: 'UBOT',
+      listBotChannels: async () => [
+        { id: 'C1', name: 'general' },
+        { id: 'C2', name: 'random-renamed' },
+        { id: 'C3', name: 'new-channel' }
+      ]
+    }
+    const host = {
+      log: () => quietLog,
+      store: () => ({
+        setDisplayName: async (id: string, name: string) => {
+          const changed = names.get(id) !== name
+          names.set(id, name)
+          return changed
+        }
+      }),
+      emitSessionMetadataSnapshotsForDisplayName: async (id: string) => void emitted.push(id),
+      channelSnapshots: () => new Map(),
+      bindings: () => ({ slack: new Map([['int-a', conn]]) }),
+      placeTrust: () => ({ listed: (_id: string, channels: unknown[]) => channels }),
+      cpClient: () => ({ emitIntegrationChannels: (snapshot: unknown) => reported.push(snapshot) }),
+      agents: () => new Map()
+    }
+    const reconciler = new ConnectionReconciler(host as unknown as ConnectionReconcilerHost)
+    await reconciler.refreshChannels(conn as never)
+    expect(emitted).toEqual(['C2', 'C3'])
+    await reconciler.refreshChannels(conn as never)
+    expect(emitted).toEqual(['C2', 'C3'])
+    expect(reported).toHaveLength(2)
+  })
+})
