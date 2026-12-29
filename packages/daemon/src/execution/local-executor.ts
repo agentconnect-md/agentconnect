@@ -114,7 +114,9 @@ export class LocalExecutor {
       onChannelReady: (subject, session) => this.tunnels.ensure(subject, session)
     })
     this.driver = new RemoteShimDriver<LocalLaunch>({
-      ensureLaunch: (subject) => this.ensureLaunch(this.descriptorFor(subject)),
+      // The caller holds the launch it ensured, so comparing it again here could only wait on that caller.
+      ensureLaunch: async (subject) =>
+        this.registry.currentLaunch(subject) ?? (await this.ensureLaunch(this.descriptorFor(subject))),
       endpoints: this.endpoints,
       binder: this.binder,
       grantsFor: () => EXECUTOR_GRANTS,

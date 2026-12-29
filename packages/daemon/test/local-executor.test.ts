@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SpawnedRuntime } from '../src/acp/spawn-driver.js'
 import { microsandboxLauncher } from '../src/execution/executor-vm.js'
 import { LocalExecutor } from '../src/execution/local-executor.js'
+import { srtLauncher } from '../src/execution/srt-local.js'
 import type { EnvironmentDescriptor, StrategyLauncher } from '../src/execution/strategies.js'
 import { RemoteShimDriver } from '../src/remote/shim-driver.js'
 import { daemonSocket, fakeVm, fakeVmManager } from './fixtures/microsandbox-vm.js'
@@ -279,6 +280,53 @@ describe('a local session through the in-process executor entry', () => {
     expect(before.isAttached()).toBe(false)
     expect(allocated).toHaveBeenCalledTimes(2)
     await runtime.stop(2_000)
+  })
+
+  it('replaces a running srt environment for an operation once the proxy serves a new domain', async () => {
+    const { environment, start, instanceFor, stopped } = await fixture()
+    let domains = ['github.com']
+    const srt = srtLauncher(
+      environment.workspaceRoot,
+      { readRoots: () => [], mitmProxy: () => ({ socketPath: '/example/proxy.sock', domains, trustEnv: {} }) },
+      async (input) => {
+        const instance = instanceFor(environment.id)
+        let exit!: () => void
+        const exited = new Promise<{ code: number; signal: null }>((resolve) => {
+          exit = () => resolve({ code: 0, signal: null })
+        })
+        return {
+          socketPath: '',
+          runtimeRoot: environment.workspaceRoot,
+          helperRoot: '',
+          workspaceRoot: input.workspaceRoot,
+          token: '',
+          missingHelpers: [],
+          exited,
+          quiet: () => () => {},
+          stop: async () => {
+            await stopped(environment.id, instance)
+            exit()
+          }
+        }
+      }
+    )
+    const local = new LocalExecutor({
+      launcher: {
+        ...srt,
+        // The srt launcher decides when an environment starts again; the fake VM carries its shim.
+        start: async (input) => ({ ...(await srt.start(input)), ...(await start(input)) })
+      },
+      generations: { nextSandboxGeneration: async () => start.mock.calls.length + 1 },
+      tunnelSocketPath: () => undefined,
+      log: quiet
+    })
+    closers.push(() => local.stop())
+    await local.withEnvironment(environment, async () => {})
+    domains = ['github.com', 'api.example.com']
+    const replaced = local.withEnvironment(environment, async () => 'ran')
+    const stalled = new Promise((resolve) => setTimeout(() => resolve('waited on itself'), 3_000))
+    expect(await Promise.race([replaced, stalled])).toBe('ran')
+    expect(start).toHaveBeenCalledTimes(2)
   })
 
   it("drops a quiet launch's stderr until its runtime exits, and leaves every other launch's alone", async () => {
