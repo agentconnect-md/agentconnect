@@ -472,7 +472,7 @@ function pageWhereSql(
   // Two arms rather than `starterSql`, so the trigger index serves the first.
   const startedBy = q.triggeredBy?.length
     ? [
-        Prisma.sql`${a}."triggeredBy" IN (${Prisma.join(q.triggeredBy)})`,
+        Prisma.sql`(${a}."triggeredBy" IN (${Prisma.join(q.triggeredBy)}) AND ${consoleJoinSql(a)} IS NOT TRUE)`,
         Prisma.sql`(${consoleJoinSql(a)} AND ${a}."ownerIdentity" IN (${Prisma.join(
           q.triggeredBy.map((id) => `${USER_IDENTITY_PREFIX}${id}`)
         )}))`

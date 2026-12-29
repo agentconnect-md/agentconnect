@@ -1057,6 +1057,8 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     const ids = async (query: string) => (await list(query)).map((row) => row.sessionId)
     expect(await ids(`&triggeredBy=${DEFAULT_OWNER_ID}`)).toEqual([mine, chat])
     expect(await ids(`&triggeredBy=${OTHER}`)).toEqual([theirs])
+    // AgentConnect's own option leaves out what its rows no longer show as its.
+    expect(await ids('&triggeredBy=meeting')).toEqual([asked, slack])
     expect(await ids('&platform=webchat&mine=true')).toEqual([mine, chat])
 
     const { triggers } = await read<{ triggers: { value: string; name: string | null; userId?: string }[] }>('/facets')
