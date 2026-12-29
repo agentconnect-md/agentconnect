@@ -681,8 +681,8 @@ importers:
         specifier: ^6.2.1
         version: 6.2.1
       tar:
-        specifier: 8.1.12
-        version: 8.1.12
+        specifier: 8.2.0
+        version: 8.2.0
       undici:
         specifier: ^8.14.1
         version: 8.14.1
@@ -9004,8 +9004,8 @@ packages:
     resolution: {integrity: sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==}
     engines: {node: '>=22'}
 
-  tar@8.1.12:
-    resolution: {integrity: sha512-4XjYPYgLAbjmPxcXv/3CNUO3aNJ17yVhYGbGLlI7ZUnT9BU8Jy24Vs1+6IhLzx3DGPdTom1SNkuvvXblX4CH2w==}
+  tar@8.2.0:
+    resolution: {integrity: sha512-vxGfN5kBxjZVoLlDE+kbbPdhK1rwJNuY4mnltxJwXEaaxm4lxL6NfAmPdZtfPfSFnzfx61PRypIhthZrjI+U8g==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -17869,7 +17869,7 @@ snapshots:
 
   tar@8.1.0: {}
 
-  tar@8.1.12: {}
+  tar@8.2.0: {}
 
   teex@1.0.1:
     dependencies:
