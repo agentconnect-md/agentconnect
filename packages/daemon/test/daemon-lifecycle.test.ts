@@ -4258,7 +4258,19 @@ describe('Daemon session retention GC (#485)', () => {
     vi.spyOn(daemon as any, 'stopSessionHost').mockResolvedValue(undefined)
     vi.spyOn(daemon as any, 'retireSessionFiles').mockResolvedValue(undefined)
     const seen: Array<{ fenced: boolean; busy: boolean }> = []
+    let admitted = false
+    let own: Promise<void> | undefined
     vi.spyOn(daemon as any, 'judgeSessionDirectories').mockImplementation(async () => {
+      if (!own) {
+        // A turn of this session waits until its directory is gone; another session's turn does not.
+        own = (daemon as any).admitActiveDispatch('bot-a', 'iso-1').then((release: () => void) => {
+          admitted = true
+          release()
+        })
+        ;(await (daemon as any).admitActiveDispatch('bot-a', 'iso-2'))()
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(admitted).toBe(false)
+      }
       seen.push({
         fenced: (daemon as any).workspaceDispatchFences.has('bot-a'),
         busy: (daemon as any).workspacePreparations.busy('bot-a')
@@ -4268,6 +4280,8 @@ describe('Daemon session retention GC (#485)', () => {
 
     await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'removed' })
     expect(seen).toEqual([{ fenced: false, busy: true }])
+    await own
+    expect(admitted).toBe(true)
 
     seen.length = 0
     await (daemon as any).cleanupSessionWorktree({ ...rec, key: 'shared-1', workspaceIsolation: 'shared' })
