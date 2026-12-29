@@ -307,6 +307,22 @@ describe('ending a recording', () => {
     expect(t.voice.getSnapshot()).toMatchObject({ state: 'error', retry: true, sendAfter: false })
   })
 
+  it('a waiting send is forgotten when a segment behind it is dropped for its size', async () => {
+    const t = setup()
+    await t.begin()
+    await t.phrase()
+    await t.speak(1_000)
+    t.recorders[1]!.feed(new Uint8Array(WEBCHAT_VOICE_MAX_BYTES + 1))
+    await flush()
+    t.voice.sendAfter()
+    await flush()
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'finishing', sendAfter: true })
+    t.calls[0]!.answer({ ok: true, text: 'first words' })
+    await flush()
+    expect(t.inserted).toEqual(['first words'])
+    expect(t.voice.getSnapshot()).toMatchObject({ state: 'idle', note: 'too-long', sendAfter: false })
+  })
+
   it('Esc drops the queue, ignores the late answer and holds the next recording behind it', async () => {
     const t = setup()
     await t.begin()

@@ -532,8 +532,8 @@ export class VoiceInput {
         // A page the browser suspended can hand over one chunk far past its timeslice; the relay would refuse it.
         if (blob.size > WEBCHAT_VOICE_MAX_BYTES) {
           this.shift()
-          // Why the recording ended is kept: this one only says that a part is missing.
-          this.set({ note: this.snapshot.note ?? 'too-long' })
+          // Why the recording ended is kept: this one only says that a part is missing, and a send that waited is forgotten with it.
+          this.set({ note: this.snapshot.note ?? 'too-long', sendAfter: false })
           continue
         }
         const clip = await clipOf(blob)

@@ -793,8 +793,9 @@ editing stay possible throughout, and the send takes the draft as it is when it 
 
 The price is that the last phrase is sent without having been read. The waiting send is
 forgotten, and nothing is sent, when `Esc` discards the pending audio, when a segment
-fails or is refused (the draft stays, with Retry where the audio is held), and when the
-conversation or the thread changes; after `Esc` the next Send or Enter sends the text
+fails or is refused (the draft stays, with Retry where the audio is held), when a segment
+is dropped for its size, so the user reads that a part is missing before a draft without
+it is sent, and when the conversation or the thread changes; after `Esc` the next Send or Enter sends the text
 that is visible at once. Sending immediately and discarding the audio not yet text was
 not chosen: Enter straight after the last word is the common case, and that word's
 segment has not been cut yet. A send that carries its own text and not the draft, a
