@@ -216,43 +216,67 @@ export function VoiceInputButton({
   )
 }
 
-/** The composer's inline line for the notice before a first recording, a failure with its Retry, and why a recording ended by itself. */
+const NOTE_MS = 8000
+
+/** The waveform's capsule between recordings: the notice before a first one, a failure with its Retry, and why a recording ended by itself. */
 export function VoiceInputMessage({ voice }: { voice: VoiceInput }) {
   const t = useTranslations('Sessions.voice')
   const snapshot = useVoiceSnapshot(voice)
+  const open = snapshot.state === 'requesting' || snapshot.state === 'recording' || snapshot.state === 'finishing'
+  // A note is read once: it leaves after a while, or as soon as the user types anywhere.
+  const [read, setRead] = useState<VoiceNote>()
+  const note = snapshot.note
+  useEffect(() => {
+    if (!note || open) return
+    const leave = (): void => setRead(note)
+    const timer = window.setTimeout(leave, NOTE_MS)
+    document.addEventListener('input', leave)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('input', leave)
+      // A recording that ends the same way later says so again.
+      setRead(undefined)
+    }
+  }, [note, open])
+  const failed = snapshot.error !== undefined && !snapshot.confirming
   const text = snapshot.confirming
     ? t('notice')
     : snapshot.error
       ? t(ERROR_KEY[snapshot.error])
-      : snapshot.note
-        ? t(NOTE_KEY[snapshot.note])
+      : note && note !== read
+        ? t(NOTE_KEY[note])
         : ''
   return (
-    <div
-      data-voice-message=""
-      className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-4 font-sans text-[12px] font-normal leading-normal ${text ? 'pb-[6px]' : ''}`}
-    >
+    <div data-voice-message="">
       {/* Always mounted, so a message that appears is announced. */}
-      <span
-        role="status"
-        aria-live="polite"
-        className={snapshot.error && !snapshot.confirming ? 'text-(--status-error)' : 'text-(--text-secondary)'}
-      >
+      <span role="status" aria-live="polite" className="sr-only">
         {text}
       </span>
-      {snapshot.confirming ? (
-        <>
-          <Button size="xs" onClick={() => voice.confirm()}>
-            {t('noticeStart')}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => voice.dismiss()}>
-            {t('noticeCancel')}
-          </Button>
-        </>
-      ) : snapshot.retry ? (
-        <Button size="xs" variant="secondary" onClick={() => voice.retry()}>
-          {t('retry')}
-        </Button>
+      {text && !open ? (
+        <div className="absolute bottom-full left-1/2 z-10 mb-2 flex min-h-7 w-max max-w-full -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)">
+          {snapshot.confirming ? null : (
+            <span
+              className={`size-[6px] flex-none rounded-full ${failed ? 'bg-(--status-error)' : 'bg-(--text-tertiary)'}`}
+            />
+          )}
+          <span aria-hidden="true" className={failed ? 'text-(--status-error)' : 'text-(--text-secondary)'}>
+            {text}
+          </span>
+          {snapshot.confirming ? (
+            <>
+              <Button size="xs" onClick={() => voice.confirm()}>
+                {t('noticeStart')}
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => voice.dismiss()}>
+                {t('noticeCancel')}
+              </Button>
+            </>
+          ) : snapshot.retry ? (
+            <Button size="xs" variant="secondary" onClick={() => voice.retry()}>
+              {t('retry')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   )

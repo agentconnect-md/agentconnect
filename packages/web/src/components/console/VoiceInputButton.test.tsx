@@ -43,13 +43,18 @@ class FakeRecorder implements VoiceRecorder {
 
 const track = { stop: vi.fn() }
 const noticeSeen = { value: true }
+// What the recorder asked to be told when the page hides.
+const page = { hide: (): void => undefined }
 const env: VoiceEnv = {
   getStream: async () => ({ getTracks: () => [track] }),
   recorder: () => new FakeRecorder(),
   // Always above the threshold, so the segment in progress holds speech.
   meter: () => ({ attach: () => undefined, level: () => 1, close: () => undefined }),
   hidden: () => false,
-  onHidden: () => () => undefined,
+  onHidden: (listener) => {
+    page.hide = listener
+    return () => undefined
+  },
   noticeSeen: () => noticeSeen.value,
   markNoticeSeen: () => (noticeSeen.value = true)
 }
@@ -218,7 +223,7 @@ describe('a recording', () => {
     await settle()
     expect(button()?.getAttribute('aria-pressed')).toBe('true')
     expect(button()?.getAttribute('aria-label')).toBe('Voice input')
-    expect(host.querySelector('[role="status"].sr-only')?.textContent).toBe('Recording.')
+    expect(button()!.parentElement!.querySelector('[role="status"]')?.textContent).toBe('Recording.')
     expect(host.textContent).toContain('0:00')
   })
 
@@ -255,6 +260,24 @@ describe('a recording', () => {
     expect(mocks.transcribe).toHaveBeenCalledTimes(2)
     expect(setDraft).toHaveBeenCalledWith('second try')
     expect(byText('Retry')).toBeUndefined()
+  })
+
+  it('says why a recording ended by itself above the composer, until the user types', async () => {
+    mocks.transcribe.mockReturnValue({ ok: true, text: 'on Friday' })
+    await render()
+    await act(async () => button()!.click())
+    await settle()
+    await act(async () => page.hide())
+    await settle()
+    expect(wave()).toBeNull()
+    expect(message().querySelector('[role="status"]')?.textContent).toBe(
+      'Recording stopped because the page was hidden.'
+    )
+    expect(message().querySelector('[aria-hidden="true"]')?.textContent).toBe(
+      'Recording stopped because the page was hidden.'
+    )
+    await act(async () => void document.dispatchEvent(new Event('input')))
+    expect(message().textContent).toBe('')
   })
 
   it('says the limit lifts within the hour and offers no Retry', async () => {

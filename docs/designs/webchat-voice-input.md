@@ -734,9 +734,10 @@ conversation or the thread changes, when a new recording starts, and when the co
 unmounts. Otherwise a user who sends the text that did arrive and then presses Retry
 would find the rest of an old dictation in a new draft.
 
-The notice before the first recording (§1) is shown in the composer's message line with
-**Start recording** and **Cancel**; the microphone is asked for only after Start. That it
-was shown is remembered in the browser's local storage, per browser and not per account.
+The notice before the first recording (§1) is shown in the capsule above the composer
+(§6.4) with **Start recording** and **Cancel**; the microphone is asked for only after
+Start. That it was shown is remembered in the browser's local storage, per browser and
+not per account.
 
 One recording runs at a time on a page. Starting one in a second composer ends the first
 as Stop does.
@@ -780,9 +781,10 @@ draft setter does not open the mention or command picker, so inserted text conta
 or `/` behaves as pasted text does. Draft persistence and history recall see an ordinary
 draft.
 
-The composer owns the recorder, and two leaves read it: the button beside Send, and a
-message line above the toolbar for the notice, a failure with its Retry, and why a
-recording ended by itself. Send reads the same recorder to know when to wait.
+The composer owns the recorder, and three leaves read it: the button beside Send, the
+waveform's capsule, and the same capsule between recordings for the notice, a failure
+with its Retry, and why a recording ended by itself. Send reads the same recorder to know
+when to wait.
 
 The feature name and the byte budget are defined again in `packages/web/src/lib/`, beside
 `webchat-image.ts`. The console does not import values from `protocol`.
@@ -814,6 +816,17 @@ the gray capsule is the one sign that text is still on its way, and there is no 
 mark for a phrase being transcribed while the recording runs.
 Nothing in it moves for a person who asked for less motion. It is decoration to a screen
 reader, which has the live region. The level stays in the page.
+
+**Messages.** What voice input has to say goes in the same place, and the composer's box
+holds no line for it. Between recordings the capsule is `VoiceInputMessage`: the notice
+before a first recording with its two buttons, a failure in the error color with Retry
+where the audio is held, or one sentence on why a recording ended by itself. It grows as
+wide as its text up to the composer's width and wraps beyond that. A failure and the
+notice stay until they are answered or a recording starts. A sentence on why a recording
+ended leaves after eight seconds or when the user next types, whichever is first, since
+nothing is asked of them. Each is announced through a polite live region that is always
+mounted, so the capsule's own text is hidden from a screen reader and its buttons are not.
+A message waits while the waveform is shown.
 
 ## 7. Limits, cost and privacy
 
