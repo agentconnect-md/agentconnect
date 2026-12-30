@@ -101,7 +101,7 @@ export function VoiceInputCard({
             error={dirty && next === undefined ? t('limitInvalid', { max: MAX_MINUTES }) : undefined}
           >
             {(control) => (
-              <div className="flex items-center gap-2">
+              <div className="flex items-stretch gap-2">
                 <div className={`inp w-[220px] max-desktop:w-auto max-desktop:flex-1 ${locked ? 'opacity-60' : ''}`}>
                   <input
                     {...control}
@@ -118,7 +118,12 @@ export function VoiceInputCard({
                   </span>
                 </div>
                 {isOwner && (
-                  <Button type="submit" variant="secondary" size="sm" disabled={locked || !dirty || next === undefined}>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    className="h-auto"
+                    disabled={locked || !dirty || next === undefined}
+                  >
                     {t('save')}
                   </Button>
                 )}
