@@ -36,17 +36,17 @@ function setup() {
 }
 
 describe('webchat voice usage — what is added up', () => {
-  it('sums calls and billed seconds for each agent and UTC day, one agent to a report', () => {
-    const { usage, clock, sent } = setup()
+  it('reports each call as it is counted, one agent to a report', () => {
+    const { usage, sent } = setup()
     usage.add(AGENT, 10)
     usage.add(AGENT, 2.5)
     usage.add(OTHER_AGENT, 7)
-    clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
     expect(sent).toEqual([
-      { reportId: expect.any(String), agentId: AGENT, day: DAY_ONE, calls: 2, billedSeconds: 12.5 },
+      { reportId: expect.any(String), agentId: AGENT, day: DAY_ONE, calls: 1, billedSeconds: 10 },
+      { reportId: expect.any(String), agentId: AGENT, day: DAY_ONE, calls: 1, billedSeconds: 2.5 },
       { reportId: expect.any(String), agentId: OTHER_AGENT, day: DAY_ONE, calls: 1, billedSeconds: 7 }
     ])
-    expect(new Set(sent.map((report) => report.reportId)).size).toBe(2)
+    expect(new Set(sent.map((report) => report.reportId)).size).toBe(3)
     // Each is the frame the Control Plane decodes: an agent, a day and two numbers under an id, and nothing else.
     for (const report of sent) expect(WebchatVoiceUsageReport.safeParse(report).success).toBe(true)
   })
@@ -57,7 +57,6 @@ describe('webchat voice usage — what is added up', () => {
     usage.add(AGENT, 5)
     clock.advance(2_000)
     usage.add(AGENT, 6)
-    clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
     expect(sent.map(({ day, calls, billedSeconds }) => ({ day, calls, billedSeconds }))).toEqual([
       { day: DAY_ONE, calls: 1, billedSeconds: 5 },
       { day: '1970-01-02', calls: 1, billedSeconds: 6 }
@@ -66,37 +65,41 @@ describe('webchat voice usage — what is added up', () => {
 })
 
 describe('webchat voice usage — when it is reported', () => {
-  it('reports the additions once a minute, and only the additions since the last report', () => {
+  it('reports a call at once, without waiting for a timer, so the budget reads it before the next call', () => {
     const { usage, clock, sent } = setup()
     usage.add(AGENT, 10)
-    clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS - 1)
-    expect(sent).toHaveLength(0)
-    clock.advance(1)
+    expect(sent).toHaveLength(1)
+    clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
     expect(sent).toHaveLength(1)
 
     usage.add(AGENT, 4)
-    clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
     expect(sent).toHaveLength(2)
     expect(sent[1]).toMatchObject({ calls: 1, billedSeconds: 4 })
     expect(sent[1]!.reportId).not.toBe(sent[0]!.reportId)
   })
 
-  it('holds no timer while there is nothing to report', () => {
-    const { usage, clock, sent } = setup()
-    expect(clock.pending()).toEqual([])
+  it('holds a timer only while something the link did not take waits', () => {
+    const { usage, clock, sent, link } = setup()
     usage.add(AGENT, 10)
+    expect(clock.pending()).toEqual([])
+    link.answer = 'unavailable'
+    usage.add(AGENT, 3)
     expect(clock.pending()).toEqual([WEBCHAT_VOICE_USAGE_REPORT_MS])
+    link.answer = 'sent'
     clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
-    expect(sent).toHaveLength(1)
+    expect(sent).toHaveLength(2)
     expect(clock.pending()).toEqual([])
   })
 
   it('sends what is left when the daemon stops, and arms nothing after', () => {
-    const { usage, clock, sent } = setup()
+    const { usage, clock, sent, link } = setup()
+    link.answer = 'unavailable'
     usage.add(AGENT, 10)
+    link.answer = 'sent'
     usage.stop()
     expect(sent).toEqual([{ reportId: expect.any(String), agentId: AGENT, day: DAY_ONE, calls: 1, billedSeconds: 10 }])
     expect(clock.pending()).toEqual([])
+    link.answer = 'unavailable'
     usage.add(AGENT, 3)
     expect(clock.pending()).toEqual([])
   })
@@ -133,7 +136,6 @@ describe('webchat voice usage — a send that fails', () => {
     const { usage, clock, sent, tried, link } = setup()
     link.answer = 'unavailable'
     usage.add(AGENT, 10)
-    clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
     clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
     link.answer = 'sent'
     clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)

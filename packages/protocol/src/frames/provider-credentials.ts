@@ -5,7 +5,9 @@ export const PROVIDER_CREDENTIALS_V1_FEATURE = 'provider-credentials-v1'
 
 export const ProviderCredentialsRequest = z.object({
   agentId: z.string().uuid(),
-  provider: ProviderKeyProvider
+  provider: ProviderKeyProvider,
+  // What the credential is for, where the CP bounds that use: `webchat-voice` is checked against the organization's voice input budget (webchat-voice-input.md §5.2).
+  purpose: z.literal('webchat-voice').optional()
 })
 export type ProviderCredentialsRequest = z.infer<typeof ProviderCredentialsRequest>
 

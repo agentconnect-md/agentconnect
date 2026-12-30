@@ -102,7 +102,8 @@ import {
   MeetingTranscriptSegment,
   NotesSourceMeetingReq,
   PersonRemarkName,
-  HandbookTopicDescription
+  HandbookTopicDescription,
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR_MAX
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -3552,6 +3553,10 @@ export const OrgDto = z.object({
   defaultDaemonAutoUpgrade: z.boolean(),
   /** Mobile push notifications leave the conversation title out. */
   pushHideTitles: z.boolean(),
+  /** Voice input budget in billed seconds an hour: null takes the deployment's, 0 turns voice input off. */
+  voiceInputSecondsPerHour: z.number().int().nullable(),
+  /** The deployment's voice input budget, which a null above takes. */
+  voiceInputDefaultSecondsPerHour: z.number().int(),
   /** Console onboarding wizard done (finish OR skip) — an owner of a false org lands in the wizard. */
   onboardingCompleted: z.boolean(),
   /** Getting-started tutorial position: checklist steps passed (completed or skipped via Next). */
@@ -3600,6 +3605,8 @@ export const UpdateOrgBody = z
     defaultDaemonAutoUpgrade: z.boolean().optional(),
     // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
     pushHideTitles: z.boolean().optional(),
+    // Voice input budget in billed seconds an hour (webchat-voice-input.md §5.2): null takes the deployment's, 0 turns voice input off.
+    voiceInputSecondsPerHour: z.number().int().min(0).max(WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR_MAX).nullable().optional(),
     // One-way: the onboarding wizard marks the org onboarded on finish or skip.
     onboardingCompleted: z.literal(true).optional(),
     // Getting-started tutorial position — the console's drawer advances it as steps
@@ -3617,6 +3624,7 @@ export const UpdateOrgBody = z
       b.defaultAgentVisibility !== undefined ||
       b.defaultDaemonAutoUpgrade !== undefined ||
       b.pushHideTitles !== undefined ||
+      b.voiceInputSecondsPerHour !== undefined ||
       b.onboardingCompleted !== undefined ||
       b.gettingStartedStep !== undefined ||
       b.daemonOfferShown !== undefined,

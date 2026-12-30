@@ -1,9 +1,9 @@
-// The count of webchat voice use (webchat-voice-input.md §5.2): calls and billed seconds by agent and UTC day, reported to the Control Plane as additions.
+// The count of webchat voice use (webchat-voice-input.md §5.2): calls and billed seconds by agent and UTC day, reported to the Control Plane as each call is counted.
 import { randomUUID } from 'node:crypto'
 import type { Clock, TimerHandle } from '@agentconnect.md/connection'
 import type { WebchatVoiceUsageReport } from '@agentconnect.md/protocol'
 
-/** How often the additions are reported. */
+/** How long what the link did not take waits before it is sent again. */
 export const WEBCHAT_VOICE_USAGE_REPORT_MS = 60_000
 
 /** What became of one report: it left, the link cannot take it now, or this Control Plane never takes one. */
@@ -19,7 +19,7 @@ export interface WebchatVoiceUsageDeps {
 
 type Addition = Omit<WebchatVoiceUsageReport, 'reportId'>
 
-// ponytail: this process's memory, so a daemon that dies loses up to a minute of counts (§5.2); this is a view of use, not a bill.
+// ponytail: this process's memory, so a daemon that dies loses what the link had not taken (§5.2); this is a view of use and a budget's input, not a bill.
 export class WebchatVoiceUsage {
   private readonly additions = new Map<string, Addition>()
   private unsent: WebchatVoiceUsageReport[] = []
@@ -36,7 +36,9 @@ export class WebchatVoiceUsage {
     addition.calls += 1
     addition.billedSeconds += billedSeconds
     this.additions.set(key, addition)
-    this.arm()
+    // Sent as it is counted: the Control Plane's budget reads what has arrived (§5.2).
+    this.flush()
+    if (this.additions.size > 0 || this.unsent.length > 0) this.arm()
   }
 
   /** Report what was added since the last report; whatever the link does not take waits for the next flush. */

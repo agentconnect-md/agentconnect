@@ -3,7 +3,8 @@ import {
   DECISION_PROVIDER_PROFILES,
   isFrame,
   ProviderKeyProvider,
-  REPLY_BUDGET
+  REPLY_BUDGET,
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
 } from '@agentconnect.md/protocol'
 import { AgentId } from '../../domain/ids.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
@@ -27,6 +28,8 @@ export function agentProviderKeys(agent: Pick<AgentRecord, 'modelProvider'>): Re
   return new Set([...model, ...DECISION_KEY_PROVIDERS])
 }
 
+const HOUR_MS = 3_600_000
+
 export const handleProviderCredentials: Handler = async (frame, conn, deps) => {
   if (!isFrame('provider-credentials/request')(frame)) return
   const orgId = frameOrgId(frame, conn)
@@ -34,7 +37,7 @@ export const handleProviderCredentials: Handler = async (frame, conn, deps) => {
     conn.sendError(frame.id, 'SCOPE_DENIED', 'provider credentials are unavailable for this organization', false)
     return
   }
-  const { agentId, provider } = frame.payload
+  const { agentId, provider, purpose } = frame.payload
   const scope = async (): Promise<'served' | 'unserved' | 'unused'> => {
     const agent = await deps.agent.get(orgId, AgentId(agentId))
     if (!agent || !(await (deps.placementResolver ?? PLACEMENT_ONLY).mayAct(agent, conn.daemonId))) return 'unserved'
@@ -48,6 +51,21 @@ export const handleProviderCredentials: Handler = async (frame, conn, deps) => {
     return
   }
   try {
+    if (purpose === 'webchat-voice' && deps.webchatVoiceUsage) {
+      const since = new Date(deps.clock.now() - HOUR_MS)
+      const { secondsPerHour, usedSeconds } = await deps.webchatVoiceUsage.budget(orgId, since)
+      const budget =
+        secondsPerHour ?? deps.config.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR ?? WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
+      // Off reads as no credential, so the daemon answers `unavailable` and the composer drops its button (webchat-voice-input.md §5.2).
+      if (budget <= 0) {
+        conn.replyTo(frame, 'provider-credentials/reply', { credentials: null })
+        return
+      }
+      if (usedSeconds >= budget) {
+        conn.sendError(frame.id, 'RATE_LIMITED', 'the voice input budget of this organization is used', false)
+        return
+      }
+    }
     const credentials = await deps.providerKey.get(orgId, provider)
     const after = await scope()
     if (after !== 'served') {

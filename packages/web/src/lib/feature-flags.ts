@@ -27,7 +27,7 @@ export type FeatureFlagId =
   | 'repository-decision'
   // The agent's Meetings setting and Send meeting link; the Control Plane serves them only with MEETINGS_ENABLED too.
   | 'meetings'
-  // The composer's microphone; a daemon serves it only with WEBCHAT_VOICE_ENABLED too.
+  // The composer's microphone and its card in Settings; a daemon serves it only with WEBCHAT_VOICE_ENABLED too.
   | 'voice-input'
 
 function enabledIds(): ReadonlySet<string> {

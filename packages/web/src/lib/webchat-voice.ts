@@ -47,6 +47,26 @@ export function browserCanRecord(scope: {
 }
 
 // ponytail: remembered for the page's lifetime, so a reload asks the daemon once more.
+/** The built-in organization budget in billed seconds an hour: the console's copy of the protocol's, set when voice input is turned on where the deployment's own budget is zero. */
+export const VOICE_ORG_SECONDS_PER_HOUR = 14_400
+/** The most an organization may set: the console's copy of the protocol's bound. */
+export const VOICE_ORG_SECONDS_PER_HOUR_MAX = 360_000
+
+/** Whether an organization's voice input is off (§5.2): its own budget, or the deployment's where it set none, is zero. An older Control Plane says neither, which reads as on. */
+export function voiceInputOff(
+  org: { voiceInputSecondsPerHour?: number | null; voiceInputDefaultSecondsPerHour?: number } | null | undefined
+): boolean {
+  return (org?.voiceInputSecondsPerHour ?? org?.voiceInputDefaultSecondsPerHour) === 0
+}
+
+/** What a typed number of minutes saves as, in seconds: null for an empty field, which takes the deployment's budget, and undefined for what cannot be saved. */
+export function voiceBudgetSeconds(minutes: string, defaultSecondsPerHour: number): number | null | undefined {
+  const text = minutes.trim()
+  if (!text) return defaultSecondsPerHour > 0 ? null : undefined
+  const count = Number(text)
+  return Number.isInteger(count) && count >= 1 && count * 60 <= VOICE_ORG_SECONDS_PER_HOUR_MAX ? count * 60 : undefined
+}
+
 const unavailable = new Set<string>()
 /** A call on this conversation answered `unavailable`, so its button goes away. */
 export function markVoiceUnavailable(sessionId: string): void {
@@ -62,9 +82,12 @@ export function voiceInputAvailable(input: {
   relayFeatures: readonly string[] | undefined
   canRecord: boolean
   providerKeys: ReadonlyArray<{ provider: string; configured: boolean }> | undefined
+  /** The organization's budget for voice input is zero. */
+  organizationOff: boolean
   markedUnavailable: boolean
 }): boolean {
   return (
+    !input.organizationOff &&
     input.daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true &&
     input.relayFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true &&
     input.canRecord &&

@@ -170,6 +170,8 @@ import type { MeetingEventRelay } from '../meeting-service/event-relay.js'
 export interface HttpServerConfig extends HumanAuthConfig {
   AHP_MODE?: 'off' | 'shadow' | 'on'
   WEBCHAT_PROTOCOL?: 'legacy' | 'ahp'
+  /** An organization's voice input budget where it set none of its own (webchat-voice-input.md §5.2). */
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR?: number
   SLACK_INSTALL_TTL_SEC?: number
   /** Proxies in front that each append to `x-forwarded-for`; unset trusts none. */
   TRUSTED_PROXY_HOPS?: number

@@ -27,6 +27,7 @@ import type { OrgRecord } from '../../persistence/ports.js'
 import { denyNonOwner, orgOf } from '../rbac.js'
 import { Tag } from '../plugins/openapi.js'
 import { resolveOrgIconUrl, type IconUrlBases } from '../../agents/agent-icon.js'
+import { WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR } from '@agentconnect.md/protocol'
 import { RESERVED_ORG_SLUGS } from '@agentconnect.md/protocol/org-slug'
 import { OrgDto, OrgListDto, CreateOrgBody, UpdateOrgBody, ErrorDto, type OrgDtoT } from '../dto/index.js'
 import { LogtoApiError } from '../../github/logto-identity.js'
@@ -47,6 +48,9 @@ function toDto(o: OrgRecord, deps: HttpDeps): OrgDtoT {
     defaultAgentVisibility: o.defaultAgentVisibility,
     defaultDaemonAutoUpgrade: o.defaultDaemonAutoUpgrade,
     pushHideTitles: o.pushHideTitles,
+    voiceInputSecondsPerHour: o.voiceInputSecondsPerHour,
+    voiceInputDefaultSecondsPerHour:
+      deps.config.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR ?? WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR,
     onboardingCompleted: o.onboardingCompleted,
     gettingStartedStep: o.gettingStartedStep,
     daemonOfferShown: o.daemonOfferShown,
@@ -231,7 +235,7 @@ export function orgScopedRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Update the organization',
           description:
-            'Update organization identity, the default visibility policy for newly created agents, or whether mobile push notifications show conversation titles (owner only). A slug collision returns 409.',
+            'Update organization identity, the default visibility policy for newly created agents, whether mobile push notifications show conversation titles, or the voice input budget (owner only). A slug collision returns 409.',
           operationId: 'updateOrganization',
           body: UpdateOrgBody,
           response: { 200: OrgDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }

@@ -6772,6 +6772,18 @@
       "help": "开启后，手机通知只显示“‹agent› 已回复”或“‹agent› 需要你的批准”。否则智能体名称和会话标题会经由 Apple 和 Google 传递，与 Slack 通知相同。",
       "ownerOnly": "只有组织所有者可以更改此设置"
     },
+    "voiceInput": {
+      "title": "语音输入",
+      "label": "在输入框中口述消息",
+      "help": "语音使用组织的 OpenAI 连接转写，费用记在该账户上。AgentConnect 不保存音频。",
+      "limitLabel": "每小时上限",
+      "limitHint": "全体成员每小时合计可口述的音频时长。",
+      "limitHintDefault": "全体成员每小时合计可口述的音频时长。留空则使用默认值 {minutes, number} 分钟。",
+      "limitSuffix": "分钟 / 小时",
+      "limitInvalid": "请输入 1 到 {max, number} 之间的整数分钟数。",
+      "save": "保存",
+      "ownerOnly": "只有组织所有者可以更改此设置"
+    },
     "inviteLinks": {
       "title": "邀请链接",
       "generating": "正在生成…",

@@ -425,6 +425,34 @@ describe('PATCH /orgs/:id', () => {
     }
   })
 
+  it("sets, clears and bounds the voice input budget, and serves the deployment's beside it", async () => {
+    const { app, close } = buildHttpApp(prisma)
+    type Voice = { voiceInputSecondsPerHour: number | null; voiceInputDefaultSecondsPerHour: number }
+    try {
+      const fresh = (await app.inject({ method: 'GET', url: ORG })).json() as Voice
+      expect(fresh).toMatchObject({ voiceInputSecondsPerHour: null, voiceInputDefaultSecondsPerHour: 14_400 })
+
+      const set = await app.inject({ method: 'PATCH', url: ORG, payload: { voiceInputSecondsPerHour: 600 } })
+      expect(set.statusCode).toBe(200)
+      expect((set.json() as Voice).voiceInputSecondsPerHour).toBe(600)
+      // Zero is a value of its own: voice input off, not "use the default".
+      const off = await app.inject({ method: 'PATCH', url: ORG, payload: { voiceInputSecondsPerHour: 0 } })
+      expect((off.json() as Voice).voiceInputSecondsPerHour).toBe(0)
+      // Another setting saved alone leaves it as it was.
+      await app.inject({ method: 'PATCH', url: ORG, payload: { pushHideTitles: true } })
+      expect(((await app.inject({ method: 'GET', url: ORG })).json() as Voice).voiceInputSecondsPerHour).toBe(0)
+      const cleared = await app.inject({ method: 'PATCH', url: ORG, payload: { voiceInputSecondsPerHour: null } })
+      expect((cleared.json() as Voice).voiceInputSecondsPerHour).toBeNull()
+
+      for (const bad of [-1, 1.5, 360_001]) {
+        const res = await app.inject({ method: 'PATCH', url: ORG, payload: { voiceInputSecondsPerHour: bad } })
+        expect(res.statusCode).toBe(400)
+      }
+    } finally {
+      await close()
+    }
+  })
+
   it('403s for a non-owner and 404s for a non-member', async () => {
     // Make the devAuth principal a mere collaborator of a second org…
     const other = await prisma.org.create({ data: { name: 'Other', slug: 'other' } })

@@ -1674,6 +1674,10 @@ export interface OrgDto {
   defaultDaemonAutoUpgrade?: boolean
   /** Mobile push notifications leave the conversation title out; undefined on older CPs. */
   pushHideTitles?: boolean
+  /** Voice input budget in billed seconds an hour: null takes the deployment's, 0 is off; undefined on older CPs. */
+  voiceInputSecondsPerHour?: number | null
+  /** The deployment's voice input budget, which a null above takes; undefined on older CPs. */
+  voiceInputDefaultSecondsPerHour?: number
   /** Whether the object store is configured — the console shows Upload only when true. */
   iconUploadEnabled: boolean
   /** The signed-in user's role in this org. */
@@ -7507,6 +7511,8 @@ export async function updateOrg(
     defaultAgentVisibility?: AgentCallPolicy
     defaultDaemonAutoUpgrade?: boolean
     pushHideTitles?: boolean
+    /** Billed seconds an hour; null takes the deployment's budget, 0 turns voice input off. */
+    voiceInputSecondsPerHour?: number | null
     /** One-way — the onboarding wizard sets it on finish or skip. */
     onboardingCompleted?: true
     /** Getting-started tutorial position — advanced by the console drawer. */

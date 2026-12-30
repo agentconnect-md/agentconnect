@@ -22,7 +22,7 @@ function setup(over: Partial<WebchatVoiceDeps> = {}) {
   let now = 1_000_000
   const lines: string[] = []
   const transcribe = vi.fn(async (): Promise<Transcription> => ({ text: 'hello', billedSeconds: 10 }))
-  const credentials = vi.fn(async (): Promise<ProviderCredential | null> => KEY)
+  const credentials = vi.fn(async (): Promise<ProviderCredential | null | 'limited'> => KEY)
   const voice = new WebchatVoice({
     config: { enabled: true, userSecondsPerHour: 30, orgSecondsPerHour: 100 },
     credentials,
@@ -152,6 +152,20 @@ describe('webchat voice — budgets over a rolling hour (§5.2)', () => {
     expect(await ask({ userId: 'd' })).toEqual({ ok: false, reason: 'limited' })
     // Another organization's agent is not counted against this one, for the same user.
     expect((await ask({ userId: 'a', agentId: OTHER_AGENT })).ok).toBe(true)
+  })
+
+  it("leaves the organization's budget to a Control Plane that holds it, and still keeps a user's own", async () => {
+    const { ask } = setup({ orgBudgetHeld: () => true })
+    // Ten users at ten seconds each pass the organization's hundred here: the Control Plane is the one counting them.
+    for (let user = 0; user < 12; user++) expect((await ask({ userId: `user-${user}` })).ok).toBe(true)
+    for (let i = 0; i < 2; i++) await ask({ userId: 'user-0' })
+    expect(await ask({ userId: 'user-0' })).toEqual({ ok: false, reason: 'limited' })
+  })
+
+  it("answers limited where the Control Plane's budget refuses the credential, with no provider call", async () => {
+    const { ask, transcribe } = setup({ orgBudgetHeld: () => true, credentials: async () => 'limited' })
+    expect(await ask()).toEqual({ ok: false, reason: 'limited' })
+    expect(transcribe).not.toHaveBeenCalled()
   })
 
   it('lets seconds leave the count an hour after they were billed', async () => {

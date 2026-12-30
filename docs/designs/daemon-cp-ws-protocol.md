@@ -645,9 +645,12 @@ UTC day: the calls served and the seconds billed since the daemon's last report,
 under a report id. It names no organization, conversation or user. The CP adds
 it only when the agent is placed on the reporting daemon, under the
 organization of its own record of the agent, and adds a report id once. The
-daemon sends it about once a minute and when it stops, only to a CP that
-advertises `webchat-voice-usage-v1`, and keeps what a dropped link did not
-take; see [webchat-voice-input.md](webchat-voice-input.md#52-budgets-and-the-count-of-use).
+daemon sends it as each call is counted, only to a CP that advertises
+`webchat-voice-usage-v1`, and keeps what a dropped link did not take. A CP
+that advertises `webchat-voice-budget-v1` sums the last hour of these for
+the organization's budget, which it checks on a `provider-credentials/request`
+whose `purpose` is `webchat-voice`: it answers `RATE_LIMITED` where the hour
+is used and `credentials: null` where the budget is zero; see [webchat-voice-input.md](webchat-voice-input.md#52-budgets-and-the-count-of-use).
 
 ### 7.5 Local autonomy and degraded operation
 

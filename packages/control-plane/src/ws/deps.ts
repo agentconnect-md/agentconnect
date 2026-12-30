@@ -129,6 +129,8 @@ export interface WsConfig {
   DATABASE_POOL_MAX?: number
   /** Daemon auth/register steps run at once; defaults to three quarters of the pool. */
   DAEMON_HANDSHAKE_CONCURRENCY?: number
+  /** An organization's voice input budget where it set none of its own (webchat-voice-input.md §5.2). */
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR?: number
 }
 
 export interface DaemonWsDeps {
@@ -290,8 +292,8 @@ export interface DaemonWsDeps {
   agentMemoryHistory?: Pick<AgentMemoryHistoryRepo, 'append' | 'page'>
   /** Stores `agent/skill-status` reports; absent ⇒ the frame is ignored and `agent-skill-status-v1` not advertised. */
   agentSkillSourceStatus?: Pick<AgentSkillSourceStatusRepo, 'replace'>
-  /** Adds `usage/webchat-voice` reports; absent ⇒ the frame is ignored and `webchat-voice-usage-v1` not advertised. */
-  webchatVoiceUsage?: Pick<WebchatVoiceUsageRepo, 'add'>
+  /** Adds `usage/webchat-voice` reports and reads the budget they are summed for; absent ⇒ the frame is ignored, no budget is checked, and neither `webchat-voice-usage-v1` nor `webchat-voice-budget-v1` is advertised. */
+  webchatVoiceUsage?: Pick<WebchatVoiceUsageRepo, 'add' | 'budget'>
   /** github-app workspaces façade; absent ⇒ gitcred/request answers SCOPE_DENIED. */
   github?: GithubService
   /** The selector's installation and GitLab group rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */

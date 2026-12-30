@@ -25,6 +25,7 @@ import {
   insertPhrase,
   markVoiceUnavailable,
   voiceInputAvailable,
+  voiceInputOff,
   voiceMarkedUnavailable,
   WEBCHAT_VOICE_FEATURE
 } from '@/lib/webchat-voice'
@@ -215,6 +216,7 @@ export function VoiceInputButton({
       relayFeatures,
       canRecord,
       providerKeys,
+      organizationOff: voiceInputOff(activeOrg),
       markedUnavailable: sessionId !== undefined && (refused === sessionId || voiceMarkedUnavailable(sessionId))
     })
 

@@ -1,5 +1,6 @@
 // The daemon's side of webchat voice input (webchat-voice-input.md §5, §5.2): one call in flight for a caller, a budget of billed seconds, and exactly one answer.
 import {
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR,
   WEBCHAT_VOICE_REASONS,
   WEBCHAT_VOICE_TEXT_MAX,
   type ProviderCredential,
@@ -14,8 +15,8 @@ import type { WebchatVoiceMetrics } from './webchat-voice-metrics.js'
 export const WEBCHAT_VOICE_TIMEOUT_MS = 25_000
 /** One user's billed seconds in a rolling hour: six of the console's longest recordings. */
 export const VOICE_USER_SECONDS_PER_HOUR = 1_800
-/** One organization's billed seconds in a rolling hour, on this daemon. */
-export const VOICE_ORG_SECONDS_PER_HOUR = 14_400
+/** One organization's billed seconds in a rolling hour, on this daemon and only toward a Control Plane that does not hold the budget (§5.2). */
+export const VOICE_ORG_SECONDS_PER_HOUR = WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
 
 const HOUR_MS = 3_600_000
 // ponytail: an endpoint that reports no billed seconds is counted at the console's 16 kbit/s, which undercounts a lower bitrate; read the container's length if such an endpoint is in use.
@@ -40,7 +41,7 @@ export function webchatVoiceConfig(env: NodeJS.ProcessEnv = process.env): Webcha
   }
 }
 
-/** Billed seconds over a rolling hour, by key. ponytail: this process's memory, so a restart empties it and each pool member counts for itself (§5.2); one ledger for a pool is the step after. */
+/** Billed seconds over a rolling hour, by key. ponytail: this process's memory, so a restart empties it and each pool member counts for itself (§5.2); the organization's budget is the Control Plane's where it holds one, a user's stays here. */
 class HourBudget {
   private readonly spent = new Map<string, { at: number; seconds: number }[]>()
 
@@ -68,8 +69,10 @@ export interface WebchatVoiceCall {
 
 export interface WebchatVoiceDeps {
   config: WebchatVoiceConfig
-  /** The organization's transcription credential, null where none is configured; rejects when it cannot be asked. */
-  credentials(agentId: string, signal: AbortSignal): Promise<ProviderCredential | null>
+  /** The organization's transcription credential, null where none is configured or its voice input is off, `limited` where the Control Plane's budget for it is used; rejects when it cannot be asked. */
+  credentials(agentId: string, signal: AbortSignal): Promise<ProviderCredential | null | 'limited'>
+  /** Whether the Control Plane holds the organization's budget and checks it with the credential (§5.2); this daemon checks its own only where it does not. */
+  orgBudgetHeld?(): boolean
   transcribe(
     credentials: ProviderCredential,
     audio: Buffer,
@@ -130,9 +133,11 @@ export class WebchatVoice {
     const { config } = this.deps
     const now = this.deps.now()
     if (this.budget.used(userKey, now) >= config.userSecondsPerHour) return failed('limited')
-    if (this.budget.used(orgKey, now) >= config.orgSecondsPerHour) return failed('limited')
+    if (!this.deps.orgBudgetHeld?.() && this.budget.used(orgKey, now) >= config.orgSecondsPerHour)
+      return failed('limited')
     const signal = AbortSignal.timeout(this.deps.timeoutMs ?? WEBCHAT_VOICE_TIMEOUT_MS)
     const credentials = await this.deps.credentials(call.agentId, signal)
+    if (credentials === 'limited') return failed('limited')
     if (!credentials) return failed('unavailable')
     const audio = Buffer.from(call.clip.data, 'base64')
     const estimate = Math.ceil(audio.byteLength / FALLBACK_BYTES_PER_SECOND)

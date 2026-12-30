@@ -1,7 +1,12 @@
 // PgWebchatVoiceUsageRepo — webchat voice input per organization and UTC day (webchat-voice-input.md §5.2): two numbers, never audio or text.
 import { Prisma } from '../../generated/prisma/client.js'
 import type { PrismaLike } from '../prisma.js'
-import type { WebchatVoiceUsageAddition, WebchatVoiceUsageRepo, WebchatVoiceUsageTotals } from '../ports.js'
+import type {
+  WebchatVoiceBudget,
+  WebchatVoiceUsageAddition,
+  WebchatVoiceUsageRepo,
+  WebchatVoiceUsageTotals
+} from '../ports.js'
 
 /** How long a report's id is remembered: a daemon sends one again within minutes, never days. */
 export const WEBCHAT_VOICE_USAGE_REPORT_MEMORY_MS = 24 * 60 * 60 * 1000
@@ -13,10 +18,11 @@ export class PgWebchatVoiceUsageRepo implements WebchatVoiceUsageRepo {
 
   async add(addition: WebchatVoiceUsageAddition, at: Date): Promise<boolean> {
     const { reportId, orgId, day, calls, billedSeconds } = addition
-    // One statement: the id is remembered and the day's row grows together, and an id already there adds nothing.
+    // One statement: the id is remembered with what the budget sums, and the day's row grows together; an id already there adds nothing.
     const added = await this.db.$executeRaw(Prisma.sql`
       WITH report AS (
-        INSERT INTO "webchat_voice_usage_report" ("id", "receivedAt") VALUES (${reportId}::uuid, ${at})
+        INSERT INTO "webchat_voice_usage_report" ("id", "receivedAt", "orgId", "billedSeconds")
+        VALUES (${reportId}::uuid, ${at}, ${orgId}, ${billedSeconds}::double precision)
         ON CONFLICT ("id") DO NOTHING
         RETURNING 1
       )
@@ -38,5 +44,16 @@ export class PgWebchatVoiceUsageRepo implements WebchatVoiceUsageRepo {
       _sum: { calls: true, billedSeconds: true }
     })
     return { calls: sum._sum.calls ?? 0, billedSeconds: sum._sum.billedSeconds ?? 0 }
+  }
+
+  async budget(orgId: string, since: Date): Promise<WebchatVoiceBudget> {
+    const [org, used] = await Promise.all([
+      this.db.org.findUnique({ where: { id: orgId }, select: { voiceInputSecondsPerHour: true } }),
+      this.db.webchatVoiceUsageReport.aggregate({
+        where: { orgId, receivedAt: { gt: since } },
+        _sum: { billedSeconds: true }
+      })
+    ])
+    return { secondsPerHour: org?.voiceInputSecondsPerHour ?? null, usedSeconds: used._sum.billedSeconds ?? 0 }
   }
 }

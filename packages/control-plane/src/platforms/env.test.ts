@@ -32,6 +32,7 @@ import { createMattermostCpProvider } from './mattermost/provider.js'
 /** Every supported deployment key. */
 const EXPECTED_KEYS = [
   'ACK_TIMEOUT_MS',
+  'WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR',
   'AGENTCONNECT_INTERNAL_ALLOWED_HOSTS',
   'AHP_MODE',
   'AHP_PUBLIC_ACCESS',

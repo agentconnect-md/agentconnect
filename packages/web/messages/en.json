@@ -6772,6 +6772,18 @@
       "help": "Phone notifications then read only “‹agent› replied” or “‹agent› needs your approval”. Agent names and titles otherwise pass through Apple and Google, like a Slack notification.",
       "ownerOnly": "Only organization owners can change this setting"
     },
+    "voiceInput": {
+      "title": "Voice input",
+      "label": "Dictate messages in the composer",
+      "help": "Speech is transcribed with the organization’s OpenAI connection, and that account is billed for it. AgentConnect keeps no audio.",
+      "limitLabel": "Hourly limit",
+      "limitHint": "The audio all members together may dictate in an hour.",
+      "limitHintDefault": "The audio all members together may dictate in an hour. Leave it empty for the default, {minutes, number} minutes.",
+      "limitSuffix": "minutes an hour",
+      "limitInvalid": "Enter a whole number of minutes from 1 to {max, number}.",
+      "save": "Save",
+      "ownerOnly": "Only organization owners can change this setting"
+    },
     "inviteLinks": {
       "title": "Invite links",
       "generating": "Generating…",
