@@ -13,7 +13,7 @@ import type { Clock } from '../clock.js'
 import { turnedSpans } from '../files/sound.js'
 import { Prisma, type Db, type PrismaClient } from '../persistence/prisma.js'
 import type { Meeting, MeetingAttempt } from '../generated/prisma/client.js'
-import { joinFailureReason, step, type AttemptReport } from './state.js'
+import { joinFailureReason, LOST_AGAIN_MS, step, type AttemptReport } from './state.js'
 import { recordEnd } from './usage.js'
 
 export interface JoinRequest {
@@ -249,6 +249,7 @@ export class Meetings {
           restarts: meeting.restarts,
           account: attempt.accountId,
           knocked,
+          ...(final && meeting.admittedAt ? await this.losses(tx, attempt, now) : {}),
           earlier
         },
         report,
@@ -269,16 +270,37 @@ export class Meetings {
         case 'again':
           return this.tryAgain(tx, meeting, attempt, joinFailureReason(report.reason, knocked), now)
         case 'restart':
-          return this.restart(
-            tx,
-            meeting,
-            attempt,
-            report.reason === 'pod_lost' ? 'pod_lost' : 'browser_restarted',
-            now
-          )
+          return this.restart(tx, meeting, attempt, report.reason, now)
       }
     })
     if (follow) await this.kickAttempt(follow)
+  }
+
+  /** Whether the browser last in the call lost it to Google's sign-in page, and whether it had come back from such a loss shortly before, with its account in another meeting too (§5.5). */
+  private async losses(
+    tx: Prisma.TransactionClient,
+    attempt: MeetingAttempt,
+    now: Date
+  ): Promise<{ lost: boolean; lostAgain: boolean }> {
+    const [last, before] = await tx.meetingAttempt.findMany({
+      where: { meetingId: attempt.meetingId, inCallAt: { not: null } },
+      orderBy: { part: 'desc' },
+      take: 2
+    })
+    const lost = last?.reason === 'call_lost'
+    if (!lost || last.id !== attempt.id || before?.reason !== 'call_lost') return { lost, lostAgain: false }
+    const soon = now.getTime() - last.inCallAt!.getTime() < LOST_AGAIN_MS
+    const others =
+      soon && attempt.accountId
+        ? await tx.meetingAttempt.count({
+            where: {
+              accountId: attempt.accountId,
+              meetingId: { not: attempt.meetingId },
+              state: { notIn: ['ended', 'failed'] }
+            }
+          })
+        : 0
+    return { lost, lostAgain: others > 0 }
   }
 
   private async moveAttempt(
@@ -364,8 +386,37 @@ export class Meetings {
       await tx.eventOutbox.create({
         data: { meetingId: meeting.id, seq, kind: event, createdAt: now, nextAttemptAt: now }
       })
+    if (to === 'failed' && updated.admittedAt) await this.markLost(tx, meeting, updated.admittedAt, now)
     if (final && updated.admittedAt)
       await recordEnd(tx, { ...meeting, admittedAt: updated.admittedAt }, now, updated.inCallSeconds)
+  }
+
+  /** The transcript of a call the bot could not come back to says where it lost it: the gap still open, or a new one (§5.5). */
+  private async markLost(tx: Prisma.TransactionClient, meeting: Meeting, admittedAt: Date, now: Date): Promise<void> {
+    const at = Math.max(0, now.getTime() - admittedAt.getTime())
+    const live = { where: { meetingId: meeting.id, version: 'live' as const }, orderBy: { seq: 'desc' as const } }
+    const open =
+      meeting.state === 'rejoining'
+        ? await tx.transcriptSegment.findFirst({ ...live, where: { ...live.where, kind: 'gap' } })
+        : null
+    if (open) await tx.transcriptSegment.update({ where: { id: open.id }, data: { gapReason: 'call_lost' } })
+    else {
+      const last = await tx.transcriptSegment.findFirst(live)
+      await this.gap(tx, meeting.id, (last?.seq ?? 0) + 1, at, 'call_lost', now)
+    }
+  }
+
+  private async gap(
+    tx: Prisma.TransactionClient,
+    meetingId: string,
+    seq: number,
+    at: number,
+    gapReason: string,
+    createdAt: Date
+  ): Promise<void> {
+    await tx.transcriptSegment.create({
+      data: { meetingId, version: 'live', seq, kind: 'gap', startMs: at, endMs: at, gapReason, createdAt }
+    })
   }
 
   private async markAccountUnhealthy(
@@ -450,15 +501,15 @@ export class Meetings {
     return next.id
   }
 
-  /** A browser that died in the call restarts in place, or on another slot once its own is gone (§5.5). */
+  /** A browser that died in the call, or lost it, restarts in place, or on another slot once its own is gone (§5.5). */
   private async restart(
     tx: Prisma.TransactionClient,
     meeting: Meeting,
     attempt: MeetingAttempt,
-    gap: 'browser_restarted' | 'pod_lost',
+    reason: AttemptReason | undefined,
     now: Date
   ): Promise<string | null> {
-    const elsewhere = gap === 'pod_lost'
+    const elsewhere = reason === 'pod_lost'
     const slot = elsewhere
       ? await this.pickSlot(tx, { podId: attempt.podId, slot: attempt.slot })
       : { podId: attempt.podId, slot: attempt.slot }
@@ -468,7 +519,7 @@ export class Meetings {
         tx,
         meeting,
         'failed',
-        elsewhere ? 'pod_lost' : 'browser_crashed',
+        elsewhere ? 'pod_lost' : reason === 'call_lost' ? 'call_lost' : 'browser_crashed',
         'failed',
         'service',
         attempt.id,
@@ -497,24 +548,17 @@ export class Meetings {
     })
     if (meeting.state !== 'rejoining')
       await this.moveMeeting(tx, meeting, 'rejoining', null, undefined, 'service', attempt.id, now)
-    await tx.pod.update({ where: { id: attempt.podId }, data: { consecutiveCrashes: { increment: 1 } } })
-    if (meeting.admittedAt) {
+    // A call lost to Google's sign-in page says nothing about the pod.
+    if (reason !== 'call_lost')
+      await tx.pod.update({ where: { id: attempt.podId }, data: { consecutiveCrashes: { increment: 1 } } })
+    // One absence is one gap, open until the bot is back, however many restarts it takes.
+    if (meeting.admittedAt && meeting.state !== 'rejoining') {
       const last = await tx.transcriptSegment.findFirst({
         where: { meetingId: meeting.id, version: 'live' },
         orderBy: { seq: 'desc' }
       })
-      await tx.transcriptSegment.create({
-        data: {
-          meetingId: meeting.id,
-          version: 'live',
-          seq: (last?.seq ?? 0) + 1,
-          kind: 'gap',
-          startMs: clockOffsetMs,
-          endMs: clockOffsetMs,
-          gapReason: gap,
-          createdAt: now
-        }
-      })
+      const gapReason = elsewhere ? 'pod_lost' : 'browser_restarted'
+      await this.gap(tx, meeting.id, (last?.seq ?? 0) + 1, clockOffsetMs, gapReason, now)
     }
     return next.id
   }

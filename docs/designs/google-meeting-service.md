@@ -868,6 +868,19 @@ record continues.
   if it does not recover.
 - **Whether the host must admit the bot again is not proven;** milestone 1 checks it. If so, a
   restart waits in the waiting room like a first join.
+- **A call lost to Google's sign-in page** is rejoined in the same way (2026-12-30). Twice, with two calls of
+  one account at once, Meet's own page left a running call for Google's sign-in page, as it does in the waiting
+  room (§12.3), and the bot took that as the end of the meeting. Now, when the call's controls are gone, Meet
+  has shown none of its ending words and the tab of a signed-in bot has stood on `accounts.google.com` for 5 seconds, the
+  attempt fails as `call_lost`. It counts as one of the restarts, but not as a crash of its pod. Any
+  other page ends the meeting (§7.4).
+- **Two bots of one account never chase each other.** Each one's return may be what puts the other out.
+  So a bot that loses its call again within 10 minutes of coming back from such a loss, while its account is in
+  another live meeting, stays out: the meeting fails as `call_lost`. Each of the two comes back at most once in that
+  time. With its account in no other meeting, only the limit of 3 restarts holds.
+- **"Switch here".** On a rejoin Meet may still count the dead browser as in the call, and offer "Switch
+  here" on the join screen. A rejoin presses it. A first join never does, as the other browser may then be
+  another meeting's bot or a person; it takes "Join here too".
 - **How the gap is marked.**
   - _Recording._ Each attempt writes its own files, numbered as parts: `audio-1.ogg`,
     then `audio-2.ogg` and so on. `getRecording` lists every part with the
@@ -875,7 +888,12 @@ record continues.
   - _Transcript._ Segment times are on the meeting's clock, which starts when the bot was first
     admitted. Between two parts the transcript has a gap entry with its start, end and reason
     (`browser_restarted` or `pod_lost`), in both the live and the final text, so a reader sees
-    where the bot was absent.
+    where the bot was absent. One absence is one entry, however many restarts it takes. A lost call
+    that is rejoined is `browser_restarted`.
+  - _When it does not come back._ The entry's reason becomes `call_lost`, at the time the call was lost. The
+    transcript beside the notes then says "The notetaker lost the call at 10:42. The rest of the meeting is missing
+    here.", and the row in Recent meetings "Lost the call at 10:42" with the reason, from `lostAt` (§14).
+    `readTranscript` gives this entry as `transcription_failed`, as a daemon from before it refuses a reason it does not know.
   - _Speakers._ Names are Meet's, so they are the same in every part and need no aligning
     (§7.2).
   - _Metered time_ counts only the time in the call (§14).
@@ -1236,6 +1254,24 @@ for 2 minutes; after 10 minutes without sound, read from the sink's level and no
 or after 4 hours. The runner decides all of them but `leaveMeeting` by itself, so they hold
 while the service is away. Nothing outside the meeting ends it: not the integration being
 removed, and not its organization or agent being deleted (§14).
+
+**Put out, or lost.** A person ends the bot's visit by removing it from the call, and that is final. So the bot
+comes back only when it is known that nobody did:
+
+- "You've been removed", "The call ended" or "You left the meeting" on the page ends the meeting, whatever
+  the page shows after it.
+- Controls that vanish without such words end the meeting too, on Meet's own page, on its home page, on any other
+  page and on one that does not answer: the page leaves open whether the bot was removed. Only Google's sign-in
+  page is a lost call (§5.5).
+- When a call goes, its sound stops first, by about 10 seconds in the calls lost so far, or at the same moment. The runner notices
+  within 350 ms that every sound track is gone, looks at the page at once, and then every 250 ms instead of every 2 seconds, for
+  30 seconds at most, so that ending words shown briefly are seen.
+- On a rejoin, somebody who refuses the bot at the door means the same as one who removes it: the
+  meeting ends as `removed`.
+- _Accepted:_ a removal whose words show for less than about 350 ms, right before the tab goes to Google's sign-in page, reads as a
+  lost call, and the bot asks to come back once more. This has not been seen.
+- Each different page seen as a call goes is logged as `call-page`: the origin and path, or only `meeting` on the meeting's
+  own page, which of Meet's known words show, and the buttons in the words of Meet's controls.
 
 **Reading "alone".** The first build read the number on the People button's badge, which an
 anonymous guest's page did not show. The new reader:
@@ -2714,7 +2750,7 @@ frame followed by one binary frame.
 | runner to service | `runner/hello`      | `podName`, `podIp`, `nodeName`, `slot`, `slots`, `version`, `attempt?: { attemptId, state }`                                                                                                                                                                                                                                                           |
 | runner to service | `runner/heartbeat`  | `attemptId?`, `state`, every `MEETING_RUNNER_HEARTBEAT_SEC`                                                                                                                                                                                                                                                                                            |
 | runner to service | `slot/state`        | `n`, `attemptId`, `state`, `step?` (`browser`, `sign_in`, `opening`, `prejoin`; within the state), `reason?`, `at`, `egressIp?`                                                                                                                                                                                                                        |
-| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name)                                                                                                                                                                                                                                |
+| runner to service | `slot/observation`  | `n`, `attemptId`, `at`, `count` (number or null), `participants` (names or null), `levelDb`, `title?` (Meet's tab name, read only while the tab is on the meeting's own page)                                                                                                                                                                          |
 | runner to service | `slot/audio`        | `n`, `attemptId`, `seq`, `startMs`, `durationMs`, `bytes`, `source`, `speaker?`; then the Ogg Opus audio (§7.2)                                                                                                                                                                                                                                        |
 | runner to service | `slot/crashed`      | `n`, `attemptId`, `what` (`browser` or `recorder`), `at`: asks to rejoin (§5.5)                                                                                                                                                                                                                                                                        |
 | runner to service | `slot/chat/result`  | `n`, `attemptId`, `chatId`, `ok`, `code?`                                                                                                                                                                                                                                                                                                              |
@@ -2848,7 +2884,12 @@ GET /v1/live/:meetingId?exp=<epoch seconds>&sig=<base64url(HMAC-SHA256)>&after=<
 type MeetingLiveSegment =
   | { seq: number; startMs: number; endMs: number; speaker?: string; text: string } // said
   | { seq: number; startMs: number; endMs: number; speaker?: string; text: string; chat: true; own?: true } // typed; own: by the agent
-  | { seq: number; startMs: number; endMs: number; gap: 'browser_restarted' | 'pod_lost' | 'transcription_failed' }
+  | {
+      seq: number
+      startMs: number
+      endMs: number
+      gap: 'browser_restarted' | 'pod_lost' | 'transcription_failed' | 'call_lost'
+    }
 ```
 
 For example, asked with `after=41`:
@@ -3313,7 +3354,7 @@ stateDiagram-v2
     joining --> waiting: waiting room
     joining --> in_call: joined directly
     waiting --> in_call: host admits
-    in_call --> rejoining: browser crashed or slot lost
+    in_call --> rejoining: browser crashed, call or slot lost
     rejoining --> in_call: back in the call
     joining --> failed
     waiting --> failed
@@ -3336,10 +3377,11 @@ stateDiagram-v2
 | `joining`            | `failed`    | No account, refusal, no such meeting, sign-in lost, network, browser lost, a challenged account, timeout, lost slot, with no try left | `no_account`, `refused`, `meeting_not_found`, `signed_out`, `network_error`, `browser_crashed`, `account_challenged`, `join_timeout`, `pod_lost` | `ended_at`, `reason`                                             | `failed`   |
 | `waiting`            | `failed`    | The host denies, the wait times out or Google ends it on its account page (§12.3), or a try that knocked failed with no try left      | `denied`, `waiting_timeout`, and the reasons of the row above                                                                                    | `ended_at`, `reason`                                             | `failed`   |
 | `joining`, `waiting` | `ended`     | `leaveMeeting` before being admitted, or the operator command                                                                         | `left`, `operator_ended`                                                                                                                         | `ended_at`, `reason`                                             | `failed`   | `ended` |
-| `in_call`            | `rejoining` | The browser crashed or its slot was confirmed lost, restarts left (§5.5)                                                              |                                                                                                                                                  | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
+| `in_call`            | `rejoining` | The browser crashed, lost the call to Google's sign-in page, or its slot was confirmed lost, restarts left (§5.5)                     |                                                                                                                                                  | attempt `failed`; `restarts`; a new attempt with the next `part` |            |
 | `rejoining`          | `in_call`   | The new attempt is in the call                                                                                                        |                                                                                                                                                  | attempt `in_call`; a gap segment                                 |            |
-| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out                                                                          | `browser_crashed`, `pod_lost`                                                                                                                    | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
-| `rejoining`          | `ended`     | The meeting was over when the bot came back                                                                                           | `meeting_ended`                                                                                                                                  | as for `in_call` to `ended`                                      | `ended`    |
+| `rejoining`          | `failed`    | No restart left, no slot or account, or the rejoin timed out                                                                          | `browser_crashed`, `call_lost`, `pod_lost`                                                                                                       | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
+| `in_call`            | `failed`    | The same with no restart left, or a call lost again soon after coming back (§5.5)                                                     | `browser_crashed`, `call_lost`, `pod_lost`                                                                                                       | `ended_at`, `reason`, `in_call_seconds`; a usage row             | `failed`   |
+| `rejoining`          | `ended`     | The meeting was over when the bot came back, or somebody removed or refused it                                                        | `meeting_ended`, `removed`                                                                                                                       | as for `in_call` to `ended`                                      | `ended`    |
 | `in_call`            | `ended`     | Any leave rule of §7.4                                                                                                                | `meeting_ended`, `removed`, `left`, `alone`, `silent`, `max_duration`, `operator_ended`                                                          | `ended_at`, `in_call_seconds`, `expires_at`; a usage row         | `ended`    |
 | `ended`, `failed`    | unchanged   | The final transcript and the files are settled                                                                                        |                                                                                                                                                  | `ready_at`, `transcript_state`, `recording_state`                | `ready`    |
 
@@ -3512,9 +3554,19 @@ code. Ruled out: the runner's page scripts (the chooser came as often with them 
 admission), a session cookie lost or blocked before the chooser (none was), a stale signature on
 the poll (it was signed the same second), and Chrome binding the session to the device (Chrome on
 Linux has no key store for it, so it registers no bound session, whether the feature is on or
-off). The join handles the chooser as above. From opening the meeting until the bot is in the call,
-the runner logs each 401 on that poll in one line with the time since the knock; it reads no
-header, cookie or body.
+off). The join handles the chooser as above. The same can happen to a bot in a running call, where it is a lost
+call (§5.5). From opening the meeting until the end of the call,
+the runner logs each 401 on any of Meet's own calls in one line (`meet-401`) with the method's name and the time since the
+knock and since admission, 20 at most; it reads no header, cookie or body. In the call it also logs when Meet's list of people
+stops coming and when it is back (`people-list-stopped`, `people-list-back`), as the list had stopped long before both
+lost calls. Nothing acts on these lines.
+
+**Two sign-ins of one account begin at least 15 seconds apart.** With 0.7 seconds between them both joins lost their
+first try, with 7 seconds both got in and one lost its call later, and with 13 and 15 seconds both got in, though one call of the first pair was lost
+later all the same. So the distance is for the way in; §5.5 is for the call. The service holds the later
+browser back by `slot/start.waitMs`, counted from when the account's last sign-in began or was to begin. A meeting whose
+account has not signed in for another meeting in those 15 seconds starts at once.
+
 The account is healthy then, and nobody let the bot in. So a meeting whose bot was seen in the waiting room, in any
 of its tries, and whose last try ends as `signed_out` fails with `waiting_timeout`; the attempt keeps `signed_out`.
 The mail, the chat and the row in Recent meetings say that the bot asked to join and nobody let it in, and that it can
@@ -3616,14 +3668,14 @@ sequenceDiagram
     Note over D: a mail thread gets its one mail with the link
 ```
 
-### 12.7 A browser crashes during the call
+### 12.7 A browser crashes during the call, or loses it
 
 ```mermaid
 sequenceDiagram
     participant R as Runner
     participant S as meeting-api
     participant I as meeting-idp
-    R->>S: slot/crashed
+    R->>S: slot/crashed, or slot/state failed with call_lost
     S->>S: attempt failed, restarts + 1, meeting rejoining, new attempt with the next part
     S->>R: slot/start with a new ticket, part and clock offset
     R->>I: sign in again (12.3)
@@ -3643,6 +3695,7 @@ sequenceDiagram
 | An account fails to sign in                   | The join signs in again in a fresh browser after 30 seconds. A second failure marks the account `unhealthy` and raises the alert, and the next account gets two tries; otherwise the join fails as `no_account`.           |
 | The join is refused or never admitted         | A guest refused by Google is tried again (below). Then `failed` with `refused`, `denied` or `waiting_timeout`; the `failed` event wakes the conversation that asked, and the agent tells the user what to ask of the host. |
 | A browser crashes during the call             | §5.5 and §12.7: restarted in place, at most three times, with the gap marked.                                                                                                                                              |
+| Google signs the bot out of a running call    | The same (§5.5). Lost again within 10 minutes while the account is in another meeting, it fails as `call_lost`, and the transcript and the row say when the call was lost.                                                 |
 | A pod or slot is lost                         | Once the cluster confirms it, the meeting is restarted on another slot under the same limit; if none is free it fails as `pod_lost`, and what was uploaded is finalized.                                                   |
 | A runner goes silent                          | Nothing is replaced. The slot is unreachable, the meeting stays as it is, and the runner's own rules still end it (§5.3).                                                                                                  |
 | The gateway refuses a transcription call      | It is a failed call like any other: retried, then skipped. The recent meeting says that speech is not transcribed, and that credits are the reason when they are (§7.2).                                                   |
@@ -3909,7 +3962,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   itself. Without notes, or while they are still titled "Meeting", the row says "Google Meet abc-defg-hij". The console reads the list from `GET /agents/:agentId/meetings`, which anyone who can see
   the agent may call. The Control Plane signs a `status` token for the agent, reads the service's
   `GET /v1/agent/meetings` (the agent's 20 newest meetings with their session ids, states, steps,
-  times, codes and names; no transcript or chat), keeps those whose sessions the caller can see,
+  times, codes and names, and for one that failed after it was admitted `lostAt`, when it lost the call; no transcript or chat), keeps those whose sessions the caller can see,
   answers the first five, and stores nothing. A session's own newest meeting stays readable at
   `GET /sessions/:sessionId/meeting`, through that session's `use` token and the service's
   `GET /v1/session/meeting`.
@@ -4328,7 +4381,8 @@ Plane's suite does):
   `@agentconnect.md/k8s-client/testing` with sandbox claims and TokenReview, a local
   S3-compatible store, a fake key server and gateway, and a fake Control Plane;
 - concurrent joins racing for the last slot and the last account; the three unique indexes;
-- a runner that disconnects, reconnects and resends; a crash and rejoin; a lost pod; a service
+- a runner that disconnects, reconnects and resends; a crash and rejoin; a lost call, its return and the two
+  meetings of one account that put each other out; two sign-ins of one account at once; a lost pod; a service
   restart during a meeting; a runner that loses only its connection to the service while its
   browser stays in the call, with no second browser started and `leaveMeeting` delivered on its
   return; a warm runner that dials before its pod is claimed and waits;

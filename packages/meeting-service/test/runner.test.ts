@@ -9,7 +9,7 @@ import type { RunnerIdentity } from '../src/k8s/token-review.js'
 import { ticketHash } from '../src/idp/tickets.js'
 import type { AudioChunk, MissedAudio } from '../src/runner/hub.js'
 import { joinTries } from '../src/meetings/meetings.js'
-import { GUEST_TRIES, JOIN_RETRY_WAIT_MS } from '../src/meetings/state.js'
+import { GUEST_TRIES, JOIN_RETRY_WAIT_MS, SIGN_IN_GAP_MS } from '../src/meetings/state.js'
 import { prisma } from './setup.db.js'
 
 const POD = { podName: 'meeting-pod-1', podUid: 'uid-1' }
@@ -492,6 +492,21 @@ describe('a meeting through its runner', () => {
       expect.objectContaining({ kind: 'gap', gapReason: 'browser_restarted', endMs: offset })
     ])
     expect((await prisma.eventOutbox.findMany()).map((e) => e.kind)).toEqual(['admitted'])
+  })
+
+  it('starts two sign-ins of one account 15 seconds apart, and the first at once (§12.3)', async () => {
+    const { other, start } = await placed()
+    expect(start.waitMs).toBeUndefined()
+    const second = await join('session-2', 'https://meet.google.com/xyz-abcd-efg')
+    if (!second.ok) throw new Error(second.code)
+    const next = await other.until('slot/start')
+    expect(next.account).toEqual(start.account)
+    expect(next.waitMs).toBeGreaterThan(SIGN_IN_GAP_MS - 5000)
+    expect(next.waitMs).toBeLessThanOrEqual(SIGN_IN_GAP_MS)
+    const ticket = await prisma.signInTicket.findFirstOrThrow({ where: { attemptId: next.attemptId } })
+    expect(ticket.expiresAt.getTime() - ticket.createdAt.getTime()).toBeGreaterThanOrEqual(
+      next.waitMs! + config.MEETING_TICKET_TTL_SEC * 1000 - 1000
+    )
   })
 
   it('signs in again in a fresh browser with a fresh ticket after the wait, and marks the account only when that fails too', async () => {

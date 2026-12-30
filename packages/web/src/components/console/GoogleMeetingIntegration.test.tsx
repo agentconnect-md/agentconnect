@@ -693,6 +693,19 @@ describe('AgentGoogleMeetingCard', () => {
     expect(rows()[1]!.textContent).not.toContain('Invite it again')
   })
 
+  it('says when the notetaker lost a call it could not come back to', async () => {
+    const lostAt = new Date().toISOString()
+    mocks.list.mockResolvedValue({
+      meetings: [
+        meeting('failed', { reason: 'call_lost', lostAt, endedAt: lostAt }),
+        meeting('failed', { meetingId: 'm2', sessionId: 's2', reason: 'browser_crashed', lostAt, endedAt: lostAt })
+      ]
+    })
+    await render()
+    expect(rows()[0]!.textContent).toMatch(/Lost the call at .+: Google signed the notetaker out/)
+    expect(rows()[1]!.textContent).toMatch(/Lost the call at .+: notetaker browser crashed/)
+  })
+
   it('keeps the confirmation open with an error when the service cannot be reached', async () => {
     mocks.list.mockResolvedValue({
       meetings: [meeting('in_call', { meetingId: 'm1', sessionId: 's1', canLeave: true })]

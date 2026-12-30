@@ -97,6 +97,31 @@ describe('the meeting state machine (§11)', () => {
     })
   })
 
+  it('comes back from a lost call while restarts are left, but not from a second loss while its account is in another meeting (§5.5)', () => {
+    const lost = { state: 'failed', reason: 'call_lost' } as const
+    expect(step(at('in_call', { lost: true }), lost, opts)).toEqual({ kind: 'restart' })
+    expect(step(at('in_call', { lost: true, lostAgain: true }), lost, opts)).toEqual(failed('call_lost'))
+    expect(step(at('in_call', { lost: true, restarts: 3 }), lost, opts)).toEqual(failed('call_lost'))
+    // A way back that is used up keeps the reason the call was lost for.
+    const rejoining = at('rejoining', { lost: true, restarts: 3 })
+    for (const reason of ['join_timeout', 'signed_out', 'sign_in_failed', 'browser_crashed'] as const)
+      expect(step(rejoining, { state: 'failed', reason }, opts)).toEqual(failed('call_lost'))
+  })
+
+  it('takes a removal, a refusal at the door and the end of the meeting as final on the way back (§7.4)', () => {
+    for (const [reason, as] of [
+      ['removed', 'removed'],
+      ['denied', 'removed'],
+      ['meeting_ended', 'meeting_ended']
+    ] as const)
+      expect(step(at('rejoining', { lost: true }), { state: 'failed', reason }, opts)).toEqual({
+        kind: 'move',
+        to: 'ended',
+        reason: as,
+        event: 'ended'
+      })
+  })
+
   it('changes nothing once the meeting is over', () => {
     expect(step(at('ended'), { state: 'in_call' }, opts)).toEqual({ kind: 'none' })
     expect(step(at('failed'), { state: 'failed' }, opts)).toEqual({ kind: 'none' })

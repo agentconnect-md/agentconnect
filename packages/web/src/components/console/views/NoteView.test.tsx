@@ -391,6 +391,22 @@ describe('a meeting’s notes page', () => {
     expect(transcript.querySelector('button')).toBeNull()
   })
 
+  it('says at the end of the transcript that the notetaker lost the call and the rest is missing', async () => {
+    api.fetchMeetingTranscript.mockReset().mockResolvedValue({
+      startedAt: '2026-12-01T10:00:00.000Z',
+      segments: [
+        { startMs: 0, endMs: 3_000, speaker: 'Ada', text: 'welcome all' },
+        { startMs: 60_000, endMs: 60_000, gap: 'call_lost' }
+      ]
+    })
+    await render()
+    const lost = document.body.querySelector('[data-notes-transcript-lost]')!
+    expect(lost.textContent).toMatch(
+      /^The notetaker lost the call at .*01.*\. The rest of the meeting is missing here\.$/
+    )
+    expect(document.body.querySelector('[data-notes-transcript]')!.textContent).not.toContain('Not transcribed')
+  })
+
   describe('its recording, above the transcript (§8.4)', () => {
     // A media element that loads at once, and whose clock the test moves.
     const media = {

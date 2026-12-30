@@ -143,6 +143,16 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       deps.prisma,
       meetings.filter((m) => !m.admittedAt).map((m) => m.id)
     )
+    // Where the bot lost a call it could not come back to: when its last browser in the call was gone (§5.5).
+    const lost = meetings.filter((m) => m.state === 'failed' && m.admittedAt).map((m) => m.id)
+    const losses = lost.length
+      ? await deps.prisma.meetingAttempt.groupBy({
+          by: ['meetingId'],
+          where: { meetingId: { in: lost }, inCallAt: { not: null } },
+          _max: { endedAt: true }
+        })
+      : []
+    const lostAt = new Map(losses.map((row) => [row.meetingId, row._max.endedAt]))
     return meetings.map((meeting) => {
       const final = isFinal(meeting.state)
       const attempt = !final && meeting.currentAttemptId ? byId.get(meeting.currentAttemptId) : undefined
@@ -166,6 +176,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
         createdAt: meeting.createdAt.toISOString(),
         ...(meeting.admittedAt ? { admittedAt: meeting.admittedAt.toISOString() } : {}),
         ...(meeting.endedAt ? { endedAt: meeting.endedAt.toISOString() } : {}),
+        ...(lostAt.get(meeting.id) ? { lostAt: lostAt.get(meeting.id)!.toISOString() } : {}),
         ...(meeting.readyAt ? { readyAt: meeting.readyAt.toISOString() } : {}),
         ...(meeting.readyDeliveredAt ? { readyDeliveredAt: meeting.readyDeliveredAt.toISOString() } : {})
       }
@@ -464,7 +475,7 @@ export function registerAgentRoutes(http: FastifyInstance, deps: AgentRoutesDeps
       over: isFinal(meeting.state),
       segments: rows.map(({ seq, startMs, endMs, ...row }) =>
         row.kind === 'gap'
-          ? { seq, startMs, endMs, gap: gapReason(row.gapReason) }
+          ? { seq, startMs, endMs, gap: row.gapReason === 'call_lost' ? row.gapReason : gapReason(row.gapReason) }
           : {
               seq,
               startMs,

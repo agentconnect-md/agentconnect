@@ -18,9 +18,9 @@ import type { MeetingServiceConfig } from '../config/env.js'
 import { newTicket } from '../idp/tickets.js'
 import type { RunnerIdentity } from '../k8s/token-review.js'
 import { CHAT_DELIVERY_WINDOW_MS, unsignedChat } from '../meetings/chat.js'
-import { JOIN_RETRY_WAIT_MS } from '../meetings/state.js'
+import { JOIN_RETRY_WAIT_MS, SIGN_IN_GAP_MS } from '../meetings/state.js'
 import type { Meetings } from '../meetings/meetings.js'
-import type { PrismaClient } from '../persistence/prisma.js'
+import type { Db, PrismaClient } from '../persistence/prisma.js'
 import { nextSeq, queueSpeech } from '../transcription/live.js'
 import { callsAgent, isTypedCommand } from '../transcription/mention.js'
 import type { Notifier } from './notifier.js'
@@ -526,10 +526,16 @@ export class RunnerHub {
   }
 
   /** A single-use ticket for the attempt's account, bound to the slot's pod address; only its hash is stored (§9.1). */
-  private async issueTicket(slot: Slot, attemptId: string, accountId: string, waitMs = 0): Promise<string> {
-    const { prisma, clock, config } = this.deps
+  private async issueTicket(
+    slot: Slot,
+    attemptId: string,
+    accountId: string,
+    waitMs = 0,
+    db: Db = this.deps.prisma
+  ): Promise<string> {
+    const { clock, config } = this.deps
     const { ticket, hash } = newTicket()
-    await prisma.signInTicket.create({
+    await db.signInTicket.create({
       data: {
         tokenHash: hash,
         attemptId,
@@ -540,6 +546,28 @@ export class RunnerHub {
       }
     })
     return ticket
+  }
+
+  /** A start's ticket, and how long its browser waits so that two sign-ins of one account begin SIGN_IN_GAP_MS apart (§12.3); the account's other tickets say when each was to begin. */
+  private async spacedTicket(
+    slot: Slot,
+    attemptId: string,
+    accountId: string,
+    retryWaitMs = 0
+  ): Promise<{ ticket: string; waitMs?: number }> {
+    const { prisma, clock, config } = this.deps
+    return prisma.$transaction(async (tx) => {
+      // Not a lock on the account's row, which a join placed meanwhile would skip and read as busy.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${accountId}, 0))`
+      const last = await tx.signInTicket.findFirst({
+        where: { accountId, attemptId: { not: attemptId } },
+        orderBy: { expiresAt: 'desc' }
+      })
+      const began = last ? last.expiresAt.getTime() - config.MEETING_TICKET_TTL_SEC * 1000 : -Infinity
+      const waitMs = Math.max(retryWaitMs, began + SIGN_IN_GAP_MS - clock.now().getTime(), 0)
+      const ticket = await this.issueTicket(slot, attemptId, accountId, waitMs, tx)
+      return { ticket, ...(waitMs > 0 ? { waitMs } : {}) }
+    })
   }
 
   private async audioBytes(slot: Slot, data: Buffer): Promise<void> {
@@ -641,12 +669,13 @@ export class RunnerHub {
       if (attempt.state === 'assigned' && !slot.started.has(attempt.id)) {
         slot.started.add(attempt.id)
         const now = clock.now()
-        const wait = await this.retryWait(attempt, now)
+        let wait = await this.retryWait(attempt, now)
         const before = await this.attemptBefore(attempt)
         let signIn = {}
         // An anonymous join has no account, so it gets no ticket and joins as a guest (§9.4).
         if (attempt.account) {
-          const ticket = await this.issueTicket(slot, attempt.id, attempt.account.id, wait.waitMs)
+          const { ticket, ...spaced } = await this.spacedTicket(slot, attempt.id, attempt.account.id, wait.waitMs)
+          wait = spaced
           const keys = await prisma.idpTlsKey.findMany({
             where: { seenAt: { gte: new Date(now.getTime() - SPKI_WINDOW_MS) } },
             orderBy: { seenAt: 'desc' },
@@ -697,7 +726,7 @@ export class RunnerHub {
           clockOffsetMs: attempt.clockOffsetMs,
           ...wait
         })
-        this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot })
+        this.log('slot-start', { attempt: attempt.id, pod: slot.podId, slot: slot.slot, ...wait })
       }
       if (attempt.state === 'in_call') {
         // A message past its window was already answered as unavailable, so it is never posted late.

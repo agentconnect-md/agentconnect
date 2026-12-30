@@ -442,8 +442,10 @@ function chatError(refusal: 'not_in_call' | 'too_long' | 'rate_limited', maxChar
   }
 }
 
-/** A stored gap's reason as the tool names it; an unknown one reads as a restart. */
+/** A stored gap's reason as the tool names it; an unknown one reads as a restart. The end of a lost call reads as not transcribed, which tells the agent that its notes miss a part (§8.5). */
 export const gapReason = (reason: string | null): (typeof TRANSCRIPT_GAP_REASONS)[number] =>
-  (TRANSCRIPT_GAP_REASONS as readonly (string | null)[]).includes(reason)
-    ? (reason as (typeof TRANSCRIPT_GAP_REASONS)[number])
-    : 'browser_restarted'
+  reason === 'call_lost'
+    ? 'transcription_failed'
+    : (TRANSCRIPT_GAP_REASONS as readonly (string | null)[]).includes(reason)
+      ? (reason as (typeof TRANSCRIPT_GAP_REASONS)[number])
+      : 'browser_restarted'

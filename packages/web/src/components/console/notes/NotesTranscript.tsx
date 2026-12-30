@@ -265,6 +265,16 @@ const Item = memo(function Item({
 }) {
   const t = useTranslations('Notes.transcript')
   const format = useFormatter()
+  if (item.type === 'gap' && item.lost)
+    return (
+      <div
+        className="text-center font-sans text-[12px] text-(--status-error)"
+        data-notes-transcript-gap=""
+        data-notes-transcript-lost=""
+      >
+        {t('callLost', { time: format.dateTime(new Date(item.from), { hour: '2-digit', minute: '2-digit' }) })}
+      </div>
+    )
   if (item.type === 'gap')
     return (
       <div className="flex justify-center" data-notes-transcript-gap="">

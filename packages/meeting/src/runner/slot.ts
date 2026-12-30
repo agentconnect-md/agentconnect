@@ -73,6 +73,7 @@ export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'cr
   // Kept apart from a failed first sign-in, so neither marks the account unhealthy.
   network_error: 'network_error',
   signed_out: 'signed_out',
+  call_lost: 'call_lost',
   refused: 'refused',
   // A signed-in join is never offered the guest path, so a meeting closed to guests reads as a refusal.
   no_guests: 'refused',
@@ -431,6 +432,7 @@ export class SlotRunner {
         code: start.meetingUrl,
         displayName: NOTETAKER_NAME,
         ...(signIn ? { signIn } : { attempts: 1 }),
+        ...(start.clockOffsetMs > 0 ? { rejoin: true } : {}),
         devtools: 'pipe',
         size: limits.display,
         env: attempt.media.env,
@@ -452,7 +454,8 @@ export class SlotRunner {
           : {}),
         ...(attempt.speakers
           ? {
-              pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])]
+              pageScripts: [this.pageScript(attempt.speakers), ...(attempt.screens ? [attempt.screens.script] : [])],
+              soundGone: () => !!attempt.speakers?.running && attempt.speakers.tracks === 0
             }
           : {}),
         onChatCommand: (seen: SeenCommand) => attempt.switches?.shown(seen),
@@ -1050,7 +1053,9 @@ export class SlotRunner {
       attempt.state = 'failed'
       void stored()
     } else if (outcome.state) {
-      if (upload) await this.waitFor(stored(), this.options.finishWaitMs ?? FINISH_WAIT_MS)
+      // A lost call is rejoined at once, as after a crash, with the upload in the background.
+      if (outcome.reason === 'call_lost') void stored()
+      else if (upload) await this.waitFor(stored(), this.options.finishWaitMs ?? FINISH_WAIT_MS)
       this.report(attempt, outcome.state, outcome.reason)
     } else if (upload) {
       // Shutting down: what fits in the grace period is stored.
