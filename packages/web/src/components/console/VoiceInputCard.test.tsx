@@ -96,6 +96,24 @@ it('gives back the limit it had when it is turned off and on again on the same p
   expect(onChange).toHaveBeenLastCalledWith(600)
 })
 
+it('does not bring back a limit the owner cleared before turning it off again', async () => {
+  await render({ secondsPerHour: 600 })
+  await act(async () => toggle().click())
+  await render({ secondsPerHour: 0 })
+  await act(async () => toggle().click())
+  expect(onChange).toHaveBeenLastCalledWith(600)
+  // Back on at ten minutes, the owner clears the field to take the deployment's default.
+  await render({ secondsPerHour: 600 })
+  await type('')
+  await submit()
+  expect(onChange).toHaveBeenLastCalledWith(null)
+  await render({ secondsPerHour: null })
+  await act(async () => toggle().click())
+  await render({ secondsPerHour: 0 })
+  await act(async () => toggle().click())
+  expect(onChange).toHaveBeenLastCalledWith(null)
+})
+
 it('keeps a field that holds no whole number of minutes from saving as the default', async () => {
   await render({ secondsPerHour: 600 })
   for (const typed of ['1e', '-', '1e3']) {
