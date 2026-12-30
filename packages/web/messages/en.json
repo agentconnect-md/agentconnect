@@ -1,5 +1,6 @@
 {
   "Common": {
+    "pageAnchors": "On this page",
     "organizationLoadError": "Couldn’t load your organizations. Check your connection and try again.",
     "organizationSso": {
       "title": "{org} requires single sign-on",
@@ -5809,6 +5810,8 @@
     "totalTokensRange": "Total tokens · {range}",
     "totalSpendRange": "Total spend · {range}",
     "sessionsRange": "Sessions · {range}",
+    "overview": "Overview",
+    "breakdown": "Breakdown",
     "spendOverTime": "Spend over time",
     "visibleUsageOnly": "· visible usage only",
     "other": "Other",

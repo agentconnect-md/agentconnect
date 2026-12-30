@@ -137,9 +137,10 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
     `focus` (rule 28), as `OutputModeHelp.tsx` is. Do not write a `group-hover`
     card positioned with `absolute`: a dialog's scroll body clips it.
 
-    Two hints place themselves on purpose, because they follow something other
-    than their trigger: the conversation map's tip in `TranscriptNav` and the
-    node and link cards on the `ReachabilityCanvas`.
+    Three hints place themselves on purpose, because they follow something other
+    than their trigger: the conversation map's tip in `TranscriptNav`, the
+    section map's tip in `PageAnchors` (rule 32) and the node and link cards on
+    the `ReachabilityCanvas`.
 
     The layer only restyles hints that were already doing tooltip work — it is
     not a reason to add `title` to something that had none. Where a `title`
@@ -443,6 +444,20 @@ desktop:grid-cols-4`. The hack rules stay in globals.css (harmless — they
       rail footer, or emulate `prefers-color-scheme` for a page outside the
       shell, and look for a light plate, text near its background's color, and
       a logo or icon that disappears.
+
+32. **A long page's section map is `PageAnchors`.** `components/ui/PageAnchors.tsx`
+    draws one tick per section in the page's right gutter, marks the section in
+    view, names a tick on hover or focus and scrolls to its section on a press.
+    - Render `<PageAnchors />` once, as a direct child of the page's root, and
+      give each section `data-anchor={t('itsTitle')}`. The map reads the
+      sections from the tree, so one that renders on a condition needs nothing
+      more, and a component that owns its section marks it itself.
+    - It finds the pane that scrolls the page on its own, and draws nothing on
+      a phone, for fewer than three sections or while the page fits its pane.
+    - A section that renders once per form factor takes the attribute on its
+      desktop copy alone; the map skips a section CSS hides.
+    - The conversation's turn map in `TranscriptNav` is a separate component
+      with a turn's own rules. Do not use it for a page.
 
 ## Worked example
 
