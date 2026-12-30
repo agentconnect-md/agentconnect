@@ -239,3 +239,34 @@ describe('the voice input budget on a credential request (webchat-voice-input.md
     expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
   })
 })
+
+describe('where the voice input budget sits among the checks', () => {
+  const ask = (deps: Record<string, unknown>, conn: unknown) => {
+    const decoded = decodeEnvelope(
+      encode(
+        buildEnvelope(
+          'provider-credentials/request',
+          { agentId, provider: 'openai', purpose: 'webchat-voice' },
+          { orgId }
+        )
+      )
+    )
+    if (!decoded.ok) throw new Error('invalid request fixture')
+    return handleProviderCredentials(decoded.frame, conn as DaemonConnection, deps as unknown as DaemonWsDeps)
+  }
+
+  it('refuses a daemon that does not serve the agent before it reads that organization’s budget', async () => {
+    const { agent, conn, deps } = setup('openai')
+    const budget = vi.fn(async () => ({ secondsPerHour: 0, usedSeconds: 0 }))
+    agent.mockResolvedValueOnce({ id: agentId, orgId, daemonId: 'another-daemon' })
+    await ask({ ...deps, webchatVoiceUsage: { budget }, clock: { now: () => 0 }, config: {} }, conn)
+    expect(budget).not.toHaveBeenCalled()
+    expect(conn.sendError).toHaveBeenLastCalledWith(expect.any(String), 'SCOPE_DENIED', expect.any(String), false)
+  })
+
+  it('serves a request that names the purpose where this Control Plane holds no budget', async () => {
+    const { conn, deps } = setup('openai')
+    await ask(deps, conn)
+    expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
+  })
+})

@@ -161,6 +161,9 @@ describe('webchat voice usage — a send that fails', () => {
     legacy.link.answer = 'unsupported'
     legacy.usage.add(AGENT, 10)
     legacy.clock.advance(WEBCHAT_VOICE_USAGE_REPORT_MS)
+    // Every clip is dropped the same way, and the log says so once.
+    legacy.usage.add(AGENT, 4)
+    expect(legacy.lines).toHaveLength(1)
     legacy.link.answer = 'sent'
     legacy.usage.flush()
     expect(legacy.sent).toHaveLength(0)

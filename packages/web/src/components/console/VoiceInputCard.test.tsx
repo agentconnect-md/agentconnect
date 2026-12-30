@@ -87,6 +87,25 @@ it('turns voice input off as a budget of zero, and hides the limit while it is o
   expect(onChange).toHaveBeenLastCalledWith(null)
 })
 
+it('gives back the limit it had when it is turned off and on again on the same page', async () => {
+  await render({ secondsPerHour: 600 })
+  await act(async () => toggle().click())
+  expect(onChange).toHaveBeenLastCalledWith(0)
+  await render({ secondsPerHour: 0 })
+  await act(async () => toggle().click())
+  expect(onChange).toHaveBeenLastCalledWith(600)
+})
+
+it('keeps a field that holds no whole number of minutes from saving as the default', async () => {
+  await render({ secondsPerHour: 600 })
+  for (const typed of ['1e', '-', '1e3']) {
+    await type(typed)
+    expect(save()!.disabled).toBe(true)
+    await submit()
+  }
+  expect(onChange).not.toHaveBeenCalled()
+})
+
 it('turns it on with a budget of its own where the deployment leaves voice input off', async () => {
   await render({ defaultSecondsPerHour: 0 })
   expect(toggle().getAttribute('aria-checked')).toBe('false')

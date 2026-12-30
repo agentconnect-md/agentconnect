@@ -140,6 +140,7 @@ describe("an organization's voice input budget (webchat-voice-input.md §5.2)", 
     expect(voiceBudgetSeconds('', 14_400)).toBeNull()
     // With no default to fall back on, an empty field would turn voice input off: the switch does that, not this field.
     expect(voiceBudgetSeconds('', 0)).toBeUndefined()
-    for (const bad of ['0', '-5', '1.5', '6001', 'abc']) expect(voiceBudgetSeconds(bad, 14_400)).toBeUndefined()
+    for (const bad of ['0', '-5', '1.5', '6001', 'abc', '1e2', '0x10', '+5', '-'])
+      expect(voiceBudgetSeconds(bad, 14_400)).toBeUndefined()
   })
 })

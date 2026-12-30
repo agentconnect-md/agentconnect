@@ -760,8 +760,9 @@ and operator control of deployment secrets.
   conversation, a user or any other field. The Control Plane adds it only when that agent is placed on the
   daemon that sent it, under the same mutation lease and placement check as `usage/report`, writes the row for
   the organization of its own record of the agent, and adds a report id once. A daemon can therefore overstate
-  only the count of an organization whose agents it serves; that is stated, not a finding, and the figure is a
-  view of use and bills nothing. In scope: a report counted for an agent placed on another daemon or belonging
+  only the count of an organization whose agents it serves; that is stated, not a finding. The figure bills
+  nothing. That organization's voice input budget for the hour is summed from it (`webchat-voice-input.md`
+  §5.2), so overstating it can use up that one organization's hour and no other's. In scope: a report counted for an agent placed on another daemon or belonging
   to another organization, an organization taken from the frame or the envelope instead of the agent's record,
   a report id added twice, a report carrying audio, text, a user or a conversation, and the route serving
   another organization's count or serving it to someone who is not a member.

@@ -93,8 +93,11 @@ const CoreConfigShape = {
   MISSED_BEATS: z.coerce.number().int().default(3), // freeze after 3×heartbeat
   REASSIGN_GRACE_SEC: z.coerce.number().int().default(60),
   ACK_TIMEOUT_MS: z.coerce.number().int().default(5000),
-  // Billed seconds of voice input an organization may use in an hour where it set none of its own; 0 leaves voice input off until it does (webchat-voice-input.md §5.2).
-  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: z.coerce.number().int().min(0).default(WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR),
+  // Billed seconds of voice input an organization may use in an hour where it set none of its own; 0 leaves voice input off until it does, and an empty value is unset (webchat-voice-input.md §5.2).
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().min(0).default(WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR)
+  ),
   // Schedule-run reconciliation (§3.14). A `cron_run` row opens `running` on the
   // fire report and closes on the completion report; a lost completion (daemon
   // offline / drained at turn end) would otherwise leave it `running` forever.
