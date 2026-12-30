@@ -2947,7 +2947,7 @@ export class Daemon {
     send: (report) => this.cpClient?.emitWebchatVoiceUsage?.(report) ?? 'unavailable',
     log: { info: (m) => this.log.info(m) }
   })
-  /** Webchat voice input (webchat-voice-input.md §5), absent while the operator's switch is off: the daemon then neither advertises nor admits the op. */
+  /** Webchat voice input (webchat-voice-input.md §5), absent where the operator turned it off: the daemon then neither advertises nor admits the op. */
   private readonly webchatVoice = ((config) =>
     config.enabled
       ? new WebchatVoice({

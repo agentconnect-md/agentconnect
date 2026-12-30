@@ -331,16 +331,18 @@ describe('webchat voice — what the log says of a failure', () => {
 })
 
 describe('webchatVoiceConfig', () => {
-  it('is off unless the operator turns it on, with the default budgets', () => {
+  it('is on unless the operator turns it off, with the default budgets', () => {
     expect(webchatVoiceConfig({})).toEqual({
-      enabled: false,
+      enabled: true,
       userSecondsPerHour: VOICE_USER_SECONDS_PER_HOUR,
       orgSecondsPerHour: VOICE_ORG_SECONDS_PER_HOUR
     })
-    for (const on of ['1', 'true', ' TRUE '])
-      expect(webchatVoiceConfig({ WEBCHAT_VOICE_ENABLED: on }).enabled).toBe(true)
-    for (const off of ['0', 'false', '', 'yes'])
+    // Whatever does not plainly say on turns it off: an operator who wrote a value meant to, and a misspelt off must not leave a key being spent.
+    for (const off of ['0', 'false', ' FALSE ', 'no', 'off', 'disabled', 'n', 'none'])
       expect(webchatVoiceConfig({ WEBCHAT_VOICE_ENABLED: off }).enabled).toBe(false)
+    // A value that turned it on before still does, and an empty one is no choice at all.
+    for (const on of ['1', 'true', ' TRUE ', '', ' ', 'yes', 'on'])
+      expect(webchatVoiceConfig({ WEBCHAT_VOICE_ENABLED: on }).enabled).toBe(true)
   })
 
   it("reads the operator's budgets, zero included, and keeps the default for a value that is not a count", () => {

@@ -1,16 +1,11 @@
 # Voice Input in Webchat
 
-**Status:** Phases 1 and 2 are built: the protocol, the relay, the daemon, the session and
-thread composers, and the count of use. A deployment offers voice input with one switch,
-which is off by default (§5), because Safari on iOS has not run the measurement that
-turning it on waits for (§8.3). Phase 3 is not built. §8 is the implementation plan; §9
-records the decisions made and the questions still open.
-
-Let a console user dictate a message instead of typing it. The browser records the speech
-in short segments cut at the speaker's pauses, the agent's daemon transcribes each with the
-organization's own transcription credential, and the text lands in the composer phrase by
-phrase, while the user is still speaking, to read, edit and send. Dictated text is an
-ordinary message: nothing downstream of the composer changes.
+**Status:** Built: the protocol, the relay, the daemon, the session, thread and Home
+composers, the count of use, and the organization's budget at the Control Plane. Voice input
+is on by default on every daemon (§5); an operator turns it off with `WEBCHAT_VOICE_ENABLED`
+and an organization in its settings (§5.2). It was turned on with the measurement on Safari
+on iOS still not run (§8.1, §8.6). §8 is the implementation plan; §9 records the decisions
+made and the questions still open.
 
 ## 1. Decision and user experience
 
@@ -316,7 +311,7 @@ Control Plane that advertises it, and keeps the organization's budget itself tow
 that does not.
 
 A daemon may advertise at most 32 relay capabilities, and a hello with more is refused
-whole. A daemon sends up to 29 today, so this one fits.
+whole. A test holds a hello with every facet held, voice input included, within that cap.
 
 ## 5. Daemon
 
@@ -327,29 +322,26 @@ claims it before it handles the frame. That state is the pool's, not the handler
 
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
-an API key (§7), and such a client never sees the console's gate. So the operation is off
-by default: a daemon neither advertises `webchat-voice-v1` nor admits the op unless its
-operator sets `WEBCHAT_VOICE_ENABLED`.
+an API key (§7), and such a client never sees the console's gate. So the switch is the
+daemon's: one whose operator sets `WEBCHAT_VOICE_ENABLED` to `false` neither advertises
+`webchat-voice-v1` nor admits the op. Any value that does not plainly say on (`1`, `true`,
+`yes`, `on`) reads as off, so a misspelt off does not leave a key being spent.
 
-**A deployment offers voice input with one switch.** The first plan had phase 2 turn the
-daemon's default on. Decided by the product owner on 2026-12-28 instead: the default stays
-off, and the chart's `features.voiceInput` turns on two things together, as
-`features.meetings` does for the notetaker. One is the console flag `voice-input`, without
-which no composer renders the button (§6.1). The other is `WEBCHAT_VOICE_ENABLED` on the
-members of the managed pool, which the chart refuses from `daemonPool.extraEnv` so that the
-switch has one source. A deployment that does not use the chart names the flag in the
-console's `FEATURE_FLAGS` itself. The switch is off by default (§8.3).
+**It is on by default.** The first release kept it off. Decided by the product owner on
+2026-12-28, a daemon served voice input only with the variable set, and the chart's
+`features.voiceInput` set it on the members of the managed pool together with a console
+flag, `voice-input`, without which no composer rendered the button. Revised on 2026-12-30,
+once the organization's budget was at the Control Plane and an organization could turn
+voice input off for itself (§5.2): every daemon serves it unless its operator turns it off.
+The console flag is gone, so the button follows the daemon's feature (§6.1) and no
+deployment has two halves of a switch to keep in step. The chart's `features.voiceInput` is
+`true` by default; `false` sets `WEBCHAT_VOICE_ENABLED=false` on the members of the managed
+pool, which the chart still refuses from `daemonPool.extraEnv` so that the switch has one
+source.
 
-Who runs a daemon decides who can use it. An organization that runs its own daemons gets
-voice input only by setting the variable on them, so for it the feature is opt-in. On a
-managed pool the deployment sets it for every organization at once, so an organization
-there cannot set the variable. What every organization has, on a pool or on its own
-daemons, is the budget in its settings, which also turns voice input off (§5.2, §9 D2).
-
-The two halves of the switch do not arrive at the same moment. A daemon with the variable
-behind a console without the flag admits the op while no console offers the button or
-shows the notice; only a custom client reaches it then, and such a client shows its own
-notice (§7).
+Who runs a daemon can turn voice input off for everyone that daemon serves. An organization
+turns it off for itself, on a pool or on its own daemons, with the budget in its settings
+(§5.2, §9 D2).
 
 The organization's own switch is not the daemon's to read. A budget of zero in its
 settings turns voice input off, and the Control Plane enforces that where it serves the
@@ -643,8 +635,6 @@ daemon also counts calls, seconds and outcomes on its own metrics, for the opera
 
 The button renders only when all of these hold:
 
-- the console carries the `voice-input` flag (§5); without it the console asks for neither
-  the relay's features nor the provider keys;
 - the conversation is served by the webchat socket, not over AHP (§2);
 - the owning daemon's registered features include `webchat-voice-v1`, and so do the
   connection's relay features — the same two reads that gate threads;
@@ -1071,8 +1061,9 @@ Chrome on Android ran it (§10.5), with a dictation at a microphone (§10.6) and
 (§10.7). By the rules at the end of this section, §4.1 and §6.2 stand and the glossary is
 out. No iOS device was to hand. That does not hold phase 1: it merges with the operation
 off (§5), and the byte budget of §4.1 already holds a recorder at the 51 kbit/s desktop
-Safari produced, by the byte cut of §6.2. It does hold the deployment switch (§8.3). The
-rest of this section is kept as what was asked.
+Safari produced, by the byte cut of §6.2. It held the deployment switch (§8.3) until
+phase 5 turned voice input on without it (§8.6). The rest of this section is kept as what
+was asked.
 
 `webchat-voice-v1` fixes the one-frame contract of §4.1 the moment a daemon advertises it,
 and §6.2 rests on a recorder that can be restarted mid-speech, so both have to be known
@@ -1232,15 +1223,18 @@ audio goes, and how an owner sets the hourly limit or turns it off (§5.2, since
 [decisions.md](decisions.md) asks that of a change to how the transcription credential is
 used.
 
+Phase 5 (§8.6) changed this paragraph's plan: voice input is on by default, the
+`voice-input` id is removed, and the measurement on Safari on iOS has still not been run.
+
 Done when a dictated message of several phrases appears phrase by phrase, and can be
 corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
 the mobile breakpoint.
 
 **Built, and what is left.** Steps 1 to 12 are built. One thing differs from the table:
 the button reads the daemon's features from its composer and not from an agent id, and
-the capsule's waveform and messages are leaves beside it (§6.4). The deployment switch is built and
-off by default. The recorder was run in one desktop browser with a tone in place of a
-microphone: it cut at each pause, the clips came back in order as text, and Stop, `Esc`,
+the capsule's waveform and messages are leaves beside it (§6.4). The deployment switch was
+built off by default, and phase 5 replaced it (§8.6). The recorder was run in one desktop
+browser with a tone in place of a microphone: it cut at each pause, the clips came back in order as text, and Stop, `Esc`,
 Retry and the limit read as §1 says, in both themes and at the mobile breakpoint. The check
 above, a person dictating on the test environment in three browsers, has not been run, and
 neither has the measurement on Safari on iOS.
@@ -1254,8 +1248,8 @@ conversation, whose session is attached where it already has one. Pressing the m
 the notice, and a recording that holds only silence open nothing.
 
 Before that socket exists the relay cannot be asked for `webchat-voice-v1`. The button is
-then offered on the rest of §6.1's rule, the deployment's flag, the daemon's feature, the
-browser and the organization's key, and the relay's answer is read as in a conversation
+then offered on the rest of §6.1's rule, the daemon's feature, the browser and the
+organization's key and budget, and the relay's answer is read as in a conversation
 once the socket is ready. A conversation that does not open reads as a failed clip, kept
 for Retry, and the next clip asks again. An agent reached over AHP has no button.
 
@@ -1300,11 +1294,36 @@ Control Plane that holds it and keeping its own toward one that does not, a purp
 request never read from or written to the credential cache, and a report leaving as its
 call is counted; the card's states and the button's rule.
 
-Turning voice input on by default on every daemon is the step after this one and is not
-part of it: §5's switch still stands, and the card in Settings is shown only where the
-console carries the `voice-input` flag.
+Turning voice input on by default was left to phase 5 (§8.6).
 
-### 8.6 Not planned
+### 8.6 Phase 5 — on by default
+
+Built. §5 is the design.
+
+| Step | Where                                                 | Change                                                                                                                                               |
+| ---- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/daemon/src/speech/webchat-voice.ts`         | `WEBCHAT_VOICE_ENABLED` turns voice input off: unset or empty it is on, and so with `1`, `true`, `yes` or `on`; any other value is off.              |
+| 2    | `packages/web`                                        | The `voice-input` flag and its reads are removed: the button follows §6.1, and the card in Settings shows wherever the Control Plane holds a budget. |
+| 3    | `charts/agentconnect`, `scripts/test-chart-render.rb` | `features.voiceInput` is `true` by default; `false` sets `WEBCHAT_VOICE_ENABLED=false` on the pool; no console flag is rendered.                     |
+
+**What an upgrade changes.** An organization with an `openai` connection gets the
+microphone on every daemon at this version, with no step of its own. A daemon that set
+`WEBCHAT_VOICE_ENABLED=1` behaves as before. A deployment that left `features.voiceInput`
+unset gets voice input on its pool. To keep it off, an operator sets the variable to
+`false` on a daemon or `features.voiceInput: false` on the chart, and an owner turns it off
+in Settings. The release notes say so, with where the audio goes (§7).
+
+**What it waited for, and what it did not.** The first plan set three conditions for turning
+voice input on (§8.3). The budgets and the count of use are met, by phases 1, 2 and 4. The
+measurement on Safari on iOS (§8.1) has not been run, and the default was turned on without
+it on 2026-12-30. What stays unmeasured is how that browser's recorder behaves; the byte
+cut of §6.2 bounds a clip whatever its bitrate.
+
+Tests: the switch's values, the op refused and neither half advertised where it is off, the
+button with no console flag, and the chart rendering no variable by default and `false`
+where the knob is off.
+
+### 8.7 Not planned
 
 A glossary in the transcription prompt, whether the daemon builds it, a person or an
 organization keeps it, or the console sends it (§9, Q6), voice input for a console
@@ -1366,7 +1385,9 @@ serves the credential. So an owner now sets the hourly limit in Settings, and ze
 voice input off, on a managed pool as on the organization's own daemons. It is on unless
 turned off, so the composer's notice still stands for the organization's choice until an
 owner makes one. Of the three costs above, the second is gone for a daemon that names the
-purpose; the first and the third stand.
+purpose, and the third stands. The first reads the other way since phase 5 (§8.6): an
+organization that runs its own daemons has voice input unless it turns the variable or its
+setting off.
 
 The question of an opt-in returns when D1 moves to (b). The speech design expects
 speech-to-text to run only where a provider was configured for it, and a dedicated speech

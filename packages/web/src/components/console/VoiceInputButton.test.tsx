@@ -116,7 +116,6 @@ async function dictate(answer: VoiceOutcome | Promise<VoiceOutcome>) {
 }
 
 beforeEach(() => {
-  window.__AC_ENV = { FEATURE_FLAGS: 'voice-input' }
   mocks.daemonFeatures = [VOICE]
   mocks.relayFeatures = [VOICE]
   mocks.keys = OPENAI
@@ -139,7 +138,6 @@ afterEach(() => {
   host.remove()
   box.remove()
   vi.clearAllMocks()
-  delete window.__AC_ENV
 })
 
 describe('where the microphone shows', () => {
@@ -150,7 +148,6 @@ describe('where the microphone shows', () => {
   })
 
   it.each([
-    ['the deployment does not offer voice input', () => (window.__AC_ENV = { FEATURE_FLAGS: 'meetings' })],
     ['the daemon does not serve voice input', () => (mocks.daemonFeatures = [])],
     ['the relay does not offer it', () => (mocks.relayFeatures = [])],
     ['the conversation has no ready webchat socket', () => (mocks.relayFeatures = undefined)],
@@ -165,12 +162,6 @@ describe('where the microphone shows', () => {
 
   it('asks for the provider keys only where the daemon and the relay serve voice input', async () => {
     mocks.daemonFeatures = []
-    await render()
-    expect(mocks.swrKeys.every((key) => key === null)).toBe(true)
-  })
-
-  it('does not ask for the provider keys where the deployment does not offer voice input', async () => {
-    delete window.__AC_ENV
     await render()
     expect(mocks.swrKeys.every((key) => key === null)).toBe(true)
   })

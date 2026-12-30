@@ -732,8 +732,9 @@ as they would anything they typed:
   provider's policy. The composer says so once, before a browser's first recording.
 
 A sent message does not record that it was dictated. The microphone is absent
-where voice input cannot work: the organization has no transcription provider,
-the agent's daemon does not serve it, or the browser cannot record.
+where voice input cannot work: the organization has no transcription provider
+or turned voice input off in its settings, the agent's daemon does not serve it,
+or the browser cannot record.
 
 ## Finding your place in a long transcript
 

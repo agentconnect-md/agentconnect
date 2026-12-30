@@ -1,4 +1,4 @@
-// The daemon's `transcribe` op (webchat-voice-input.md §5): off by default, and its answer decodes at the relay as the rd/chat frame it is sent in.
+// The daemon's `transcribe` op (webchat-voice-input.md §5): on unless its operator turns it off, and its answer decodes at the relay as the rd/chat frame it is sent in.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -74,7 +74,8 @@ async function start() {
 }
 
 describe('the transcribe op at the daemon', () => {
-  it('is refused, and the capability not advertised, while the operator has not turned it on', async () => {
+  it('is refused, and the capability not advertised, where the operator turned it off', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '0'
     const { internal, op, chat } = await start()
     expect(internal.webchatVoice).toBeUndefined()
     // Neither half is advertised: the feature the console reads from the Control Plane, nor the capability the relay reads from the hello.
@@ -89,7 +90,7 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('answers on its own connection with a frame the relay decodes, under the id the op came with', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    // No switch is set: a daemon serves voice input by default.
     const { internal, op, chat, relayed } = await start()
     expect(internal.webchatVoice).toBeInstanceOf(WebchatVoice)
     expect(internal.registrationFeatures()).toContain(WEBCHAT_VOICE_FEATURE)
@@ -116,7 +117,6 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('acks before the provider answers, and refuses a second call of the same user in its ack', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, op, chat, relayed } = await start()
     let finish!: (text: string) => void
     internal.webchatVoice = new WebchatVoice({
@@ -143,7 +143,6 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('sends the provider the clip and the model and no prompt, as the daemon itself wires it', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, op, chat, relayed } = await start()
     internal.cpClient = {
       requestProviderCredentials: async () => ({ credentials: { apiKey: 'sk-test', endpoint: null, headers: {} } })
@@ -172,7 +171,6 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('reports the count of a served call to the Control Plane as it is counted, as an agent, a day and two numbers', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, op, chat } = await start()
     const emitWebchatVoiceUsage = vi.fn(() => 'sent' as const)
     internal.cpClient = {
@@ -200,7 +198,6 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('names voice input on the credential request only toward a Control Plane that holds the budget, and answers limited where it refuses', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, op, chat, relayed } = await start()
     const key = { credentials: { apiKey: 'sk-test', endpoint: null, headers: {} } }
     const requestProviderCredentials = vi.fn(async (_request: unknown, _signal?: AbortSignal) => key)
@@ -229,7 +226,6 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('answers a frame sent again from its ack memory: one accepted ack and one provider call', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, chat } = await start()
     const transcribe = vi.fn(() => new Promise<never>(() => undefined))
     internal.webchatVoice = new WebchatVoice({
@@ -257,7 +253,6 @@ describe('the transcribe op at the daemon', () => {
   })
 
   it('joins a frame sent again while its admission is still in flight: neither copy is refused as a second call', async () => {
-    process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, chat } = await start()
     const transcribe = vi.fn(() => new Promise<never>(() => undefined))
     internal.webchatVoice = new WebchatVoice({

@@ -740,17 +740,23 @@ and operator control of deployment secrets.
   webchat `transcribe` op carries a clip of microphone audio from a browser through the relay to the agent's
   daemon, which sends it to the provider behind the organization's `openai` connection. Anyone who may send a
   message on that webchat connection may call it, a token minted for an API key included. A daemon serves it
-  only where its operator set `WEBCHAT_VOICE_ENABLED`; otherwise it neither advertises `webchat-voice-v1` nor
-  admits the op. The spend is bounded by one call in flight for a user and by the daemon's budget of billed
-  seconds for a user and for an organization over a rolling hour, answered `limited` beyond it. A token that
-  names no user is counted by its conversation, so only the organization budget bounds what it spends across
-  conversations. Those counts
-  are in one daemon's memory, so a restart empties them and a pool's ceiling is the budget times its members;
+  unless its operator turned it off with `WEBCHAT_VOICE_ENABLED`, in which case it neither advertises
+  `webchat-voice-v1` nor admits the op; an organization turns it off for itself with a budget of zero in its
+  settings, which the Control Plane enforces where it serves the credential to a daemon that names voice
+  input on its request; a daemon older than that keeps its own budget and is not held to the setting. The spend is bounded by one call
+  in flight for a user, by the daemon's budget of billed seconds for a user over a rolling hour, and by the
+  organization's budget for the same hour, which the Control Plane holds and checks on each clip's credential
+  request; both answer `limited` beyond it. A token that names no user is counted by its conversation, so only
+  the organization budget bounds what it spends across conversations. A user's count is in one daemon's
+  memory, so a restart empties it and a pool counts a user once for each member. The organization's is summed
+  from the reports daemons send, so a daemon an organization runs itself can report less, or leave the purpose
+  off its request, and spends only that organization's own key by it;
   that is stated, not a finding. The text is a draft for the one connection that asked. The relay forwards the
   op under an id it mints, never the browser's `callId`, and hands a `transcribe_result` to a browser only when
   it arrives on the daemon link and the conversation the op went out on. In scope: an answer reaching another
   subscriber of the conversation or a connection that did not ask, a daemon placing text by naming an id, a
-  clip over 160 KiB reaching a daemon, a call served past its budget on one daemon, and audio or text kept or
+  clip over 160 KiB reaching a daemon, a call served past a user's budget on one daemon or past the
+  organization's at the Control Plane beyond what was in flight, and audio or text kept or
   logged at any hop. The request carries no prompt, so no word of a conversation goes to the provider.
 - **A daemon counting voice input against an organization it does not serve** (`webchat-voice-input.md` §5.2):
   a daemon adds up, for each agent and UTC day, the dictation calls it served and the seconds billed, and sends

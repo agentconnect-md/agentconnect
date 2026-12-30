@@ -178,8 +178,8 @@ features:
   capabilityRequests: true
   # Google Meeting (google-meeting-service.md): the console's meeting notes and the Control Plane's MEETINGS_ENABLED; joining needs meetingService too.
   meetings: false
-  # Voice input in the composer (webchat-voice-input.md §5): the console's microphone and the pool's WEBCHAT_VOICE_ENABLED.
-  voiceInput: false
+  # Voice input in the composer (webchat-voice-input.md §5): on by default; false turns it off on the pool's members with WEBCHAT_VOICE_ENABLED. An organization turns it off for itself in its settings.
+  voiceInput: true
   # GitHub proxy-only on the pool: a pod's managed GitHub Git goes through the daemon's credential proxy, and no GitHub token reaches a pod's helper; false keeps the earlier helper path.
   githubGitProxy: true
 
