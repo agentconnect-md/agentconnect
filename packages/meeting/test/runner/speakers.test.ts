@@ -458,6 +458,22 @@ describe('speaker audio in the runner (§7.2)', () => {
     expect(s.presence(T0 + 300_000)).toEqual({ count: 2, names: ['Ana'] })
   })
 
+  it("logs when Meet's list stops coming and when it is back, once each", () => {
+    const { s, logs } = speakers()
+    const list = { k: 's', t: sync(user('dev/9', 'Notetaker', [[7, 'x']])).toString('base64') }
+    const seen = () => logs.filter((event) => event.startsWith('people-list'))
+    s.tick(T0)
+    s.take(drain(list), T0 + 20_000)
+    s.tick(T0 + 60_000)
+    expect(seen()).toEqual([])
+    s.tick(T0 + 66_000)
+    s.tick(T0 + 70_000)
+    expect(seen()).toEqual(['people-list-stopped'])
+    s.take(drain(list), T0 + 80_000)
+    s.tick(T0 + 81_000)
+    expect(seen()).toEqual(['people-list-stopped', 'people-list-back'])
+  })
+
   it('keeps the count unknown while the list does not show the bot in the call', () => {
     const { s } = speakers()
     const list = (...users: Field[]) => ({ k: 's', t: sync(...users).toString('base64') })

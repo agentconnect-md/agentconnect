@@ -130,6 +130,19 @@ describe('the transcript timeline', () => {
 })
 
 describe('transcriptFilePage', () => {
+  it('marks where the bot lost the call for good, apart from other gaps', () => {
+    const page = transcriptFilePage({
+      startedAt: '2026-12-01T10:00:00.000Z',
+      segments: [
+        { startMs: 0, endMs: 1_000, text: 'hello' },
+        { startMs: 60_000, endMs: 60_000, gap: 'call_lost' }
+      ]
+    })
+    const from = '2026-12-01T10:01:00.000Z'
+    expect(page.gaps).toEqual([{ from, to: from, lost: true }])
+    expect(transcriptTimeline(page).at(-1)!.items.at(-1)).toMatchObject({ type: 'gap', from, lost: true })
+  })
+
   it('keeps the chat mark, and an entry of an unknown kind never breaks the page', () => {
     const page = transcriptFilePage({
       startedAt: '2026-12-01T10:00:00.000Z',

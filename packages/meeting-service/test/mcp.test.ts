@@ -560,6 +560,20 @@ describe('GET /v1/session/meeting (§14)', () => {
     })
   })
 
+  it('says when the bot lost a call it could not come back to, and only then', async () => {
+    const { runner, meetingId, attemptId } = await joined()
+    await runner.state(attemptId, 'in_call')
+    await prisma.meeting.update({ where: { id: meetingId }, data: { restarts: 3 } })
+    expect(await read(token('use'))).not.toHaveProperty('lostAt')
+    await runner.state(attemptId, 'failed', 'call_lost')
+    const { endedAt } = await prisma.meetingAttempt.findUniqueOrThrow({ where: { id: attemptId } })
+    expect(await read(token('use'))).toMatchObject({
+      state: 'failed',
+      reason: 'call_lost',
+      lostAt: endedAt!.toISOString()
+    })
+  })
+
   it('counts no tries once the bot got in', async () => {
     const { runner, meetingId, attemptId } = await joined()
     await runner.state(attemptId, 'in_call')
@@ -1448,6 +1462,11 @@ describe("the call's chat and the live transcript (§8.2, §9.6)", () => {
       ],
       next: 5
     })
+    // Where the bot lost the call for good is told apart here; the agent's tool, whose reasons are a closed set, says that a part is missing.
+    await prisma.transcriptSegment.updateMany({ where: { meetingId, kind: 'gap' }, data: { gapReason: 'call_lost' } })
+    expect((await page(2)).segments[0]).toEqual({ seq: 3, ...span, gap: 'call_lost' })
+    const told = await call(token('use', session), 'readTranscript', { meetingId })
+    expect(JSON.stringify(told.structuredContent)).toContain('"gap":"transcription_failed"')
     expect((await page(4)).segments).toHaveLength(1)
     expect(await page(5)).toMatchObject({ segments: [], next: 5 })
     await prisma.transcriptSegment.createMany({

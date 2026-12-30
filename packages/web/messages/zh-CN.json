@@ -3143,6 +3143,7 @@
           "failedHint": "{text}。{hint}",
           "nobodyLetIn": "可以重新邀请它，或使用“加入”。",
           "failed": "失败：{reason}",
+          "lostCall": "{time} 与会议断开：{reason}",
           "retrying": "正在重试（第 {tries} 次）：{phase}",
           "afterTries": "{text}（共尝试 {tries} 次）"
         },
@@ -3239,6 +3240,7 @@
           "left": "已按要求离开",
           "operator_ended": "已由运维人员结束",
           "browser_crashed": "记录员浏览器崩溃",
+          "call_lost": "Google 登录已失效",
           "meeting_ended": "会议已结束",
           "removed": "已被移出会议",
           "alone": "其他人都已离开",
@@ -9972,6 +9974,7 @@
       "title": "转写",
       "unknownSpeaker": "未知发言人",
       "notTranscribed": "未转写 · {range}",
+      "callLost": "记录员在 {time} 与会议断开，此后的内容没有记录。",
       "expired": "转写已删除",
       "expiredBody": "转写已在会议文件的保留期结束时删除。",
       "chat": "聊天消息",

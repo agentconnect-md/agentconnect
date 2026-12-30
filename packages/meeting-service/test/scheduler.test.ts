@@ -448,6 +448,77 @@ describe('lost pods and slots (§5.3, §5.5)', () => {
     })
   })
 
+  const gaps = (meetingId: string) =>
+    prisma.transcriptSegment.findMany({ where: { meetingId, kind: 'gap' }, orderBy: { seq: 'asc' } })
+  const lose = async (meetingId: string, reason: 'call_lost' | 'join_timeout' = 'call_lost') =>
+    app.meetings.report((await attemptOf(meetingId)).id, { state: 'failed', reason })
+  const meetingOf = (id: string) => prisma.meeting.findUniqueOrThrow({ where: { id } })
+
+  it('comes back from a lost call with one gap, however many browsers it takes, and blames no pod (§5.5)', async () => {
+    const pod = await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    advance(60_000)
+    await lose(meeting.id)
+    expect(await meetingOf(meeting.id)).toMatchObject({ state: 'rejoining', restarts: 1 })
+    expect((await prisma.pod.findUniqueOrThrow({ where: { id: pod } })).consecutiveCrashes).toBe(0)
+    advance(20_000)
+    await lose(meeting.id, 'join_timeout')
+    advance(20_000)
+    await inCall(meeting.id)
+    expect(await meetingOf(meeting.id)).toMatchObject({ state: 'in_call', restarts: 2 })
+    expect(await gaps(meeting.id)).toMatchObject([{ startMs: 60_000, endMs: 100_000, gapReason: 'browser_restarted' }])
+  })
+
+  it('marks in the transcript where it lost a call it could not come back to (§5.5)', async () => {
+    await readyPod()
+    const meeting = await join()
+    await inCall(meeting.id)
+    advance(60_000)
+    await lose(meeting.id)
+    for (let i = 0; i < 3; i++) {
+      advance(20_000)
+      await lose(meeting.id, 'join_timeout')
+    }
+    expect(await meetingOf(meeting.id)).toMatchObject({ state: 'failed', reason: 'call_lost', restarts: 3 })
+    expect(await gaps(meeting.id)).toMatchObject([{ startMs: 60_000, endMs: 60_000, gapReason: 'call_lost' }])
+  })
+
+  it('stays out when it loses the call again soon while its account is in another meeting, so two never chase each other (§5.5)', async () => {
+    await readyPod()
+    const one = await join()
+    await inCall(one.id)
+    const two = await join('xyz-abcd-efg')
+    await inCall(two.id)
+    // Each is put out by the other's return, once.
+    for (const meeting of [one, two]) {
+      advance(30_000)
+      await lose(meeting.id)
+      expect((await meetingOf(meeting.id)).state).toBe('rejoining')
+      advance(30_000)
+      await inCall(meeting.id)
+    }
+    advance(30_000)
+    await lose(one.id)
+    expect(await meetingOf(one.id)).toMatchObject({ state: 'failed', reason: 'call_lost', restarts: 1 })
+    expect((await gaps(one.id)).map((gap) => gap.gapReason)).toEqual(['browser_restarted', 'call_lost'])
+    // Alone with its account now, the other one may still come back.
+    await lose(two.id)
+    expect(await meetingOf(two.id)).toMatchObject({ state: 'rejoining', restarts: 2 })
+  })
+
+  it('comes back from a second loss that is not soon after the first (§5.5)', async () => {
+    await readyPod()
+    const one = await join()
+    await inCall(one.id)
+    await inCall((await join('xyz-abcd-efg')).id)
+    await lose(one.id)
+    await inCall(one.id)
+    advance(10 * 60_000)
+    await lose(one.id)
+    expect(await meetingOf(one.id)).toMatchObject({ state: 'rejoining', restarts: 2 })
+  })
+
   it("takes a replayed rejoin's time from the runner, within the attempt's life", async () => {
     await readyPod()
     const meeting = await join()

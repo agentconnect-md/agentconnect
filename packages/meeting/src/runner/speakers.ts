@@ -46,6 +46,9 @@ const SOURCE = /^[cr]\d{1,12}$/
 const MIX_SOURCE = 'c42'
 /** Meet repeats its list call about every 20 s, changed or not; past this without one, the list is not trusted. */
 export const LIST_STALE_MS = 90_000
+/** Without Meet's list this long, two of its calls missed, the moment it stopped is logged; at most this many changes. */
+const LIST_QUIET_MS = 45_000
+const LIST_CHANGES_LOGGED = 20
 
 /** Who is in the call by Meet's own list: the bot included in `count`, the others' names; both null until the list proves itself. */
 export interface Presence {
@@ -106,6 +109,10 @@ export class SpeakerAudio {
   private devicesFull = false
   private anonymousLogged = false
   private listAt = -Infinity
+  // For the log alone: since when the list is looked for, whether it stopped, and how often that changed.
+  private watchedFrom: number | undefined
+  private listStopped = false
+  private listChanges = 0
   // Audible ms per wall-clock second.
   private readonly audible = new Map<number, number>()
   private dropped = false
@@ -265,11 +272,23 @@ export class SpeakerAudio {
 
   /** Ends the utterances of sources quiet for the silence limit. */
   tick(now: number): void {
+    this.noteList(now)
     for (const [key, source] of this.sources) {
       if (!source.cutter.active) continue
       const end = source.anchor + source.written / SAMPLES_PER_MS
       if (now - end >= this.options.limits.silenceMs) this.emit(key, source, source.cutter.flush())
     }
+  }
+
+  // Logs when Meet's list stopped coming and when it came back; nothing acts on it.
+  private noteList(now: number): void {
+    this.watchedFrom ??= now
+    const stopped = now - Math.max(this.listAt, this.watchedFrom) > LIST_QUIET_MS
+    if (stopped === this.listStopped) return
+    this.listStopped = stopped
+    if (this.listChanges++ >= LIST_CHANGES_LOGGED) return
+    const lastAt = Number.isFinite(this.listAt) ? new Date(this.listAt).toISOString() : null
+    this.options.log(stopped ? 'people-list-stopped' : 'people-list-back', { lastAt })
   }
 
   /** Ends every utterance in progress, as the call ends. */

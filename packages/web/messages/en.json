@@ -3143,6 +3143,7 @@
           "failedHint": "{text}. {hint}",
           "nobodyLetIn": "Invite it again or use Join.",
           "failed": "Failed: {reason}",
+          "lostCall": "Lost the call at {time}: {reason}",
           "retrying": "Retrying (attempt {tries}): {phase}",
           "afterTries": "{text} after {tries} attempts"
         },
@@ -3239,6 +3240,7 @@
           "left": "asked to leave",
           "operator_ended": "ended by an operator",
           "browser_crashed": "notetaker browser crashed",
+          "call_lost": "Google signed the notetaker out",
           "meeting_ended": "the meeting ended",
           "removed": "removed from the meeting",
           "alone": "everyone else left",
@@ -9972,6 +9974,7 @@
       "title": "Transcript",
       "unknownSpeaker": "Unknown speaker",
       "notTranscribed": "Not transcribed · {range}",
+      "callLost": "The notetaker lost the call at {time}. The rest of the meeting is missing here.",
       "expired": "Transcript deleted",
       "expiredBody": "It was deleted at the end of the meeting's retention period.",
       "chat": "Chat message",

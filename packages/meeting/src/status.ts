@@ -12,7 +12,10 @@ export type SignInFailureReason = 'sign_in_failed' | 'idp_unreachable' | 'accoun
 /** A page that would not load after a few tries, or a sign-in Google asked for again and the bot could not give. */
 export type LoadFailureReason = 'network_error' | 'signed_out'
 
-export type JoinFailureReason = MeetingFailureReason | SignInFailureReason | LoadFailureReason
+/** Meet's tab left a running call for Google's sign-in page: the bot was neither removed nor did the meeting end (google-meeting-service.md §5.5). */
+export type CallFailureReason = 'call_lost'
+
+export type JoinFailureReason = MeetingFailureReason | SignInFailureReason | LoadFailureReason | CallFailureReason
 
 export interface JoinStatus {
   state: MeetingState

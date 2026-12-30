@@ -206,6 +206,7 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
         'account_challenged',
         'admit_timeout',
         'browser_lost',
+        'call_lost',
         'denied',
         'idp_unreachable',
         'internal',
@@ -309,6 +310,23 @@ describe('a crash (§5.5, §12.7)', () => {
     await flush()
     expect(h.joins).toHaveLength(2)
     expect(h.joins[1]!.options.signIn?.ticket).toBe('tkt_0123456789abcdef')
+  })
+
+  it('reports a lost call before its file is stored, and joins the next one as a rejoin', async () => {
+    const h = slotHarness()
+    const join = await inCall(h)
+    expect(join.options.rejoin).toBeUndefined()
+    const upload = h.uploads[0]!
+    let store!: () => void
+    upload.finish = () => new Promise((resolve) => (store = () => resolve(true)))
+    join.end({ state: 'failed', reason: 'call_lost' })
+    await flush()
+    expect(h.states().at(-1)).toBe('failed:call_lost')
+    store()
+    await h.slot.idle()
+    h.slot.handle({ ...startFrame(A2), clockOffsetMs: 60_000, part: 2 })
+    await flush()
+    expect(h.joins[1]!.options.rejoin).toBe(true)
   })
 
   it('leaves the call and reports a recorder that died as slot/crashed', async () => {
@@ -832,6 +850,9 @@ describe('speaker audio from the page (§7.2)', () => {
     expect(script.source).toContain('https://meet.google.com')
     expect(script.drain).toMatch(/^\(\(\) => \{ const d = window\["_[0-9a-f]{24}"\]/)
     expect(h.recordings[0]!.hooks.holdMs).toBe(60_000)
+    expect(join.options.soundGone!()).toBe(false)
+    script.onDrain(JSON.stringify({ v: 1, tracks: 0, items: [] }))
+    expect(join.options.soundGone!()).toBe(true)
     drain({ k: 's', t: sync('dev/1', 'Ana') }, { k: 'c', b: collections('11', 'dev/1') })
     drain({ k: 'a', s: 'c11', at: t0 + 1000, p: pcm(900) }, { k: 'a', s: 'r1', at: t0 + 1200, p: pcm(600) })
     join.options.onCaptions!({

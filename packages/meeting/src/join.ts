@@ -5,9 +5,10 @@ import { PAGE_MARKS_SCRIPT, readPageMarks, type PageMarks } from './page-marks.j
 import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
 import { meetJoinUrl, parseMeetCode } from './meet-code.js'
-import { PollWatch } from './page-network.js'
+import { CallWatch } from './page-network.js'
 import {
   CALL_OVERLAYS,
+  CALL_WORDS,
   CAMERA_OFF,
   CHAT,
   CHAT_FIELD,
@@ -28,6 +29,7 @@ import {
   SIGN_IN_SECURITY_ASK,
   SIGN_IN_WELCOME,
   SIGN_IN_NEXT,
+  SWITCH_HERE,
   WAITING,
   deniedReason,
   find,
@@ -40,6 +42,7 @@ import {
 import {
   CdpMeetPage,
   fillScript,
+  originAndPath,
   pressScript,
   type Control,
   type MeetPage,
@@ -126,6 +129,10 @@ export interface JoinMeetingOptions {
   devtools?: DevtoolsChannel
   // The size of the display and window.
   size?: ScreenSize
+  // The bot was in this meeting before and its browser is gone, so Meet's "Switch here" takes over from a dead one.
+  rejoin?: boolean
+  // Whether the page plays no sound track any more; meanwhile the page is looked at more often, for the words a call ends with.
+  soundGone?: () => boolean
   // Aborting leaves the meeting, as leave() does.
   signal?: AbortSignal
   admitTimeoutMs?: number
@@ -192,6 +199,11 @@ const TICK_MS = 1000
 const CALL_TICK_MS = 2000
 // The Leave button gone this many in-call ticks in a row means the call is over.
 const CALL_GONE_TICKS = 8
+/** How often the page is looked at once its sound is gone, and for how long: a lost call's last words may show only briefly. */
+const LAST_LOOK_TICK_MS = 250
+export const LAST_LOOK_MS = 30_000
+/** Different pages logged as a call goes, at most. */
+const CALL_PAGES_LOGGED = 20
 /** The agent leaves once the People count has read 1, the agent alone, for this long in a row. */
 export const ALONE_LEAVE_MS = 2 * 60_000
 /** The agent leaves once readable captions have carried no words for this long without a break. */
@@ -332,7 +344,7 @@ const CONTROL_WORDS = new Set(
     'd details e effects everyone for gemini hand here hide host in info information invite is join joined leave ' +
     'list lower manage meeting microphone more notes now of off on open options other others panel participant ' +
     'participants people pin present raise reaction reactions remove screen see send settings share shift show ' +
-    'the this to turn unpin view with you your'
+    'the this to turn unpin view with you your again back home rejoin reload retry return switch'
   ).split(' ')
 )
 const PEOPLE_WORD = /\b(people|participants?|everyone)\b/i
@@ -585,6 +597,9 @@ class JoinRunner implements MeetingJoin {
   // Signed in, Meet's poll is watched until the bot is in the call, and the knock's time kept for its 401s (§12.3).
   private stopNet: (() => Promise<void>) | undefined
   private knockedAt: number | undefined
+  private inCallAt: number | undefined
+  // The pages logged as the call goes.
+  private readonly callPages = new Set<string>()
 
   constructor(private readonly options: JoinMeetingOptions) {
     this.clock = options.clock ?? systemClock
@@ -761,8 +776,11 @@ class JoinRunner implements MeetingJoin {
   async title(): Promise<string | undefined> {
     const page = this.page
     if (this.current.state !== 'in_call' || !page || this.leaving) return undefined
+    const code = parseMeetCode(this.options.code)
     const where = await page.location().catch(() => null)
-    return meetingTitle(where?.title, parseMeetCode(this.options.code) ?? undefined)
+    // The address is read before the title, so it is read again: a page that left the meeting meanwhile names nothing.
+    if (!code || !onMeeting(where, code) || !onMeeting(await page.location().catch(() => null), code)) return undefined
+    return meetingTitle(where?.title, code)
   }
 
   async marks(): Promise<PageMarks | null> {
@@ -906,13 +924,19 @@ class JoinRunner implements MeetingJoin {
     }
   }
 
-  // Signed in, each 401 on Meet's poll is logged in one line, as Meet's page may leave for the account chooser after it.
+  // Signed in, each 401 on Meet's own calls is logged in one line, as Meet's page may leave for the account chooser after it, in the call too.
   private async watchPoll(page: MeetPage): Promise<void> {
     this.knockedAt = undefined
+    this.inCallAt = undefined
     if (!this.options.signIn || !page.watchNetwork) return
-    const poll = new PollWatch(() =>
-      this.log('poll-401', this.knockedAt === undefined ? {} : { afterKnockMs: this.clock.now() - this.knockedAt })
-    )
+    const poll = new CallWatch((call) => {
+      const now = this.clock.now()
+      this.log('meet-401', {
+        call,
+        ...(this.knockedAt === undefined ? {} : { afterKnockMs: now - this.knockedAt }),
+        ...(this.inCallAt === undefined ? {} : { inCallMs: now - this.inCallAt })
+      })
+    })
     try {
       const watching = await page.watchNetwork((method, params) => poll.take(method, params))
       this.stopNet = () => watching.stop()
@@ -1201,6 +1225,30 @@ class JoinRunner implements MeetingJoin {
     this.log('google-page', { ...seen, ...(trail.length ? { trail } : {}) })
   }
 
+  // What stands in the tab as a call goes, each different page once: where it is, which of Meet's own words it shows and its buttons in those words, never a code, a name or a text.
+  private async noteCallPage(page: MeetPage, snapshot: PageSnapshot | null): Promise<void> {
+    const where = await page.location().catch(() => null)
+    const code = parseMeetCode(this.options.code)
+    const at = code && onMeeting(where, code) ? 'meeting' : where ? originAndPath(where.url) : null
+    const seen = {
+      at,
+      read: !!snapshot,
+      leave: !!snapshot && !!find(snapshot, LEAVE),
+      says: snapshot ? CALL_WORDS.flatMap((words) => words.exec(snapshot.text)?.[0] ?? []) : [],
+      buttons: [
+        ...new Set(
+          (snapshot?.controls ?? [])
+            .filter((control) => control.role === 'button')
+            .map((control) => controlWords(control.label || control.text))
+        )
+      ].slice(0, 16)
+    }
+    const key = JSON.stringify(seen)
+    if (this.callPages.has(key) || this.callPages.size >= CALL_PAGES_LOGGED) return
+    this.callPages.add(key)
+    this.log('call-page', seen)
+  }
+
   // Once a second, handle whatever is showing by priority, with no fixed coordinates or order (§2.4).
   private async joinLoop(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const loadTimeout = this.options.loadTimeoutMs ?? JOIN_DEFAULTS.loadTimeoutMs
@@ -1279,10 +1327,7 @@ class JoinRunner implements MeetingJoin {
           `Meet opened its home page instead of the meeting${stoppedAt(where, snapshot)}`
         )
       const waitingText = WAITING.test(snapshot.text)
-      if (!waitingText && find(snapshot, LEAVE)) {
-        await this.endPollWatch()
-        return this.inCall(page, hand)
-      }
+      if (!waitingText && find(snapshot, LEAVE)) return this.inCall(page, hand)
       if (waitingText) {
         if (!waiting) {
           waiting = true
@@ -1301,7 +1346,8 @@ class JoinRunner implements MeetingJoin {
         const why = asked ? 'no waiting room after asking to join' : 'the join page offered no way in'
         return failed('internal', `${why}${stoppedAt(where, snapshot)}`)
       }
-      if (!prejoin && (find(snapshot, JOIN) || find(snapshot, NAME_FIELD) || find(snapshot, GUEST))) {
+      const way = this.options.rejoin && find(snapshot, SWITCH_HERE) ? SWITCH_HERE : JOIN
+      if (!prejoin && (find(snapshot, way) || find(snapshot, NAME_FIELD) || find(snapshot, GUEST))) {
         prejoin = true
         this.options.onStep?.('prejoin')
       }
@@ -1346,10 +1392,10 @@ class JoinRunner implements MeetingJoin {
         if (await this.click(device)) this.log('device-off', { device: device === MIC_OFF ? 'microphone' : 'camera' })
         continue
       }
-      const join = find(snapshot, JOIN)
+      const join = find(snapshot, way)
       if (join && (named || !field)) {
         await this.pauseBetween(300, 900)
-        if (await this.click(JOIN)) {
+        if (await this.click(way)) {
           asked = true
           deadline = this.clock.now() + loadTimeout
           this.log('join-clicked', { label: join.text || join.label })
@@ -1363,6 +1409,7 @@ class JoinRunner implements MeetingJoin {
   // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request, alone or in silence (§4.3).
   private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const joinedAt = this.clock.now()
+    this.inCallAt = joinedAt
     // Signed in with no page script to list who is in the call, the head count is read from the participant panel (§7.4).
     const panel = !!this.options.signIn && !this.options.pageScripts?.length
     if (panel) this.keepPeople = true
@@ -1408,24 +1455,55 @@ class JoinRunner implements MeetingJoin {
       return ended(detail)
     }
     let gone = 0
+    let offMeetSince: number | undefined
+    let lastWords: string | undefined
+    let soundGoneAt: number | undefined
+    // Waits for the next tick; with the page's sound gone it looks for the words a call ends with meanwhile (§5.5).
+    const rest = async (): Promise<void> => {
+      const from = this.clock.now()
+      soundGoneAt = this.options.soundGone?.() ? (soundGoneAt ?? from) : undefined
+      if (soundGoneAt === undefined || from - soundGoneAt >= LAST_LOOK_MS)
+        return this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
+      while (!this.leaving && !page.closed && !lastWords && this.clock.now() - from < CALL_TICK_MS) {
+        await this.clock.sleep(LAST_LOOK_TICK_MS, this.stopping.signal)
+        const snapshot = await page.snapshot()
+        lastWords = snapshot ? ENDED.exec(snapshot.text)?.[0] : undefined
+        await this.noteCallPage(page, snapshot)
+      }
+    }
+    // The controls are gone and Meet said nothing: only a tab that stands on Google's sign-in page is a lost call, never a page that leaves it open (§7.4).
+    const without = async (snapshot: PageSnapshot | null): Promise<Outcome | undefined> => {
+      gone++
+      await this.noteCallPage(page, snapshot)
+      const where = await page.location().catch(() => null)
+      if (this.options.signIn && where && hostOf(where.url) === ACCOUNTS_HOST) {
+        offMeetSince ??= this.clock.now()
+        if (this.clock.now() - offMeetSince < OFF_MEET_GRACE_MS) return undefined
+        if (snapshot) await this.noteGooglePage(page, where, snapshot)
+        return closing(failed('call_lost', `Meet left the call for Google's sign-in page${stoppedAt(where)}`))
+      }
+      offMeetSince = undefined
+      if (gone < CALL_GONE_TICKS) return undefined
+      return closing(ended(snapshot ? 'the call controls disappeared' : 'the call page stopped answering'))
+    }
     let aloneSince: number | undefined
     let nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
     for (;;) {
-      await this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
+      await rest()
       if (this.leaving) {
         await this.exclusive(hangUp).catch(() => undefined)
         return ended('left the call')
       }
       if (page.closed) return failed('browser_lost', 'the browser closed during the call')
       const outcome = await this.exclusive(async (): Promise<Outcome | undefined> => {
+        if (lastWords) return closing(ended(lastWords))
         await chat?.tick()
         const snapshot = await page.snapshot()
-        if (!snapshot) return ++gone >= CALL_GONE_TICKS ? closing(ended('the call page stopped answering')) : undefined
-        const over = ENDED.exec(snapshot.text)
+        const over = snapshot && ENDED.exec(snapshot.text)
         if (over) return closing(ended(over[0]))
-        if (!find(snapshot, LEAVE))
-          return ++gone >= CALL_GONE_TICKS ? closing(ended('the call controls disappeared')) : undefined
+        if (!snapshot || !find(snapshot, LEAVE)) return without(snapshot)
         gone = 0
+        offMeetSince = undefined
         // Only a count that reads 1 keeps the alone clock running; a higher or unread one stops it.
         const seenAt = this.clock.now()
         aloneSince = participantCount(snapshot) === 1 ? (aloneSince ?? seenAt) : undefined

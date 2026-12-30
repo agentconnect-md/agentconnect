@@ -517,12 +517,13 @@ describe('a signed-in join', () => {
       ).toBeDefined()
     })
 
-    it("logs each 401 on Meet's poll in one line with the time since the knock, and stops watching at admission", async () => {
+    it("logs each 401 on Meet's calls in one line with the time since the knock and in the call, and watches until the end", async () => {
       const { join, admitted, launcher, logs } = setup(knockScenes(), {
         signIn: { ...SIGN_IN, nextTicket: async () => 'tkt_second-0123456789abcdef' }
       })
       const poll = 'https://meet.google.com/$rpc/google.rtc.meetings.v1.MeetingSpaceService/SyncMeetingSpaceCollections'
       let stopped = 0
+      let refuseNow = () => undefined as void
       launcher.onOpen = (page) => {
         let emit: ((method: string, params: Record<string, unknown>) => void) | undefined
         let sent = false
@@ -530,6 +531,10 @@ describe('a signed-in join', () => {
         Object.assign(page, {
           watchNetwork: async (listener: typeof emit) => {
             emit = listener
+            refuseNow = () => {
+              emit!('Network.requestWillBeSent', { requestId: '9', request: { url: poll } })
+              emit!('Network.responseReceived', { requestId: '9', response: { status: 401 } })
+            }
             return { stop: async () => void ((emit = undefined), stopped++) }
           },
           location: async () => {
@@ -545,11 +550,15 @@ describe('a signed-in join', () => {
         })
       }
       await admitted
-      const refused = logs.filter(([event]) => event === 'poll-401')
-      expect(refused).toEqual([['poll-401', { afterKnockMs: expect.any(Number) }]])
-      expect(stopped).toBe(1)
+      const refused = () => logs.filter(([event]) => event === 'meet-401').map(([, fields]) => fields)
+      const call = 'SyncMeetingSpaceCollections'
+      expect(refused()).toEqual([{ call, afterKnockMs: expect.any(Number) }])
+      expect(stopped).toBe(0)
+      refuseNow()
+      expect(refused()[1]).toEqual({ call, afterKnockMs: expect.any(Number), inCallMs: expect.any(Number) })
       expect(JSON.stringify(logs)).not.toMatch(/secret/)
       await join.leave()
+      expect(stopped).toBe(1)
     })
   })
 
@@ -1260,5 +1269,112 @@ describe('chat with the participant panel open', () => {
     const { join } = setup(signedInScenes())
     await expect(join.sendChat('hello')).rejects.toMatchObject({ code: 'not_in_call' })
     await join.leave()
+  })
+})
+
+describe('a signed-in call that goes (§5.5, §7.4)', () => {
+  const LOST: Scenes[string] = {
+    url: 'https://accounts.google.com/v3/signin/accountchooser?continue=secret',
+    title: 'Sign in - Google Accounts',
+    headings: ['Choose an account'],
+    text: 'Choose an account to continue to Google Meet',
+    controls: []
+  }
+  const MEET = 'https://meet.google.com/abc-defg-hij?hl=en'
+  // A call of a minute that turns into `after`, and its sound stopping ten seconds before.
+  const lost = (scenes: Scenes, options: Partial<JoinMeetingOptions> = {}) => {
+    const base = signedInScenes()
+    const call = { ...base.call!, url: MEET, title: 'Meet - Weekly planning', after: { ms: 60_000, next: 'gone' } }
+    let page: FakePage | undefined
+    let admittedAt = 0
+    const h = setup(signedInScenes({ call, ...scenes }), {
+      ...options,
+      soundGone: () => !!page && h.clock.now() - admittedAt > 50_000
+    })
+    void h.admitted.then(() => {
+      page = h.page()
+      admittedAt = h.clock.now()
+    })
+    return h
+  }
+
+  it("is lost once the tab stands on Google's sign-in page, and logs no code, name or address of it", async () => {
+    const { join, logs } = lost({ gone: LOST })
+    const final = await join.ended
+    expect(final).toMatchObject({ state: 'failed', reason: 'call_lost' })
+    expect(logs.filter(([event]) => event === 'call-page').at(-1)![1]).toMatchObject({
+      at: 'https://accounts.google.com/v3/signin/accountchooser',
+      leave: false
+    })
+    expect(JSON.stringify(logs)).not.toMatch(/secret|Weekly/)
+  })
+
+  it('is over when Meet says so, also where its words show for half a second before the sign-in page', async () => {
+    for (const text of ["You've been removed from the meeting", 'The call ended']) {
+      const { join } = lost({ gone: { url: MEET, text, controls: [], after: { ms: 500, next: 'lost' } }, lost: LOST })
+      const final = await join.ended
+      expect(final.state).toBe('ended')
+      expect(text).toContain(final.detail)
+    }
+  })
+
+  it('is over, not lost, wherever the page leaves open what happened', async () => {
+    const open: Scenes = {
+      meet: { url: MEET, text: 'Something else', controls: [] },
+      home: { url: 'https://meet.google.com/home', text: 'Meet', controls: [] },
+      other: { url: 'https://workspace.google.com/products/meet/', text: 'Google Meet', controls: [] }
+    }
+    for (const gone of Object.values(open)) {
+      const { join } = lost({ gone })
+      expect(await join.ended).toMatchObject({ state: 'ended', detail: 'the call controls disappeared' })
+    }
+  })
+
+  it('goes on when the tab was on the sign-in page only for a moment', async () => {
+    const { join, clock, page } = lost({
+      gone: { ...LOST, after: { ms: 2500, next: 'back' } },
+      back: { ...signedInScenes().call!, url: MEET }
+    })
+    while (!page() || page().scene !== 'back') await new Promise((resolve) => setImmediate(resolve))
+    const from = clock.now()
+    await settle(() => clock.now() - from > 30_000)
+    expect(join.status().state).toBe('in_call')
+    await join.leave()
+  })
+
+  it("names the meeting only from the meeting's own page", async () => {
+    const base = signedInScenes()
+    const h = setup(signedInScenes({ call: { ...base.call!, url: MEET, title: 'Meet - Weekly planning' }, gone: LOST }))
+    await h.admitted
+    expect(await h.join.title()).toBe('Weekly planning')
+    h.page().go('gone')
+    expect(await h.join.title()).toBeUndefined()
+    h.page().go('call')
+    // The page leaves between the reading of its address and of its title.
+    const location = h.page().location.bind(h.page())
+    let reads = 0
+    h.page().location = async () => (reads++ ? location() : { url: MEET, title: 'Sign in - Google Accounts' })
+    h.page().go('gone')
+    expect(await h.join.title()).toBeUndefined()
+    await h.join.leave()
+  })
+
+  it('presses "Switch here" on a rejoin only', async () => {
+    const form = {
+      url: MEET,
+      text: 'Ready to join? You are already in this call',
+      controls: [
+        { text: 'Switch here', rect: box(), press: 'call' },
+        { text: 'Join here too', rect: box(), press: 'call' }
+      ]
+    }
+    for (const rejoin of [true, false]) {
+      const h = setup(signedInScenes({ form }), rejoin ? { rejoin } : {})
+      await h.admitted
+      expect(h.page().pressed.filter((text) => form.controls.some((control) => control.text === text))).toEqual([
+        rejoin ? 'Switch here' : 'Join here too'
+      ])
+      await h.join.leave()
+    }
   })
 })

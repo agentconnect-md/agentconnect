@@ -20,6 +20,21 @@ export const WAITING =
 /** The meeting ended or the agent was removed or left, once in the call; a vanished Leave button also ends it. */
 export const ENDED = /You've been removed|You left the meeting|The call ended/i
 
+/** Meet's own words around a call that is lost or over, for the log: only which of these the page shows, never its text. */
+export const CALL_WORDS: readonly RegExp[] = [
+  /You've been removed/i,
+  /You left the meeting/i,
+  /The call ended/i,
+  /lost your (network|internet) connection/i,
+  /You're offline/i,
+  /Reconnecting/i,
+  /Trying to (reconnect|rejoin)/i,
+  /Something went wrong/i,
+  /signed out/i,
+  /Return to home screen/i,
+  /Switch here/i
+]
+
 /** Whether an ended call's detail says the bot was removed rather than the meeting ending. */
 export const REMOVED = /You've been removed/i
 
@@ -33,6 +48,8 @@ const button = (name: RegExp): Matcher => ({ role: 'button', name })
 
 // The join button has read "Ask to join", "Ask to join without camera" and "Join now", so it is matched by prefix.
 export const JOIN = button(/^(Ask to join|Join now|Join anyway|Join here too)/)
+/** Offered while Meet still counts another browser of the account as in the call; pressed on a rejoin only, when that one is dead (google-meeting-service.md §5.5). */
+export const SWITCH_HERE = button(/^Switch here/)
 export const GUEST = button(/^Continue as guest/)
 export const LEAVE = button(/^Leave call$/)
 export const NAME_FIELD: Matcher = { role: 'textbox', name: /^(Your name|Enter your name)$/i }

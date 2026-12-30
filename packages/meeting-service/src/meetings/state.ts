@@ -16,6 +16,10 @@ export interface MeetingFacts {
   account: string | null
   /** Whether any of the meeting's attempts was seen in the waiting room. */
   knocked: boolean
+  /** The browser last in the call lost it to Google's sign-in page, rather than dying (§5.5). */
+  lost?: boolean
+  /** It had come back from such a loss shortly before, while its account is in another meeting too: the two may be putting each other out. */
+  lostAgain?: boolean
   /** The meeting's earlier attempts before admission, oldest first: whose account, and why each ended. */
   earlier: readonly { accountId: string | null; reason: string | null }[]
 }
@@ -26,6 +30,10 @@ export const GUEST_TRIES = 3
 export const ACCOUNT_TRIES = 2
 /** The pause between a failed try and the next one with the same account, or as a guest again. */
 export const JOIN_RETRY_WAIT_MS = 30_000
+/** The least time between the starts of two browsers that sign in to one account: 2 s apart both lost their first try, 14 s apart none did (§12.3). */
+export const SIGN_IN_GAP_MS = 15_000
+/** A call lost again this soon after the bot came back, with its account in another meeting too, is given up (§5.5). */
+export const LOST_AGAIN_MS = 10 * 60_000
 
 export interface AttemptReport {
   state: AttemptState
@@ -109,24 +117,30 @@ function ended(meeting: MeetingFacts, reason: AttemptReason | undefined, opts: {
   if (!meeting.admitted && (meeting.state === 'joining' || meeting.state === 'waiting'))
     return joinFailed(meeting, reason)
   // A restart that cannot sign in is restarted again while restarts are left (§5.5).
+  const gone = reason === 'pod_lost' ? 'pod_lost' : meeting.lost ? 'call_lost' : 'browser_crashed'
   if (reason === 'sign_in_failed' || reason === 'idp_unreachable')
-    return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail('browser_crashed')
+    return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail(gone)
   if (meeting.state === 'in_call') {
     if (reason && ORDINARY_END.includes(reason))
       return { kind: 'move', to: 'ended', reason: reason as MeetingEndReason, event: 'ended' }
-    // A browser that dies in the call is restarted while restarts are left (§5.5).
-    if (reason === 'pod_lost' || reason === 'browser_crashed' || reason === undefined || reason === 'stale')
-      return meeting.restarts < opts.rejoinMax
-        ? { kind: 'restart' }
-        : fail(reason === 'pod_lost' ? 'pod_lost' : 'browser_crashed')
+    if (reason === 'call_lost' && meeting.lostAgain) return fail('call_lost')
+    // A browser that dies in the call, or loses it, is restarted while restarts are left (§5.5).
+    if (
+      reason === 'pod_lost' ||
+      reason === 'browser_crashed' ||
+      reason === 'call_lost' ||
+      reason === undefined ||
+      reason === 'stale'
+    )
+      return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail(gone)
     return { kind: 'move', to: 'ended', reason: 'meeting_ended', event: 'ended' }
   }
   if (meeting.state === 'rejoining') {
-    if (reason === 'meeting_ended' || reason === 'removed')
-      return { kind: 'move', to: 'ended', reason: 'meeting_ended', event: 'ended' }
-    return meeting.restarts < opts.rejoinMax
-      ? { kind: 'restart' }
-      : fail(reason === 'pod_lost' ? 'pod_lost' : 'browser_crashed')
+    if (reason === 'meeting_ended') return { kind: 'move', to: 'ended', reason, event: 'ended' }
+    // Somebody in the call who turns the bot away at the door means the same as one who removes it (§7.4).
+    if (reason === 'removed' || reason === 'denied')
+      return { kind: 'move', to: 'ended', reason: 'removed', event: 'ended' }
+    return meeting.restarts < opts.rejoinMax ? { kind: 'restart' } : fail(gone)
   }
   return fail(joinFailureReason(reason, meeting.knocked))
 }

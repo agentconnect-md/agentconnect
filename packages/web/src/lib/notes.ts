@@ -85,12 +85,12 @@ export function sourceTimeline(
 
 export type TranscriptItem =
   | { type: 'segment'; at: number; segment: NotesTranscriptSegmentDto }
-  | { type: 'gap'; at: number; from: string; to: string }
+  | { type: 'gap'; at: number; from: string; to: string; lost?: true }
 
 interface TranscriptPage {
   segments: NotesTranscriptSegmentDto[]
-  /** Spans of the meeting that were not transcribed. */
-  gaps: { from: string; to: string }[]
+  /** Spans of the meeting that were not transcribed; `lost` where the bot lost the call and did not come back. */
+  gaps: { from: string; to: string; lost?: true }[]
 }
 
 /** A transcript laid out oldest first under day separators, each gap where its span starts. */
@@ -108,7 +108,7 @@ export function transcriptTimeline(page: TranscriptPage): TimelineDay<Transcript
     if (gaps.has(`${gap.from}|${gap.to}`)) continue
     gaps.add(`${gap.from}|${gap.to}`)
     const at = Date.parse(gap.from)
-    if (!Number.isNaN(at)) items.push({ type: 'gap', at, from: gap.from, to: gap.to })
+    if (!Number.isNaN(at)) items.push({ type: 'gap', at, ...gap })
   }
   // Segments keep their order by seq; a gap goes ahead of a segment at the same instant.
   items.sort(
@@ -128,7 +128,7 @@ export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto
     if (!Number.isFinite(s?.startMs)) return
     const at = iso(s.startMs)
     const endAt = iso(Number.isFinite(s.endMs) ? s.endMs : s.startMs)
-    if (s.gap) page.gaps.push({ from: at, to: endAt })
+    if (s.gap) page.gaps.push({ from: at, to: endAt, ...(s.gap === 'call_lost' ? { lost: true as const } : {}) })
     else if (typeof s.text === 'string' && s.text)
       page.segments.push({
         seq: s.seq ?? index,

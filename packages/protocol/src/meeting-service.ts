@@ -214,6 +214,8 @@ export const MEETING_END_REASONS = [
   'left',
   'operator_ended',
   'browser_crashed',
+  // Google's sign-in page took the place of a running call, and the bot could not come back (§5.5).
+  'call_lost',
   'meeting_ended',
   'removed',
   'alone',
@@ -750,6 +752,8 @@ export const MeetingStatusItem = z.object({
   createdAt: z.string(),
   admittedAt: z.string().optional(),
   endedAt: z.string().optional(),
+  // When the bot lost a call it could not come back to; only on one that failed after it was admitted (§5.5).
+  lostAt: z.string().optional(),
   // When the final transcript was ready, and when the session took the `ready` event, after which its notes are written there.
   readyAt: z.string().optional(),
   readyDeliveredAt: z.string().optional()
@@ -910,7 +914,8 @@ export const MeetingLiveSegment = z.union([
     own: z.literal(true).optional()
   }),
   z.object({ ...LIVE_SPAN, speaker: z.string().optional(), text: z.string() }),
-  z.object({ ...LIVE_SPAN, gap: z.enum(TRANSCRIPT_GAP_REASONS) })
+  // `call_lost`: the bot lost the call here and could not come back.
+  z.object({ ...LIVE_SPAN, gap: z.enum([...TRANSCRIPT_GAP_REASONS, 'call_lost']) })
 ])
 export type MeetingLiveSegment = z.infer<typeof MeetingLiveSegment>
 export const MeetingLiveRead = z.object({
