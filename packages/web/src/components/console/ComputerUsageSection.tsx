@@ -59,7 +59,7 @@ export default function ComputerUsageSection({ range }: { range: UsageRange }) {
     )
     .slice(0, 10)
   return (
-    <section className="mt-[18px] max-desktop:mx-4" data-computer-usage>
+    <section className="mt-[18px] max-desktop:mx-4" data-computer-usage data-anchor={t('title')}>
       <h2 className="mb-2 font-sans text-[14px] font-semibold leading-normal">{t('title')}</h2>
       <div className="mb-3 grid grid-cols-2 gap-[10px] desktop:grid-cols-4 desktop:gap-[14px]">
         {tiles.map((tile) => (

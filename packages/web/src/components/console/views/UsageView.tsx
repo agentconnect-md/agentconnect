@@ -1,5 +1,6 @@
 'use client'
 
+import { PageAnchors } from '@/components/ui/PageAnchors'
 import { RadioGroup, RadioItem } from '@/components/ui/RadioGroup'
 import { Segmented } from '@/components/ui/Segmented'
 import { ToggleGroup, ToggleItem } from '@/components/ui/ToggleGroup'
@@ -264,6 +265,7 @@ export default function UsageView() {
   // than removed.
   return (
     <div className="wrap">
+      <PageAnchors />
       {/* Desktop header: description + 4-range pillbar */}
       <div className="mb-4 hidden min-h-[34px] items-center gap-4 desktop:flex">
         <div className="flex-1">
@@ -362,7 +364,7 @@ export default function UsageView() {
       </div>
 
       {/* Desktop stat cards */}
-      <div className="mb-[18px] hidden gap-[14px] desktop:grid desktop:grid-cols-3">
+      <div className="mb-[18px] hidden gap-[14px] desktop:grid desktop:grid-cols-3" data-anchor={t('overview')}>
         <div className="card stat">
           <div className="statlbl">{t('totalTokensRange', { range: rangeLabel })}</div>
           <div className="statval">{fmtCompact(totalTokens)}</div>
@@ -385,7 +387,10 @@ export default function UsageView() {
           the swap to data causes no layout shift. Deterministic bar heights (no
           random → SSR-safe). */}
       {loading && !data && (
-        <div className="card mb-[18px] max-desktop:mx-4 max-desktop:mb-3 max-desktop:rounded-lg">
+        <div
+          className="card mb-[18px] max-desktop:mx-4 max-desktop:mb-3 max-desktop:rounded-lg"
+          data-anchor={t('spendOverTime')}
+        >
           <div className="cardhead">
             <span className="cardtitle">{t('spendOverTime')}</span>
             <span className="ml-auto h-[11px] w-12 rounded-full bg-(--surface-active)" />
@@ -542,7 +547,10 @@ export default function UsageView() {
             )
           }
           return (
-            <div className="card mb-[18px] max-desktop:mx-4 max-desktop:mb-3 max-desktop:rounded-lg">
+            <div
+              className="card mb-[18px] max-desktop:mx-4 max-desktop:mb-3 max-desktop:rounded-lg"
+              data-anchor={t('spendOverTime')}
+            >
               <div className="cardhead">
                 <span className="cardtitle">{t('spendOverTime')}</span>
                 <span className="mono text-[11px] text-(--text-tertiary)">{tzName}</span>
@@ -606,7 +614,10 @@ export default function UsageView() {
       {/* Usage-breakdown card. `card` supplies the desktop chrome; the mobile design is
           the same surface with a 12px radius, side margins and corner clipping
           (the utilities out-layer the `.card:has(.row)` overflow-x hack). */}
-      <div className="card max-desktop:mx-4 max-desktop:overflow-hidden max-desktop:rounded-lg">
+      <div
+        className="card max-desktop:mx-4 max-desktop:overflow-hidden max-desktop:rounded-lg"
+        data-anchor={t('breakdown')}
+      >
         {/* Group-by toolbar (both form factors): switch the rollup dimension. */}
         <div className="flex items-center gap-3 border-b border-(--border-subtle) px-4 py-3 desktop:px-[18px] desktop:py-[10px]">
           <Segmented
@@ -730,7 +741,7 @@ export default function UsageView() {
       </div>
       {/* Voice input (webchat-voice-input.md §5.2): two organization-wide numbers, shown once anything was dictated. */}
       {data?.voiceInput && data.voiceInput.calls > 0 && (
-        <section className="mt-[18px] max-desktop:mx-4" data-voice-input-usage>
+        <section className="mt-[18px] max-desktop:mx-4" data-voice-input-usage data-anchor={t('voiceInput.title')}>
           <h2 className="mb-2 flex items-baseline gap-2 font-sans text-[14px] font-semibold leading-normal">
             {t('voiceInput.title')}
             <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">

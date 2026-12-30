@@ -1,5 +1,6 @@
 {
   "Common": {
+    "pageAnchors": "本页导航",
     "organizationLoadError": "无法加载你的组织，请检查网络连接后重试。",
     "organizationSso": {
       "title": "{org} 需要通过单点登录进入",
@@ -5809,6 +5810,8 @@
     "totalTokensRange": "Token 总量 · {range}",
     "totalSpendRange": "总花费 · {range}",
     "sessionsRange": "会话数 · {range}",
+    "overview": "概览",
+    "breakdown": "用量明细",
     "spendOverTime": "花费趋势",
     "visibleUsageOnly": "· 仅可见用量",
     "other": "其他",
