@@ -25,6 +25,7 @@ export class WebchatVoiceUsage {
   private unsent: WebchatVoiceUsageReport[] = []
   private timer: TimerHandle | undefined
   private stopped = false
+  private unsupportedLogged = false
 
   constructor(private readonly deps: WebchatVoiceUsageDeps) {}
 
@@ -68,7 +69,11 @@ export class WebchatVoiceUsage {
   private settled(report: WebchatVoiceUsageReport): boolean {
     try {
       const sent = this.deps.send(report)
-      if (sent === 'unsupported') this.deps.log.info('webchat voice: the Control Plane takes no usage report, dropped')
+      // Said once: a report now leaves with every clip.
+      if (sent === 'unsupported' && !this.unsupportedLogged) {
+        this.unsupportedLogged = true
+        this.deps.log.info('webchat voice: the Control Plane takes no usage report, dropped')
+      }
       return sent !== 'unavailable'
     } catch (error) {
       // A report the frame layer refuses, as for an agent this daemon no longer serves, is refused every time.

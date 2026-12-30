@@ -15,7 +15,7 @@ import type { WebchatVoiceMetrics } from './webchat-voice-metrics.js'
 export const WEBCHAT_VOICE_TIMEOUT_MS = 25_000
 /** One user's billed seconds in a rolling hour: six of the console's longest recordings. */
 export const VOICE_USER_SECONDS_PER_HOUR = 1_800
-/** One organization's billed seconds in a rolling hour, on this daemon and only toward a Control Plane that does not hold the budget (§5.2). */
+/** One organization's billed seconds in a rolling hour on this daemon, toward a Control Plane that does not hold the budget (§5.2); an operator's own figure applies either way. */
 export const VOICE_ORG_SECONDS_PER_HOUR = WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
 
 const HOUR_MS = 3_600_000
@@ -26,6 +26,8 @@ export interface WebchatVoiceConfig {
   enabled: boolean
   userSecondsPerHour: number
   orgSecondsPerHour: number
+  /** The operator set the organization's figure on this daemon, so it caps what this daemon serves even where the Control Plane holds the budget (§5.2). */
+  orgSecondsPerHourSet?: boolean
 }
 
 /** The operator's switch and budgets, read once at start. On unless `WEBCHAT_VOICE_ENABLED` turns it off (§5); a budget of 0 answers every call `limited`. */
@@ -34,10 +36,12 @@ export function webchatVoiceConfig(env: NodeJS.ProcessEnv = process.env): Webcha
     const n = Number(value?.trim())
     return value?.trim() && Number.isFinite(n) && n >= 0 ? n : fallback
   }
+  const org = seconds(env.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR, Number.NaN)
   return {
     enabled: !['0', 'false', 'no', 'off'].includes(env.WEBCHAT_VOICE_ENABLED?.trim().toLowerCase() ?? ''),
     userSecondsPerHour: seconds(env.WEBCHAT_VOICE_USER_SECONDS_PER_HOUR, VOICE_USER_SECONDS_PER_HOUR),
-    orgSecondsPerHour: seconds(env.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR, VOICE_ORG_SECONDS_PER_HOUR)
+    orgSecondsPerHour: Number.isNaN(org) ? VOICE_ORG_SECONDS_PER_HOUR : org,
+    ...(Number.isNaN(org) ? {} : { orgSecondsPerHourSet: true })
   }
 }
 
@@ -71,7 +75,7 @@ export interface WebchatVoiceDeps {
   config: WebchatVoiceConfig
   /** The organization's transcription credential, null where none is configured or its voice input is off, `limited` where the Control Plane's budget for it is used; rejects when it cannot be asked. */
   credentials(agentId: string, signal: AbortSignal): Promise<ProviderCredential | null | 'limited'>
-  /** Whether the Control Plane holds the organization's budget and checks it with the credential (§5.2); this daemon checks its own only where it does not. */
+  /** Whether the Control Plane holds the organization's budget and checks it with the credential (§5.2); this daemon then checks its own only where its operator set one. */
   orgBudgetHeld?(): boolean
   transcribe(
     credentials: ProviderCredential,
@@ -133,8 +137,8 @@ export class WebchatVoice {
     const { config } = this.deps
     const now = this.deps.now()
     if (this.budget.used(userKey, now) >= config.userSecondsPerHour) return failed('limited')
-    if (!this.deps.orgBudgetHeld?.() && this.budget.used(orgKey, now) >= config.orgSecondsPerHour)
-      return failed('limited')
+    const ownOrgBudget = config.orgSecondsPerHourSet === true || !this.deps.orgBudgetHeld?.()
+    if (ownOrgBudget && this.budget.used(orgKey, now) >= config.orgSecondsPerHour) return failed('limited')
     const signal = AbortSignal.timeout(this.deps.timeoutMs ?? WEBCHAT_VOICE_TIMEOUT_MS)
     const credentials = await this.deps.credentials(call.agentId, signal)
     if (credentials === 'limited') return failed('limited')

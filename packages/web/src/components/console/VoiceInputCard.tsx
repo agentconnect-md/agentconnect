@@ -1,7 +1,7 @@
 'use client'
 
 // Settings › General: an organization's voice input switch and its budget for an hour (webchat-voice-input.md §5.2).
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Toggle } from '@/components/ui'
 import { Field } from '@/components/ui/Field'
@@ -47,11 +47,15 @@ export function VoiceInputCard({
     }
   }
 
+  // ponytail: off is stored as zero over the limit, so the limit is remembered for this page alone; a column of its own for the switch if a reload must keep it.
+  const limitBeforeOff = useRef<number | null>(null)
   const toggle = async (nextOn: boolean) => {
     if (locked) return
     setOptimistic(nextOn)
-    // On takes the deployment's budget where it has one, and the built-in one where the deployment leaves voice input off.
-    await save(nextOn ? (defaultSecondsPerHour > 0 ? null : VOICE_ORG_SECONDS_PER_HOUR) : 0)
+    if (!nextOn && secondsPerHour) limitBeforeOff.current = secondsPerHour
+    // On goes back to the limit it had; else to the deployment's budget where it has one, and the built-in one where the deployment leaves voice input off.
+    const back = limitBeforeOff.current ?? (defaultSecondsPerHour > 0 ? null : VOICE_ORG_SECONDS_PER_HOUR)
+    await save(nextOn ? back : 0)
     setOptimistic(null)
   }
 
@@ -100,11 +104,8 @@ export function VoiceInputCard({
                 <div className={`inp w-[220px] max-desktop:w-auto max-desktop:flex-1 ${locked ? 'opacity-60' : ''}`}>
                   <input
                     {...control}
-                    type="number"
+                    type="text"
                     inputMode="numeric"
-                    min={1}
-                    max={MAX_MINUTES}
-                    step={1}
                     value={text}
                     disabled={locked}
                     placeholder={defaultSecondsPerHour > 0 ? String(Math.round(defaultSecondsPerHour / 60)) : undefined}

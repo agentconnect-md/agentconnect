@@ -46,7 +46,6 @@ export function browserCanRecord(scope: {
   )
 }
 
-// ponytail: remembered for the page's lifetime, so a reload asks the daemon once more.
 /** The built-in organization budget in billed seconds an hour: the console's copy of the protocol's, set when voice input is turned on where the deployment's own budget is zero. */
 export const VOICE_ORG_SECONDS_PER_HOUR = 14_400
 /** The most an organization may set: the console's copy of the protocol's bound. */
@@ -63,10 +62,12 @@ export function voiceInputOff(
 export function voiceBudgetSeconds(minutes: string, defaultSecondsPerHour: number): number | null | undefined {
   const text = minutes.trim()
   if (!text) return defaultSecondsPerHour > 0 ? null : undefined
-  const count = Number(text)
-  return Number.isInteger(count) && count >= 1 && count * 60 <= VOICE_ORG_SECONDS_PER_HOUR_MAX ? count * 60 : undefined
+  // Digits alone: `1e3`, `0x10` and a sign are numbers to JavaScript and not to the person typing minutes.
+  const count = /^\d+$/.test(text) ? Number(text) : 0
+  return count >= 1 && count * 60 <= VOICE_ORG_SECONDS_PER_HOUR_MAX ? count * 60 : undefined
 }
 
+// ponytail: remembered for the page's lifetime, so a reload asks the daemon once more.
 const unavailable = new Set<string>()
 /** A call on this conversation answered `unavailable`, so its button goes away. */
 export function markVoiceUnavailable(sessionId: string): void {

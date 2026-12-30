@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   relayFeatures: undefined as string[] | undefined,
   keys: undefined as unknown,
   swrKeys: [] as unknown[],
+  org: { id: 'o1' } as Record<string, unknown>,
   transcribe: vi.fn()
 }))
 
@@ -21,7 +22,7 @@ vi.mock('swr', () => ({
     return { data: key ? mocks.keys : undefined }
   }
 }))
-vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'o1' } }) }))
+vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: mocks.org }) }))
 vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ getPgRelayFeatures: () => mocks.relayFeatures, pgTranscribe: mocks.transcribe })
 }))
@@ -119,6 +120,7 @@ beforeEach(() => {
   mocks.relayFeatures = [VOICE]
   mocks.keys = OPENAI
   mocks.swrKeys = []
+  mocks.org = { id: 'o1' }
   noticeSeen.value = true
   session = `s${Number(session.slice(1)) + 1}`
   Object.assign(globalThis, browser)
@@ -150,6 +152,7 @@ describe('where the microphone shows', () => {
     ['the relay does not offer it', () => (mocks.relayFeatures = [])],
     ['the conversation has no ready webchat socket', () => (mocks.relayFeatures = undefined)],
     ['the organization has no openai key', () => (mocks.keys = [{ provider: 'openai', configured: false }])],
+    ['the organization turned voice input off', () => (mocks.org = { id: 'o1', voiceInputSecondsPerHour: 0 })],
     ['the page is not a secure context', () => Object.assign(globalThis, { isSecureContext: false })]
   ])('is absent when %s', async (_name, change) => {
     change()

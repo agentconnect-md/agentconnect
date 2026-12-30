@@ -573,8 +573,16 @@ organization can set for itself.
   again. A report held while the link was down counts in the hour it arrives.
 - The Control Plane takes a daemon's word for the seconds and for the purpose. A daemon an
   organization runs itself can leave the purpose out or report less, and spends only its
-  own organization's key by doing so. The report is still accepted only for an agent
-  placed on the daemon that sent it.
+  own organization's key by doing so. It can also report more than it served, up to the
+  frame's bound, and so use up its own organization's hour: whoever may run a daemon for
+  an organization's agents can stop its voice input that way, which an owner otherwise
+  does in Settings. Such a daemon already holds the organization's key. The report is
+  still accepted only for an agent placed on the daemon that sent it, so no other
+  organization's hour is touched.
+- A daemon whose operator set its own `WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR` still applies
+  that figure to what it serves, beside the Control Plane's budget, so a figure set before
+  this phase is not dropped by an upgrade. Unset, the Control Plane's budget is the only
+  one. The deployment's default is the Control Plane's variable of the same name.
 - A user's budget still lives in a daemon's memory: a restart empties it, and on a managed
   pool each member counts a user for itself. The organization's budget is over it.
 - A daemon older than the purpose keeps the organization's budget in its own memory, from
@@ -1280,7 +1288,7 @@ Tests: the handler serving, refusing and answering as no credential across an
 organization's own budget, the deployment's and neither, and checking nothing for a
 request with no purpose; the sum over the last hour across two daemons, by arrival, with
 another organization's use apart and a repeated report counted once; the setting set,
-cleared, bounded and owner-only; the daemon leaving the organization's budget to a
+cleared and bounded; the daemon leaving the organization's budget to a
 Control Plane that holds it and keeping its own toward one that does not, a purposed
 request never read from or written to the credential cache, and a report leaving as its
 call is counted; the card's states and the button's rule.

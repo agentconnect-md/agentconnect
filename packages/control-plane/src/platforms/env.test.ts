@@ -203,6 +203,13 @@ describe('composed AppConfigSchema', () => {
     expect(Object.keys(AppConfigSchema.shape).sort()).toEqual([...EXPECTED_KEYS].sort())
   })
 
+  it("reads an empty voice input budget as unset, so a blank variable does not turn every organization's voice input off", () => {
+    const budget = (value?: string) =>
+      loadConfig({ ...MINIMAL_ENV, ...(value === undefined ? {} : { WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: value }) })
+        .WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
+    expect([budget(), budget(''), budget('0'), budget('600')]).toEqual([14_400, 14_400, 0, 600])
+  })
+
   it('blocks every native integration in the connector catalog by default', () => {
     // Native integrations block their upstream service IDs; catalog order is not part of the contract.
     const blocklist = loadConfig(MINIMAL_ENV).OPEN_CONNECTOR_PROVIDER_BLOCKLIST.split(',')

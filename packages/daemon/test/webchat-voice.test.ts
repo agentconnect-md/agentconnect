@@ -162,6 +162,15 @@ describe('webchat voice — budgets over a rolling hour (§5.2)', () => {
     expect(await ask({ userId: 'user-0' })).toEqual({ ok: false, reason: 'limited' })
   })
 
+  it("still caps what it serves at the operator's own figure where the Control Plane holds the budget", async () => {
+    const config = { enabled: true, userSecondsPerHour: 1_000, orgSecondsPerHour: 25, orgSecondsPerHourSet: true }
+    const { ask, credentials } = setup({ orgBudgetHeld: () => true, config })
+    for (const userId of ['a', 'b', 'c']) expect((await ask({ userId })).ok).toBe(true)
+    expect(await ask({ userId: 'd' })).toEqual({ ok: false, reason: 'limited' })
+    // Refused here, before the Control Plane is asked.
+    expect(credentials).toHaveBeenCalledTimes(3)
+  })
+
   it("answers limited where the Control Plane's budget refuses the credential, with no provider call", async () => {
     const { ask, transcribe } = setup({ orgBudgetHeld: () => true, credentials: async () => 'limited' })
     expect(await ask()).toEqual({ ok: false, reason: 'limited' })
@@ -341,6 +350,13 @@ describe('webchatVoiceConfig', () => {
       WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: ' 7200 '
     })
     expect([set.userSecondsPerHour, set.orgSecondsPerHour]).toEqual([600, 7_200])
+    // An organization figure the operator set is marked as theirs, zero included; the default is not.
+    expect(set.orgSecondsPerHourSet).toBe(true)
+    expect(webchatVoiceConfig({ WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: '0' })).toMatchObject({
+      orgSecondsPerHour: 0,
+      orgSecondsPerHourSet: true
+    })
+    expect(webchatVoiceConfig({ WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: 'many' }).orgSecondsPerHourSet).toBeUndefined()
     // Zero is a budget an operator can mean: nobody may dictate.
     expect(webchatVoiceConfig({ WEBCHAT_VOICE_USER_SECONDS_PER_HOUR: '0' }).userSecondsPerHour).toBe(0)
     for (const bad of ['-5', 'many', ' ']) {
