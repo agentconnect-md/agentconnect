@@ -24,7 +24,6 @@ import {
 } from './series.js'
 import type { MeetingHosted } from '../store/meeting-service.js'
 import type { MeetingAsker } from './service-tools.js'
-import type { MeetingJoinRequest, MeetingJoinResult } from './service.js'
 
 /** How long before its start an invite's meeting is joined. */
 export const INVITE_JOIN_LEAD_MS = 60_000
@@ -42,7 +41,7 @@ export type InviteServiceJoin =
   { kind: 'joined'; meetingId: string } | { kind: 'refused'; message: string } | { kind: 'retry'; message: string }
 
 export interface InviteServicePort {
-  /** Whether the Control Plane advertises `meeting-service-v1`; while it does, invites join through the service. */
+  /** Whether the Control Plane advertises `meeting-service-v1`; without it nothing is scheduled or joined. */
   served(): boolean
   join(req: {
     agentId: string
@@ -76,24 +75,17 @@ export interface InviteMail {
 export interface MeetingInvitesDeps {
   invites(): MeetingInvites
   series(): MeetingSeries
-  join(req: MeetingJoinRequest): Promise<MeetingJoinResult>
-  /** Whether the Control Plane advertises `meetings-v1`. */
-  served(): boolean
-  /** The meeting service, which takes the joins over once it is advertised. */
-  service?: InviteServicePort
+  service: InviteServicePort
   spec(agentId: string): AgentMeetingsSpec | undefined
   agents(): Iterable<{ id: string }>
   /** This daemon may run the agent's work now: it holds its duty and the agent is not paused or draining. */
   mayRun(agentId: string): boolean
-  orgFor(agentId: string): string | undefined
   /** Whether the requester is a member of the agent's organization now; rejects when that cannot be asked. */
   isMember(agentId: string, requester: ReadAsker): Promise<boolean>
   /** Whether an address belongs to a member now; rejects when that cannot be asked. */
   isMemberAddress(agentId: string, address: string): Promise<boolean>
   /** The requester's time zone, for an invite's floating times. */
   zoneOf(agentId: string, requester: ReadAsker): Promise<string | undefined>
-  /** The conversation's outward session id, minted before its session exists. */
-  sessionId(sessionKey: string, agentId: string): Promise<string>
   /** Tell the invite's conversation, as a system turn, that its join was refused; false when it cannot take it now. */
   notify(invite: MeetingInviteRow, text: string): Promise<boolean>
   now(): number
@@ -147,7 +139,7 @@ export class MeetingInviteScheduler {
     }
     const method = read.kind === 'series' ? read.method : read.invite.method
     if (mail.cancelOnly && method !== 'CANCEL') return 'ordinary'
-    if (!this.servedAny() || !this.deps.spec(agentId)) {
+    if (!this.deps.service.served() || !this.deps.spec(agentId)) {
       // While Meetings are off a series still hears of its changes, so what was deleted meanwhile is not joined once they are on again.
       const uid = read.kind === 'series' ? read.uid : read.invite.uid
       if ((await this.deps.series().entries(agentId, uid)).length > 0)
@@ -572,30 +564,14 @@ export class MeetingInviteScheduler {
       return
     }
     const { requester } = invite
-    // Undefined while it cannot be asked: the service's grant asks again, and the first build waits.
+    // Undefined while it cannot be asked: the service's grant asks again.
     const member = requester ? await this.deps.isMember(agentId, requester).catch(() => undefined) : false
     if (!requester || member === false) {
       this.deps.log.info(`meetings: an invite's join for ${agentId} was refused (members_only)`)
       return await this.refuseNoMember(invite)
     }
-    if (this.deps.service?.served()) return await this.joinThroughService(invite, requester, this.deps.service)
-    // A Control Plane that does not answer now is waited for until the event ends.
-    if (!this.deps.served() || member === undefined) return
-    const result = await this.deps.join({
-      agentId,
-      orgId: this.deps.orgFor(agentId),
-      code: invite.code,
-      requester,
-      requesterName: invite.requesterName ?? undefined,
-      session: { key: invite.sessionKey, id: await this.deps.sessionId(invite.sessionKey, agentId) },
-      ...(invite.title ? { title: invite.title } : {}),
-      attendees: invite.attendees
-    })
-    if ('meetingId' in result) {
-      await invites.settle(invite, 'joined', result.meetingId, this.deps.now())
-      return
-    }
-    await this.refuse(invite, result.message)
+    // A Control Plane that serves no meetings now is waited for until the event ends.
+    if (this.deps.service.served()) await this.joinThroughService(invite, requester)
   }
 
   // Settled in turn with the mails, so a member's invitation that comes meanwhile is taken either before this or after it.
@@ -644,18 +620,10 @@ export class MeetingInviteScheduler {
       )
   }
 
-  private servedAny(): boolean {
-    return this.deps.served() || this.deps.service?.served() === true
-  }
-
   // The start calls the service's joinMeeting with a key of its own; an unanswered grant is asked again until five minutes past the start.
-  private async joinThroughService(
-    invite: MeetingInviteRow,
-    requester: ReadAsker,
-    service: InviteServicePort
-  ): Promise<void> {
+  private async joinThroughService(invite: MeetingInviteRow, requester: ReadAsker): Promise<void> {
     const { agentId, uid } = invite
-    const result: InviteServiceJoin = await service.join({
+    const result: InviteServiceJoin = await this.deps.service.join({
       agentId,
       asker: { ...invite.conversation, key: invite.sessionKey },
       hosted: invite.hosted ?? 'unknown',

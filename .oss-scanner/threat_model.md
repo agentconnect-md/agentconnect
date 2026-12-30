@@ -656,14 +656,9 @@ and operator control of deployment secrets.
   admission (`handlePermissionChoice`); anything else is refused and changes nothing. A tap on a
   settled or unknown card only replaces the card, without asking core.
 
-- **Meeting content rests only in the meeting service, once its milestones land**
-  (`google-meeting-service.md` §3.3, §10, §20). Built today (milestone 2): the meeting pods, the runner
-  endpoint and uploads, the IdP and the scheduler; the only join is the operator's `meetings join`. The
-  Control Plane's join check and event relay, the signed tool token, the owner-session read rule and
-  download URLs arrive with milestone 3, and the retention purge with milestone 4. Until milestone 5
-  the first build (`meeting-notetaker.md`) still runs under the same `features.meetings` flag: daemons
-  join meetings themselves or through a Computer, and the Control Plane accepts a meeting's notes with
-  its recording as an artifact. The target: the CP keeps no meeting table and carries no meeting
+- **Meeting content rests only in the meeting service**
+  (`google-meeting-service.md` §3.3, §10). No daemon and no Computer joins a meeting, and the Control Plane
+  accepts no recording as an artifact. The CP keeps no meeting table and carries no meeting
   content, only the owner session reads a meeting, and the service's copies expire
   `MEETING_RETENTION_DAYS` (7 by default) after the meeting ends, apart from what an agent publishes as
   an artifact. The operator's CLI (`meetings get`, `meetings download`) reads every organization's

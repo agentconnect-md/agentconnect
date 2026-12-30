@@ -1,6 +1,6 @@
 # Google Meeting: a Standalone Meeting Service
 
-**Status:** Being built behind the `meetings` feature flag; milestone 2 (§20) is in, the rest is
+**Status:** Being built behind the `meetings` feature flag; the first design's code is removed (§20 item 5), and what remains is
 tracked in [#4894](https://github.com/agentconnect-md/agentconnect/issues/4894). The decisions of §21
 were made by the owner on 2026-12-17, the last on 2026-12-28. Two points of §8.5 wait for a check in a live call; §22
 lists what is decided later. Parts that milestone 1 (§20) must prove are marked **not proven**.
@@ -1222,9 +1222,8 @@ the whole audio afterwards.
   writes with (`MEETING_S3_TAGGING`) and never the kept one. The startup check reports a rule
   that would expire kept objects. Without `MEETING_S3_KEPT_TAGGING`, notes are still saved, but
   the recording and the transcript stay beside them only for the 7 days.
-- **The earlier copy path is superseded.** The tenth revision let an agent copy a recording into
-  an artifact with the manifest role `recording`. Notes never do that. The copy path goes with
-  the old path's removal (§19).
+- **The earlier copy path is removed.** The tenth revision let an agent copy a recording into
+  an artifact with the manifest role `recording`. No new revision takes that role (§19).
 - **Download goes through the service.** `getRecording` returns URLs on the service itself,
   valid for 15 minutes (§9.6). The agent downloads in its own sandbox, and the object store is
   never exposed to it.
@@ -2539,8 +2538,6 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
 - **`speech` holds nothing up.** The service sends it in a request of its own, never makes a later event
   wait for it, and gives it up after two minutes. For a daemon without the capability the Control Plane drops it and answers `delivered`.
   An older Control Plane refuses the kind, and with it only that request.
-- **`mentioned`** is an event of older releases, which no service sends any more. For the release that drops it the Control
-  Plane answers `delivered` for one and passes it to no daemon, so that an older service beside a new one goes on (§20).
 - **No content.** The frame has no field for text. The daemon's sentence is chosen by `kind`.
   The ticket id, session, agent and requester on the frame come from the ticket, never from the service's
   own fields.
@@ -3884,6 +3881,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   the bot, as the person who started it: on the row and in the filter by person.
   My chats on Home leaves Meeting sessions out, however the meeting was started and whoever it is shared with: people
   look at a meeting's notes, not at its conversation. The chat that asked for a join is an ordinary chat and stays there.
+  The unread count on the mobile app's icon follows the same rule ([mobile-push.md](mobile-push.md) §2.4).
 - **The title of a Meeting session** is the title of its notes, wherever the console lists or heads the session, from the
   moment the notes have one of their own. The Control Plane works it out for each reader, by the rule of Recent meetings:
   who sees the session but may not open the notes never gets their title. A name given by hand stays
@@ -4518,7 +4516,8 @@ On live Meet, on the test deployment, with the owner's agreement:
 ## 19. What survives of the first design and its code
 
 Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is merged behind
-`MEETINGS_ENABLED`, which is on only on a test deployment, so no data is migrated.
+`MEETINGS_ENABLED`, which is on only on a test deployment, so no data was migrated. What the table
+marks as removed or replaced is no longer in the code.
 
 | Existing                                                                                             | Outcome                                                                                                                                                                                                                  |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -4534,18 +4533,20 @@ Everything of [meeting-notetaker.md](meeting-notetaker.md) that was built is mer
 | Leaving when alone for 2 minutes or silent for 10                                                    | **Kept**; the count is read from Meet's participant list with an audio veto, silence from the audio level (§7.4)                                                                                                         |
 | The join state machine, human-like input and Chrome launch of `packages/meeting`                     | **Kept** as the runner's library, with a sign-in step added                                                                                                                                                              |
 | The `MEETINGS_ENABLED` switch                                                                        | **Kept**; the integration also needs `MEETING_SERVICE_URL`                                                                                                                                                               |
-| The agent's Meetings setting and its one-time notice                                                 | **Replaced** where a meeting service is configured by the agent's Google Meeting integration (§14); removed with the old path                                                                                            |
+| The agent's Meetings setting and its one-time notice                                                 | **Replaced** by the agent's Google Meeting integration (§14)                                                                                                                                                             |
 | The calendar invite to the agent's address                                                           | **Kept** (§13): the daemon's invite table and schedule stay, the start calls the service, the result is mailed                                                                                                           |
 
-**Migration.** Once the new path works on a test deployment, one pull request removes the old
-path. Keeping the daemon join as a fallback would mean two join paths, two audio paths and two
-tool sets. That pull request also updates the sibling documents that still describe what is
-removed: "A grant for a meeting" in [computer-use.md](computer-use.md) §3.7, the transcription
-paragraph of [decisions.md](decisions.md), the meeting source, Meeting Notes folder, attendee
-audience and recording file in [notes.md](notes.md), the `recording` role in
-[artifacts.md](artifacts.md) §10.2, which §7.3 widens and the tenth revision ties to the agent's
-integration, and the status of
-[voice-meeting-participation.md](voice-meeting-participation.md).
+**Migration.** One pull request removed the old path, once the new one worked on a test deployment.
+Keeping the daemon join as a fallback would have meant two join paths, two audio paths and two
+tool sets. Four things follow:
+
+- With `MEETINGS_ENABLED` and no meeting service configured, a deployment has no meetings.
+- Notes of a meeting from the first design still open, without a transcript beside them, since only
+  the daemon that held the meeting had one.
+- The daemon's tables `meeting`, `meeting_transcript` and `meeting_notes` stay for now, empty on a
+  new store. An older member of a pool reads them during a rollout. The next change of that store's
+  schema, in a later release than the removal, drops them.
+- Call recordings that the first design left in a daemon's data directory are deleted when the daemon starts.
 
 ## 20. Milestones
 
@@ -4575,7 +4576,7 @@ integration, and the status of
    through the key server with a static key as the bridge, the final transcript, restarts, and the calendar invite
    calling the service.
 4. Integration UX, retention and the meter.
-5. Removing the old code and updating the sibling documents (§19).
+5. Removing the old code and updating the sibling documents (§19). Done.
 
 6. **Questions in the call** (§8.5), in eight pull requests, all behind `MEETINGS_ENABLED`:
    1. the service and the runner: chat entered in one step with the signature counted, the agent's
@@ -4648,9 +4649,9 @@ integration, and the status of
       every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
       anywhere else. An older daemon's meetings are then only recorded and transcribed. It takes two releases, since old and
       new processes run side by side during a rollout. The first sends, reads and writes nothing of it, but still accepts a
-      `mentioned` event. The second drops that kind from the contract and from the service's `event_kind`, the columns
-      `allowLookups` of the two tables of §14.1 and `last_mention_at` of `meeting`, and, with that store's next change,
-      `lookups` and `mentionedAt` of the daemon's tables.
+      `mentioned` event. The second drops that kind from the contract and from the service's `event_kind`, and the columns
+      `allowLookups` of the two tables of §14.1 and `last_mention_at` of `meeting`. Both are done. `lookups` and
+      `mentionedAt` of the daemon's tables stay, unused, until that store's next change drops them.
 
 10. **The switch for audio** (§7.5, §7.6), behind `MEETINGS_ENABLED`, in two pull requests:
     1. the protocol, the service and the runner: the silence, the stretches, the lines, the typed and spoken commands, `turnAudio`;

@@ -14,7 +14,9 @@ import {
 } from '@agentconnect.md/protocol'
 import { z } from 'zod'
 import type { ReadAsker } from '../assistant/place-access.js'
-import { meetingCoordinateAllowed } from '../mcp/ops/meetings.js'
+import { isNotesCoordinate } from '../notes/coordinate.js'
+import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
+import { isCheckCoordinate, isGettingToKnowCoordinate, isResearchCoordinate } from '../session/subsession-coordinate.js'
 import {
   optionalBoolean,
   optionalBoundedInt,
@@ -230,6 +232,17 @@ export const MEETING_SERVICE_ARG_SCHEMAS: ReadonlyMap<MeetingToolName, z.ZodType
   ]
 )
 
+/** Whether a session at this coordinate may send the notetaker: never a check, research, getting-to-know task, coordinator or notes run. */
+export function meetingCoordinateAllowed(thread: string): boolean {
+  return !(
+    isCheckCoordinate(thread) ||
+    isResearchCoordinate(thread) ||
+    isGettingToKnowCoordinate(thread) ||
+    isCoordinatorCoordinate(thread) ||
+    isNotesCoordinate(thread)
+  )
+}
+
 /** The tools a session is listed: a meeting's own session those of its call, any other those that send the notetaker. */
 export function meetingServiceToolsFor(at: {
   /** The session is a meeting's own. */
@@ -417,7 +430,7 @@ const isRefusal = (result: unknown): boolean => (result as Partial<McpContentRes
 const isServiceTool = (name: string): name is MeetingToolName =>
   MEETING_SERVICE_ARG_SCHEMAS.has(name as MeetingToolName)
 
-/** Forward the six tools to the service for a session the listing offers them to; undefined leaves a call to the first build's tools. */
+/** Forward the six tools to the service for a session the listing offers them to; undefined for any other tool. */
 export class MeetingServiceTools {
   constructor(private readonly deps: MeetingServiceToolsDeps) {}
 
@@ -440,12 +453,13 @@ export class MeetingServiceTools {
     args: Record<string, unknown>
   ): Promise<{ result: unknown } | undefined> {
     const saves = name === SAVE_MEETING_NOTES_TOOL.name && this.deps.notesServed()
-    if (!this.deps.served() || !(saves || isServiceTool(name))) return undefined
+    if (!(saves || isServiceTool(name))) return undefined
+    const unavailable = () => new Error(`${name} is not available in this session`)
+    if (!this.deps.served()) throw unavailable()
     const { agentId } = ctx
     const session = await this.deps.session(ctx)
     const meeting = await this.deps.memory.look(agentId, session.key)
     const has = (tools: readonly ToolDescriptor[]) => tools.some((tool) => tool.name === name)
-    const unavailable = () => new Error(`${name} is not available in this session`)
     if (saves) {
       if (!meeting) throw unavailable()
       return { result: await this.saveNotes(ctx, meeting, args) }

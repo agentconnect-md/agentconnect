@@ -204,8 +204,8 @@ message:
    read first: a calendar mails the cancellation of an event as automatic mail,
    so a message with one of these headers whose calendar part has the method
    `CANCEL` goes through steps 2 to 4 and to the daemon, which cancels the
-   meeting join it had scheduled ([meeting-notetaker.md](meeting-notetaker.md)
-   §7). It is still never answered: a refusal at any step discards it silently,
+   meeting join it had scheduled ([google-meeting-service.md](google-meeting-service.md)
+   §13). It is still never answered: a refusal at any step discards it silently,
    it starts no turn whether or not the event is known, and it leaves no record a
    reply could go to. A daemon that does not list `email-automatic-cancel-v1` is
    not sent it. Mail with an empty envelope sender or from the deployment's own
@@ -574,8 +574,8 @@ Attachments are not delivered in the first step. Each one is named in the
 prompt with its type and size and the words "not delivered", so the agent can
 say what it could not read. The one part whose content travels is a mail's
 first calendar part, as text up to 64 KiB and only to a daemon that reads it,
-for scheduling a meeting join ([meeting-notetaker.md](meeting-notetaker.md)
-§7); the agent's prompt does not include it.
+for scheduling a meeting join ([google-meeting-service.md](google-meeting-service.md)
+§13); the agent's prompt does not include it.
 
 Everything in a message is the sender's content: the member's own words carry
 the authority a chat message from them would, and text they forwarded is data

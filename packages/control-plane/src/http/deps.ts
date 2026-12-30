@@ -191,7 +191,7 @@ export interface HttpServerConfig extends HumanAuthConfig {
   /** npm dist-tag (or version) the onboarding command pins for `npx`, e.g. `rc`
    *  on the test CP ⇒ `npx @agentconnect.md/daemon@rc …`. Unset ⇒ `@latest`. */
   DAEMON_DIST_TAG?: string
-  /** The meeting notetaker switch (meeting-notetaker.md §8.1); unset ⇒ off, so the agent Meetings setting is refused and hidden. */
+  /** The meetings switch (`MEETINGS_ENABLED`); unset ⇒ off, so meeting notes are hidden. */
   MEETINGS_ENABLED?: boolean
   /** The computer image the console's Docker command runs; unset ⇒ GHCR's image at this CP's release. */
   COMPUTER_IMAGE?: string

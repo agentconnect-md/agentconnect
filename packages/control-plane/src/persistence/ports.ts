@@ -42,8 +42,6 @@ import type {
   AgentIcon,
   AgentMemoryBinding,
   AgentComputerSetting,
-  AgentMeetingsSetting,
-  MeetingAcknowledgement,
   AssistantModePolicy,
   AssistantOnboarding,
   AssistantOnboardingHints,
@@ -1077,7 +1075,7 @@ export interface ArtifactManifestFile {
   sha256: string
   bytes: number
   mediaType: string
-  /** A meeting's call recording in its notes, outside the revision's byte limit (§10.2). */
+  /** A meeting's call recording, in a revision an earlier release made (§10.2). */
   role?: 'recording'
 }
 
@@ -2209,8 +2207,6 @@ export interface UpdateAgentInput {
   knowledgeEntryIds?: string[] // ids of this organization's entries; [] under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
-  meetings?: AgentMeetingsSetting | null // meeting-notetaker.md §8: replaced wholesale, its acknowledgement kept; null clears the rest
-  meetingsAcknowledgement?: MeetingAcknowledgement // the one-time notice confirmed by this write, recorded only on a first switch-on
   execution?: string // the strategy slug, resolved by the route against the placement's table
   /** Widen an existing App-backed GitHub workspace from read to write. */
   gitAccess?: 'write'
@@ -2322,7 +2318,6 @@ export interface AgentRecord {
   knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
-  meetings?: AgentMeetingsSetting // from runtimeOverrides.meetings (meeting-notetaker.md §8); shown and projected only while the switch is on
   execution: string // the strategy slug sessions run in (session-executors.md §5)
   lastModifiedAt: Date // last human edit (create/PATCH); defaults to createdAt
   lastModifiedBy: AgentCreator | null // WebUI user who last edited it; null ⇒ never edited by a human
@@ -2677,7 +2672,7 @@ export interface EventSessionInput {
    *  already resolved). Absent ⇒ the row is classified `org` with no owner —
    *  the pre-visibility behavior, kept for internal callers and fixtures. */
   classification?: SessionClassification
-  /** A notes run's validated source (notes.md §5, meeting-notetaker.md §6); recorded when the row is first inserted, never after. */
+  /** A notes run's validated source (notes.md §5); recorded when the row is first inserted, never after. */
   notesSource?: SessionNotesSource
   /** Opened for a Google Meeting (google-meeting-service.md §14). */
   meeting?: true
@@ -2850,7 +2845,7 @@ export interface SessionMetaRecord {
   classifiedPolicyRev: bigint | null
   /** The schedule a `schedule` row takes its audience from (§4.6); null once it is gone, and on every other tier. */
   cronId: string | null
-  /** The source of a notes run (notes.md §5, meeting-notetaker.md §6); null or absent for every other session. */
+  /** The source of a notes run (notes.md §5); null or absent for every other session. */
   notesSource?: SessionNotesSource | null
   /** Opened for a Google Meeting, by a console join or a calendar invite (google-meeting-service.md §14). */
   meeting?: boolean

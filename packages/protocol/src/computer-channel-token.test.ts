@@ -60,6 +60,16 @@ describe('computer channel tokens', () => {
     expect(verify(`${signed}.${sig}`)).toEqual(claims)
   })
 
+  it('refuses a token an older CP issued for one meeting, instead of reading it as a token for the desktop', () => {
+    const meeting = { ...claims, mtg: '00000000-0000-4000-8000-0000000000cc' }
+    const signed = `actk1.${Buffer.from(JSON.stringify(meeting)).toString('base64url')}`
+    const sig = createHmac('sha256', key)
+      .update('agentconnect/computer-channel-token/v1\n' + signed)
+      .digest()
+      .toString('base64url')
+    expect(verify(`${signed}.${sig}`)).toBeNull()
+  })
+
   it('refuses claims edited after signing', () => {
     const token = signComputerChannelToken(claims, key)
     const [prefix, , sig] = token.split('.')

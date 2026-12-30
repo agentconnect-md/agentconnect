@@ -9,17 +9,10 @@
  *
  * Runs over the `InMemoryDaemonStub` against real Testcontainers Postgres.
  */
-import {
-  MEETINGS_FEATURE,
-  NOTES_MEETING_ATTENDEES_FEATURE,
-  NOTES_MEETING_FEATURE,
-  NOTES_MEETING_RECORDING_FEATURE
-} from '@agentconnect.md/protocol/meetings'
 import type { ArtifactService } from '../../src/artifacts/service.js'
 import { describe, it, expect, vi } from 'vitest'
 import {
   ARTIFACT_ORGANIZATION_READ_FEATURE,
-  ARTIFACT_RECORDINGS_FEATURE,
   AGENT_MEMORY_STORE_V1_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   WEBCHAT_VOICE_USAGE_V1_FEATURE,
@@ -173,54 +166,16 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
     await vi.waitFor(() => expect(recover).toHaveBeenCalledWith(AGENT, DAEMON, MOVE_ID))
   })
 
-  it.each([false, true])('advertises meetings-v1 only while the switch is on (switch on: %s)', async (enabled) => {
+  it('advertises artifact-organization-read-v1 with artifacts', async () => {
     await seedReconcileState()
     const h = buildWsHarness(prisma)
-    if (enabled) h.deps.meetingsEnabled = true
+    h.deps.artifacts = { foldersServed: () => true } as unknown as ArtifactService
     const { stub } = await authThenAwaitOk(h)
     stub.inject('register', registerPayload(), { id: REG_ID })
     const ok = await stub.expectFrame('register/ok')
     if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
-    expect(ok.payload.serverFeatures?.includes(MEETINGS_FEATURE)).toBe(enabled)
+    expect(ok.payload.serverFeatures).toContain(ARTIFACT_ORGANIZATION_READ_FEATURE)
   })
-
-  it.each([
-    [false, false],
-    [false, true],
-    [true, false],
-    [true, true]
-  ])(
-    'advertises notes-meeting-v1, notes-meeting-attendees-v1 and notes-meeting-recording-v1 only with the switch on and artifacts (switch %s, artifacts %s)',
-    async (on, store) => {
-      await seedReconcileState()
-      const h = buildWsHarness(prisma)
-      if (on) h.deps.meetingsEnabled = true
-      if (store)
-        h.deps.artifacts = { foldersServed: () => true, recordingsServed: () => false } as unknown as ArtifactService
-      const { stub } = await authThenAwaitOk(h)
-      stub.inject('register', registerPayload(), { id: REG_ID })
-      const ok = await stub.expectFrame('register/ok')
-      if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
-      expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_FEATURE)).toBe(on && store)
-      expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_ATTENDEES_FEATURE)).toBe(on && store)
-      expect(ok.payload.serverFeatures?.includes(NOTES_MEETING_RECORDING_FEATURE)).toBe(on && store)
-    }
-  )
-
-  it.each([false, true])(
-    'advertises artifact-recordings-v1 only where artifacts take recordings (%s)',
-    async (recordings) => {
-      await seedReconcileState()
-      const h = buildWsHarness(prisma)
-      h.deps.artifacts = { foldersServed: () => true, recordingsServed: () => recordings } as unknown as ArtifactService
-      const { stub } = await authThenAwaitOk(h)
-      stub.inject('register', registerPayload(), { id: REG_ID })
-      const ok = await stub.expectFrame('register/ok')
-      if (!isFrame('register/ok')(ok)) throw new Error('expected register/ok')
-      expect(ok.payload.serverFeatures?.includes(ARTIFACT_RECORDINGS_FEATURE)).toBe(recordings)
-      expect(ok.payload.serverFeatures).toContain(ARTIFACT_ORGANIZATION_READ_FEATURE)
-    }
-  )
 
   it('after auth/ok, register → register/ok with the seeded reconcile snapshot', async () => {
     await seedReconcileState()

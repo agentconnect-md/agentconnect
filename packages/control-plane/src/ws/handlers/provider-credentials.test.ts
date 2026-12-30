@@ -232,7 +232,7 @@ describe('the voice input budget on a credential request (webchat-voice-input.md
     expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
   })
 
-  it('checks nothing for a request that names no purpose: a meeting or a Decision reads the key as before', async () => {
+  it('checks nothing for a request that names no purpose: a Decision reads the key as before', async () => {
     const { conn, budget, run } = voice(0, 9_999, 0, false)
     await run()
     expect(budget).not.toHaveBeenCalled()

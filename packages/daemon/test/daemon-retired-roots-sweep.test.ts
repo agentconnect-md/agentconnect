@@ -193,3 +193,20 @@ describe('on a pool, retired roots are swept only while the agent pod itself is 
     }
   )
 })
+
+describe('call recordings of a release that joined meetings itself (google-meeting-service.md §19)', () => {
+  it('are deleted when the daemon starts', async () => {
+    const root = scaffold()
+    const recordings = join(root, 'meetings', 'recordings')
+    mkdirSync(recordings, { recursive: true })
+    writeFileSync(join(recordings, '00000000-0000-4000-8000-0000000000cc.webm'), 'audio')
+    const { daemon } = await boot(root)
+    try {
+      await vi.waitFor(() => expect(existsSync(join(root, 'meetings'))).toBe(false))
+      expect(existsSync(join(root, 'agents', AGENT))).toBe(true)
+    } finally {
+      await daemon.stop()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

@@ -205,7 +205,7 @@ export function VoiceInputButton({
   useEffect(() => setCanRecord(browserCanRecord(globalThis)), [])
   const [refused, setRefused] = useState<string | null>(null)
   const capable = canRecord && served && relayFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
-  // The read the agent's Meetings card makes, asked only where the daemon and the relay already serve voice input.
+  // Whether the organization has an OpenAI key, asked only where the daemon and the relay already serve voice input.
   const { data: providerKeys } = useSWR(capable ? consoleKeys.providerKeys(activeOrg?.id) : null, ([, id]) =>
     fetchProviderKeys(id)
   )

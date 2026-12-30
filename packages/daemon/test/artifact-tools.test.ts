@@ -21,14 +21,12 @@ import {
   fetchArtifact,
   listArtifactFolders,
   listArtifacts,
-  MEETING_RECORDING_NOT_ATTACHED,
   NOTES_IMAGE_REFUSAL,
   publishArtifact,
   publishMeetingNotes,
   MEETING_NOTES_WHO_CAN_OPEN,
   PUBLISH_ARTIFACT_FOLDER_TOOL,
   PUBLISH_ARTIFACT_TOOL,
-  publishArtifactTool,
   shareArtifact,
   shareLinksNotice,
   SHARE_ARTIFACT_ACCESS_TOOL,
@@ -90,7 +88,6 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     forkServed: () => true,
     sharingServed: () => false,
     foldersServed: () => false,
-    recordingsServed: () => false,
     turn: async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator: { kind: 'console', userId: 'user-1' } }),
     begin: async (req) => {
       begins.push(req)
@@ -134,7 +131,6 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     },
     network: () => 'public',
     maxFileBytes: () => 50 * 1024 * 1024,
-    maxRecordingBytes: () => 500 * 1024 * 1024,
     normalizePath: async (_ctx, path) => path,
     source: async () => ({ ok: true, tree }),
     recordCard: async (_ctx, text) => {
@@ -475,291 +471,7 @@ describe('publishArtifact', () => {
   })
 })
 
-describe('publishArtifact of a meeting’s notes with its recording (meeting-notetaker.md §6)', () => {
-  // Bytes that also hold `![`, which only the agent's own files are checked for.
-  const AUDIO = Buffer.from('\x1aE\xdf\xa3 opus ![not markdown]', 'latin1')
-  const recording = { path: 'recording.webm', mediaType: 'audio/webm', bytes: AUDIO }
-
-  it('adds the recording as a `recording` file beside the agent’s notes, and uploads it with the rest', async () => {
-    const asked: string[] = []
-    const h = harness('# Notes\n\nShipped.\n', {
-      recording: async (c) => {
-        asked.push(c.thread)
-        return recording
-      }
-    })
-    const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
-      files: number
-      bytes: number
-      entry: string
-    }
-    expect(asked).toEqual(['notes:run-1'])
-    expect(h.begins).toHaveLength(1)
-    expect(h.begins[0]!.manifest).toEqual({
-      entry: 'notes.md',
-      files: [
-        expect.objectContaining({ path: 'notes.md', mediaType: 'text/markdown' }),
-        { path: 'recording.webm', sha256: sha(AUDIO), bytes: AUDIO.length, mediaType: 'audio/webm', role: 'recording' }
-      ]
-    })
-    expect(h.puts.map((put) => put.url).sort()).toEqual([
-      'https://store.example.test/notes.md',
-      'https://store.example.test/recording.webm'
-    ])
-    expect(h.puts.find((put) => put.url.endsWith('recording.webm'))!.headers).toEqual({
-      'x-amz-checksum-sha256': sha(AUDIO)
-    })
-    expect(h.completes).toHaveLength(1)
-    // What the agent is told counts its own files only.
-    expect([result.entry, result.files]).toEqual(['notes.md', 1])
-  })
-
-  it('publishes the no-transcript line as “could not be attached” when the recording is left out', async () => {
-    const from = 'No transcript: nothing was transcribed. The recording is attached.'
-    const to = 'No transcript: nothing was transcribed. The recording could not be attached.'
-    for (const [doc, rewritten] of [
-      [`${from}\n`, true],
-      [`# Notes\n\n${from}\n`, false]
-    ] as const) {
-      const h = harness(doc)
-      const begin = h.port.begin
-      h.port.begin = async (req) => {
-        if (req.manifest.files.some((f) => f.role === 'recording'))
-          throw new WireError('CONFLICT', 'over quota', false, { reason: 'org-limit' })
-        return await begin(req)
-      }
-      h.port.recording = async () => ({ ...recording, without: { from, to } })
-      await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)
-      const sent = rewritten ? `${to}\n` : doc
-      expect(h.begins.at(-1)!.manifest.files).toEqual([
-        { path: 'notes.md', sha256: sha(sent), bytes: Buffer.byteLength(sent), mediaType: 'text/markdown' }
-      ])
-      expect(h.puts.map((put) => put.body)).toEqual([sent])
-    }
-    // With the recording attached, the line stands as the agent wrote it.
-    const kept = harness(`${from}\n`, { recording: async () => ({ ...recording, without: { from, to } }) })
-    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, kept.deps)
-    expect(kept.puts.find((put) => put.url.endsWith('notes.md'))!.body).toBe(`${from}\n`)
-  })
-
-  it('says nothing of a recording that was attached', async () => {
-    const h = harness('# Notes\n', { recording: async () => recording })
-    const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
-      notice?: string
-    }
-    expect(result.notice).toBeUndefined()
-  })
-
-  it('asks for no recording outside a notes run, and adds none when there is none', async () => {
-    let asked = 0
-    const port = {
-      recording: async () => {
-        asked += 1
-        return recording
-      }
-    }
-    const ordinary = harness('# Report\n', port)
-    await publishArtifact(ctx(), { path: 'report.md', title: 'Report' }, ordinary.deps)
-    expect(asked).toBe(0)
-    expect(ordinary.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['report.md'])
-    for (const answer of [undefined, { ...recording, bytes: Buffer.alloc(0) }]) {
-      const none = harness('# Notes\n', { recording: async () => answer })
-      await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, none.deps)
-      expect(none.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
-      expect(none.puts).toHaveLength(1)
-    }
-    // A port without the feature has no recording member at all.
-    const old = harness('# Notes\n')
-    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, old.deps)
-    expect(old.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
-  })
-
-  it('publishes the notes without the recording when the deployment refuses it for size or format', async () => {
-    for (const reason of ['too-large', 'revision-limit', 'org-limit', 'notes-format']) {
-      const tried: string[][] = []
-      const h = harness('# Notes\n')
-      const begin = h.port.begin
-      h.port.begin = async (req) => {
-        tried.push(req.manifest.files.map((f) => f.path))
-        if (req.manifest.files.some((f) => f.role === 'recording'))
-          throw new WireError('CONFLICT', 'too big', false, { reason })
-        return await begin(req)
-      }
-      h.port.recording = async () => recording
-      const result = (await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)) as {
-        notice?: string
-      }
-      expect(tried).toEqual([['notes.md', 'recording.webm'], ['notes.md']])
-      // The run is told, so notes that promised the recording can be corrected.
-      expect(result.notice).toContain(`${MEETING_RECORDING_NOT_ATTACHED} (${reason})`)
-      expect(h.puts.map((put) => put.url)).toEqual(['https://store.example.test/notes.md'])
-      expect(h.completes).toHaveLength(1)
-    }
-  })
-
-  it('does not retry another refusal, and reports it as before', async () => {
-    let begins = 0
-    const h = harness('# Notes\n', {
-      recording: async () => recording,
-      begin: async () => {
-        begins += 1
-        throw new WireError('CONFLICT', 'boom', false, { reason: 'not-producer' })
-      }
-    })
-    await expect(publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)).rejects.toThrow(
-      /cannot be changed from this conversation/
-    )
-    expect(begins).toBe(1)
-    // A format refusal of the notes themselves still reaches the agent once its retry without the recording meets it too.
-    let formatBegins = 0
-    const format = harness('# Notes\n', {
-      recording: async () => recording,
-      begin: async () => {
-        formatBegins += 1
-        throw new WireError('CONFLICT', 'boom', false, { reason: 'notes-format' })
-      }
-    })
-    await expect(
-      publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, format.deps)
-    ).rejects.toThrow(/notes are exactly one Markdown file/)
-    expect(formatBegins).toBe(2)
-  })
-
-  it('still refuses an image in the agent’s own notes, with the recording beside them', async () => {
-    const h = harness('# Notes\n\n![x](https://outside.example.test/p.png)\n', { recording: async () => recording })
-    await expect(publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, h.deps)).rejects.toThrow(
-      NOTES_IMAGE_REFUSAL
-    )
-    expect(h.begins).toEqual([])
-  })
-
-  it('leaves out a recording that would clash with the agent’s file, and one the port fails to read', async () => {
-    const clash = harness({ 'Recording.webm': 'x', 'notes.md': '# Notes\n' }, { recording: async () => recording })
-    await publishArtifact(ctx('notes:run-1'), { path: 'site', title: 'Notes', entry: 'notes.md' }, clash.deps)
-    expect(clash.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['Recording.webm', 'notes.md'])
-    const failing = harness('# Notes\n', {
-      recording: async () => {
-        throw new Error('disk gone')
-      }
-    })
-    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, failing.deps)
-    expect(failing.begins[0]!.manifest.files.map((f) => f.path)).toEqual(['notes.md'])
-  })
-})
-
-describe('publishArtifact with an agent’s recordings (google-meeting-service.md §7.3)', () => {
-  const NOTES = '# Planning\n\n[Part 1](audio-1.ogg) · [Part 2](audio-2.ogg)\n'
-  const meeting = { 'notes.md': NOTES, 'audio-1.ogg': 'OggS part one', 'audio-2.ogg': 'OggS part two' }
-  const args = {
-    path: 'files:outputs/meeting',
-    title: 'Planning',
-    entry: 'notes.md',
-    recordings: ['audio-1.ogg', 'audio-2.ogg']
-  }
-  const served = (overrides: Partial<ArtifactPort> = {}) =>
-    harness(meeting, { recordingsServed: () => true, ...overrides })
-
-  it('offers `recordings` only toward a CP that takes them, and never in a notes run', () => {
-    const publish = (tools: { name: string }[]) => JSON.stringify(tools.find((t) => t.name === 'publishArtifact'))
-    expect(publish(artifactToolsFor(true, { thread: 'T1' }, true, true, true, false))).not.toContain('recordings')
-    const offered = artifactToolsFor(true, { thread: 'T1' }, true, true, true, false, true)
-    expect(publish(offered)).toContain('"recordings"')
-    expect(publish(offered)).toMatch(/download it from getRecording into your session files/)
-    expect(publish(offered)).toMatch(/Never embed the audio in the document; only meeting recordings belong there/)
-    expect(publish(artifactToolsFor(true, { thread: 'T1' }, true, true, true, true, true))).toContain('"folderId"')
-    expect(publish(artifactToolsFor(true, { thread: 'notes:run-1' }, true, true, true, false, true))).not.toContain(
-      'recordings'
-    )
-    expect(publishArtifactTool(false, false)).toBe(PUBLISH_ARTIFACT_TOOL)
-  })
-
-  it('publishes the marked audio as `recording` files beside the document and uploads every file', async () => {
-    const h = served()
-    const result = (await publishArtifact(ctx(), args, h.deps)) as { files: number; entry: string }
-    expect(h.begins[0]!.manifest).toEqual({
-      entry: 'notes.md',
-      files: [
-        { path: 'audio-1.ogg', sha256: sha('OggS part one'), bytes: 13, mediaType: 'audio/ogg', role: 'recording' },
-        { path: 'audio-2.ogg', sha256: sha('OggS part two'), bytes: 13, mediaType: 'audio/ogg', role: 'recording' },
-        expect.objectContaining({ path: 'notes.md', mediaType: 'text/markdown' })
-      ]
-    })
-    expect(h.puts.map((put) => put.body).sort()).toEqual(['OggS part one', 'OggS part two', NOTES].sort())
-    expect(h.completes).toHaveLength(1)
-    expect([result.entry, result.files]).toEqual(['notes.md', 3])
-  })
-
-  it('refuses recordings toward a CP that does not take them, and in a notes run, before anything uploads', async () => {
-    const off = harness(meeting)
-    await expect(publishArtifact(ctx(), args, off.deps)).rejects.toThrow(
-      /recordings cannot be published into an artifact here; leave out `recordings`/
-    )
-    const notes = served()
-    await expect(publishArtifact(ctx('notes:run-1'), args, notes.deps)).rejects.toThrow(
-      /notes carry the meeting's recording themselves; leave out `recordings`/
-    )
-    expect([...off.begins, ...notes.begins, ...off.puts, ...notes.puts]).toEqual([])
-  })
-
-  it('refuses a marked file that is not audio, or a single-file publish, with how to publish a recording', async () => {
-    const h = served()
-    await expect(publishArtifact(ctx(), { ...args, recordings: ['notes.md'] }, h.deps)).rejects.toThrow(
-      /the entry "notes.md" is the document, not a recording.*Download a meeting's audio from getRecording/
-    )
-    await expect(
-      publishArtifact(
-        ctx(),
-        { path: 'files:outputs/a.ogg', title: 'A', recordings: ['a.ogg'] },
-        harness('x', { recordingsServed: () => true }).deps
-      )
-    ).rejects.toThrow(/go in a directory beside the document that links to them/)
-    expect(h.begins).toEqual([])
-  })
-
-  it('validates the argument as a non-empty list of paths', async () => {
-    const h = served()
-    for (const recordings of [[], 'audio-1.ogg', [''], [3]])
-      await expect(publishArtifact(ctx(), { ...args, recordings }, h.deps)).rejects.toThrow(/argument recordings/)
-    expect(h.begins).toEqual([])
-  })
-
-  it('reports the control plane’s refusal of the recordings clearly, without retrying', async () => {
-    const h = served({
-      begin: async (req) => {
-        h.begins.push(req)
-        throw new WireError(
-          'BAD_PAYLOAD',
-          'recordings ride an artifact only while the organization has Google Meeting on',
-          false,
-          {
-            reason: 'notes-format'
-          }
-        )
-      }
-    })
-    await expect(publishArtifact(ctx(), args, h.deps)).rejects.toThrow(
-      'publishArtifact: the recordings were refused (recordings ride an artifact only while the organization has ' +
-        'Google Meeting on); nothing was published. To publish the document anyway, leave out `recordings` and ' +
-        'move the audio out of the directory.'
-    )
-    expect(h.begins).toHaveLength(1)
-    expect(h.puts).toEqual([])
-  })
-
-  it('explains recordings in the tool guide only where they are offered', async () => {
-    const tools = artifactToolsFor(true, { thread: 'T1' }, true, true, true, false, true)
-    const guide = (await getToolGuide({ ...ctx(), tools }, { tool: 'publishArtifact' }, {})) as {
-      rules: string[]
-      examples: Array<{ arguments: Record<string, unknown> }>
-    }
-    expect(guide.rules.some((rule) => rule.includes('name it in `recordings`'))).toBe(true)
-    expect(guide.examples.some((example) => 'recordings' in example.arguments)).toBe(true)
-    const plain = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
-    expect(plain.rules.some((rule) => rule.includes('`recordings`'))).toBe(false)
-  })
-})
-
-describe('fetching and publishing again keeps an artifact’s recordings (google-meeting-service.md §7.3)', () => {
+describe('an artifact that holds a recording an earlier release filed', () => {
   const NOTES = '# Planning\n\n[Part 1](audio-1.ogg)\n'
   const AUDIO = 'OggS part one'
   const baseManifest = {
@@ -785,86 +497,38 @@ describe('fetching and publishing again keeps an artifact’s recordings (google
   }
   const update = { path: 'files:outputs/planning', entry: 'notes.md', artifactId: ARTIFACT, baseRevision: 2 }
 
-  function roundTrip(recordingsServed: boolean, tree: FakeNode = { 'notes.md': NOTES, 'audio-1.ogg': AUDIO }) {
+  function roundTrip() {
     const written = new Map<string, string>()
-    const asked: (number | undefined)[] = []
-    const h = harness(tree, {
-      recordingsServed: () => recordingsServed,
-      fetch: async (req) => {
-        asked.push(req.revision)
-        return revision
-      },
-      download: async (url) => Buffer.from(url.endsWith('notes.md') ? NOTES : AUDIO),
-      writeOutputs: async (_ctx, dirName, fill) => {
-        await fill(async (path, bytes) => void written.set(path, bytes.toString()))
-        return { ok: true, path: `/session/files/outputs/${dirName}`, name: `files:outputs/${dirName}` }
+    const h = harness(
+      { 'notes.md': NOTES },
+      {
+        fetch: async () => revision,
+        download: async (url) => Buffer.from(url.endsWith('notes.md') ? NOTES : AUDIO),
+        writeOutputs: async (_ctx, dirName, fill) => {
+          await fill(async (path, bytes) => void written.set(path, bytes.toString()))
+          return { ok: true, path: `/session/files/outputs/${dirName}`, name: `files:outputs/${dirName}` }
+        }
       }
-    })
-    return { ...h, written, asked }
+    )
+    return { ...h, written }
   }
 
-  it('downloads the recordings beside the document, and an update of that copy keeps them as recordings', async () => {
-    const h = roundTrip(true)
-    const got = (await fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)) as {
-      files: number
-      recordings: string[]
-      notice: string
-    }
-    expect([...h.written.keys()].sort()).toEqual(['audio-1.ogg', 'notes.md'])
-    expect(got).toMatchObject({ files: 2, recordings: ['audio-1.ogg'] })
-    expect(got.notice).toMatch(/"audio-1.ogg" came along.*keeps them as recordings; .*never embed them/)
-
-    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
-    // The base revision is read for its recordings; no `recordings` argument is needed.
-    expect(h.asked).toEqual([undefined, 2])
-    expect(h.begins[0]!.manifest.files).toEqual([
-      { path: 'audio-1.ogg', sha256: sha(AUDIO), bytes: AUDIO.length, mediaType: 'audio/ogg', role: 'recording' },
-      expect.objectContaining({ path: 'notes.md', mediaType: 'text/markdown' })
-    ])
-    expect(h.begins[0]!.manifest.files[1]).not.toHaveProperty('role')
-    expect(result.notice).toBeUndefined()
-  })
-
-  it('says so when an update leaves its base revision’s recordings out', async () => {
-    const h = roundTrip(true, { 'notes.md': NOTES })
-    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
-    expect(result.notice).toMatch(
-      /does not have the meeting recordings "audio-1.ogg" of the revision it builds on; they stay only in older revisions, which expire\. If they should stay, put them back .*naming them in `recordings`/
-    )
-  })
-
-  it('toward a CP without artifact-recordings-v1, downloads none, marks none, and says the copy will not have them', async () => {
-    const h = roundTrip(false, { 'notes.md': NOTES })
-    const got = (await fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)) as {
-      files: number
-      notice: string
-    }
+  it('downloads the document alone and says the copy will not have the recording', async () => {
+    const h = roundTrip()
+    const got = (await fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)) as { files: number; notice: string }
     expect([...h.written.keys()]).toEqual(['notes.md'])
-    expect(got).not.toHaveProperty('recordings')
     expect(got.files).toBe(1)
     expect(got.notice).toMatch(/"audio-1.ogg" were not downloaded: .*will not have them\. Tell the person/)
 
-    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
-    expect(h.begins[0]!.manifest.files.some((file) => file.role === 'recording')).toBe(false)
-    expect(result.notice).toMatch(/Recordings cannot be published again here, so tell the person/)
+    await publishArtifact(ctx(), update, h.deps)
+    expect(h.begins[0]!.manifest.files.map((file) => file.path)).toEqual(['notes.md'])
   })
 
-  it('keeps a notes run on its own files, whatever the CP serves', async () => {
-    const h = roundTrip(true)
+  it('says nothing of it to a notes run', async () => {
+    const h = roundTrip()
     const got = (await fetchArtifact(ctx('notes:run-1'), { artifactId: ARTIFACT }, h.deps)) as object
     expect([...h.written.keys()]).toEqual(['notes.md'])
     expect(got).not.toHaveProperty('notice')
-    expect(got).not.toHaveProperty('recordings')
-  })
-
-  it('publishes an update as before when the base revision cannot be read', async () => {
-    const h = roundTrip(true)
-    h.port.fetch = async () => {
-      throw new WireError('NOT_FOUND', 'gone', false, { reason: 'not-found' })
-    }
-    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice?: string }
-    expect(h.begins[0]!.manifest.files.some((file) => file.role === 'recording')).toBe(false)
-    expect(result.notice).toBeUndefined()
   })
 })
 
@@ -1559,8 +1223,8 @@ describe('shareArtifact', () => {
     expect(described('wecom')?.description).toMatch(/say plainly that it cannot be done from WeCom\./)
     expect(described('wecom')?.description).not.toMatch(/tell them to choose it/)
     expect(described('telegram')).toBe(SHARE_ARTIFACT_ACCESS_TOOL)
-    expect(JSON.stringify(artifactGuide(true, false, false, 'wecom'))).toMatch(/nor can the person from WeCom/)
-    expect(JSON.stringify(artifactGuide(true, false, false, 'telegram'))).toMatch(/in its Share dialog in the console/)
+    expect(JSON.stringify(artifactGuide(true, false, 'wecom'))).toMatch(/nor can the person from WeCom/)
+    expect(JSON.stringify(artifactGuide(true, false, 'telegram'))).toMatch(/in its Share dialog in the console/)
   })
 
   it('toward a CP without artifact-links-v2, sends no kind and answers as before', async () => {

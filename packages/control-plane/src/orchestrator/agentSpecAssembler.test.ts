@@ -142,36 +142,16 @@ describe('AgentSpecAssembler', () => {
     expect(spec).toMatchObject({ agentId: AGENT.id, secrets: { API_KEY: 'sk-1' } })
   })
 
-  it('ships meetings only with the switch on, the setting on and a location, else null (meeting-notetaker.md §8.1)', async () => {
-    const meetings = { enabled: true, location: { kind: 'daemon' as const }, notes: true }
-    const withMeetings = { ...AGENT, meetings }
-    const off = new AgentSpecAssembler(storeWith({}))
-    expect((await off.assemble(AGENT)).meetings).toBeNull()
-    expect((await off.assemble(withMeetings)).meetings).toBeNull()
-    const on = (agent: AgentRecord) =>
-      new AgentSpecAssembler(
-        storeWith({}),
-        {},
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true
-      ).assemble(agent)
-    expect((await on(AGENT)).meetings).toBeNull()
-    expect((await on({ ...withMeetings, meetings: { ...meetings, location: null } })).meetings).toBeNull()
-    const spec = await on(withMeetings)
+  it('ships meetings only while the agent has the integration, else null (google-meeting-service.md §8.1)', async () => {
+    const on = (has: boolean) => {
+      const args: ConstructorParameters<typeof AgentSpecAssembler> = [storeWith({})]
+      // The integration read is the constructor's last parameter.
+      args[17] = { has: async () => has }
+      return new AgentSpecAssembler(...args).assemble(AGENT)
+    }
+    expect((await new AgentSpecAssembler(storeWith({})).assemble(AGENT)).meetings).toBeNull()
+    expect((await on(false)).meetings).toBeNull()
+    const spec = await on(true)
     expect(spec.meetings).toEqual({ location: { kind: 'daemon' }, displayName: 'Deploy Bot', notes: true })
     expect(AgentSpec.parse(spec).meetings).toEqual(spec.meetings)
   })

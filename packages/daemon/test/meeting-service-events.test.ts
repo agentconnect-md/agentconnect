@@ -129,12 +129,6 @@ describe('answering session/meeting-event', () => {
     expect([h.done, await store!.meetingService.ticket(TICKET)]).toEqual([[], undefined])
   })
 
-  it('does nothing for a mentioned event', async () => {
-    const { h, events } = await harness()
-    expect(await events.handle(event(1, 'mentioned'))).toMatchObject({ ok: true })
-    expect(h.done).toEqual([])
-  })
-
   it('tells the conversation that asked of a failure only when the bot never got in', async () => {
     const { h, events } = await harness()
     await events.handle(event(1, 'failed'))

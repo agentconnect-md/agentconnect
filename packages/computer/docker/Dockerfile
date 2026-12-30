@@ -13,14 +13,12 @@ COPY patches/ patches/
 COPY scripts/ scripts/
 COPY packages/protocol/package.json packages/protocol/
 COPY packages/connection/package.json packages/connection/
-COPY packages/meeting/package.json packages/meeting/
 COPY packages/computer/package.json packages/computer/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm install --frozen-lockfile --ignore-scripts --filter "@agentconnect.md/computer..."
 COPY tsconfig.base.json ./
 COPY packages/protocol/ packages/protocol/
 COPY packages/connection/ packages/connection/
-COPY packages/meeting/ packages/meeting/
 COPY packages/computer/ packages/computer/
 RUN pnpm --filter @agentconnect.md/computer bundle
 # The pinned Chrome DevTools MCP of the browser tier (§5.8), from the workspace lockfile: one package that bundles its dependencies.
@@ -39,7 +37,6 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 # Nothing here renders with OpenGL (Chrome and LibreOffice draw in software), so Mesa's LLVM backend and the CJK serif faces stay out.
 COPY packages/computer/docker/dpkg-excludes /etc/dpkg/dpkg.cfg.d/agentconnect-computer
 # sudo grants nothing until seed-system.sh writes a rule; apt reads https, a managed pod's only web port; Chrome lives in /usr for a system volume (§3.8).
-# PulseAudio and opusenc record a meeting's audio; the daemon runs its own server, so the desktop session starts or spawns none (meeting-notetaker.md §4.3).
 RUN apt-get update && apt-get install -y --no-install-recommends \
   xvfb x11-xserver-utils x11-utils xauth dbus-x11 at-spi2-core wmctrl \
   xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal \
@@ -49,9 +46,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   python3 python3-pip python3-venv golang-go rustc cargo build-essential pkg-config \
   git gh openssh-client curl jq poppler-utils zip unzip \
   ca-certificates tini wget xz-utils procps sudo \
-  pulseaudio pulseaudio-utils opus-tools \
-  && rm -f /etc/xdg/autostart/pulseaudio.desktop \
-  && mkdir -p /etc/pulse/client.conf.d && printf 'autospawn = no\n' > /etc/pulse/client.conf.d/00-agentconnect.conf \
   && sed -i 's|http://deb.debian.org|https://deb.debian.org|' /etc/apt/sources.list.d/debian.sources \
   && wget -q -O /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub \
   && printf 'Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /usr/share/keyrings/google-chrome.asc\n' \

@@ -43,26 +43,6 @@ export interface BuiltArtifactManifest {
   skipped: string[]
 }
 
-// The audio types a meeting's recording may carry; the control plane takes any `audio/` type (google-meeting-service.md §7.3).
-const AUDIO_MEDIA_TYPES: Record<string, string> = {
-  ogg: 'audio/ogg',
-  oga: 'audio/ogg',
-  opus: 'audio/ogg',
-  webm: 'audio/webm',
-  weba: 'audio/webm',
-  mp3: 'audio/mpeg',
-  m4a: 'audio/mp4',
-  aac: 'audio/aac',
-  wav: 'audio/wav',
-  flac: 'audio/flac'
-}
-
-/** A recording's audio media type by extension; undefined when it is not an audio file. */
-export function artifactAudioType(path: string): string | undefined {
-  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(path)?.[1]?.toLowerCase()
-  return ext ? AUDIO_MEDIA_TYPES[ext] : undefined
-}
-
 const isGitDir = (name: string): boolean => name.toLowerCase() === '.git'
 const join = (dir: string, name: string): string => (dir === '' ? name : `${dir}/${name}`)
 const sha256Hex = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -112,12 +92,6 @@ export async function buildArtifactManifest(
     label: string
     entry?: string
     maxFileBytes: number
-    /** Paths in the directory the agent marked as a meeting's recordings, outside the revision's byte limit (google-meeting-service.md §7.3). */
-    recordings?: readonly string[]
-    /** Paths that were recordings in the revision an update builds on; each still here as audio beside a document stays one. */
-    keptRecordings?: readonly string[]
-    /** The largest recording one transfer carries: the transfer cap, not the revision limit. */
-    maxRecordingBytes?: number
   }
 ): Promise<BuiltArtifactManifest> {
   const { label } = opts
@@ -154,39 +128,18 @@ export async function buildArtifactManifest(
   }
 
   const entry = pickEntry(entries, opts.entry, kind === 'dir', label)
-  const recordings = recordingTypes(entries, entry, opts.recordings, kind === 'dir', label)
-  if (kind === 'dir' && isLinkingDocument(entry))
-    for (const path of opts.keptRecordings ?? []) {
-      const audio = artifactAudioType(path)
-      if (audio && path !== entry && entries.some((e) => e.path === path) && !recordings.has(path))
-        recordings.set(path, audio)
-    }
-  const maxRecordingBytes = opts.maxRecordingBytes ?? opts.maxFileBytes
 
   const files: ArtifactSourceFile[] = []
-  // Recordings stand outside this sum as the control plane leaves them out; artifactRevisionLimitProblem checks the rest.
   let total = 0
   for (const { rel, path } of entries) {
-    const audio = recordings.get(path)
-    const budget = audio ? maxRecordingBytes : Math.min(opts.maxFileBytes, ARTIFACT_MAX_BYTES - total)
+    const budget = Math.min(opts.maxFileBytes, ARTIFACT_MAX_BYTES - total)
     const read = await tree.read(rel, Math.max(budget, 0))
     if (!read) throw new ArtifactToolError(`publishArtifact: "${path}" could not be read as a regular file.`)
-    if ('tooLarge' in read)
-      throw audio
-        ? new ArtifactToolError(
-            `publishArtifact: the recording "${path}" is ${read.tooLarge} bytes, over this deployment's ${maxRecordingBytes}-byte limit per file. Nothing was uploaded.`
-          )
-        : tooLarge(path, read.tooLarge, total, opts.maxFileBytes)
+    if ('tooLarge' in read) throw tooLarge(path, read.tooLarge, total, opts.maxFileBytes)
     const bytes = read.bytes.byteLength
     if (bytes === 0) throw new ArtifactToolError(`publishArtifact: "${path}" is empty — remove it or give it content.`)
-    if (!audio) total += bytes
-    files.push({
-      rel,
-      path,
-      sha256: sha256Hex(read.bytes),
-      bytes,
-      ...(audio ? { mediaType: audio, role: 'recording' as const } : { mediaType: artifactMediaType(path) })
-    })
+    total += bytes
+    files.push({ rel, path, sha256: sha256Hex(read.bytes), bytes, mediaType: artifactMediaType(path) })
   }
 
   const manifest = { entry, files: files.map(({ rel: _rel, ...file }) => file) }
@@ -213,48 +166,6 @@ function pickEntry(entries: { path: string }[], given: string | undefined, isDir
   throw new ArtifactToolError(
     `publishArtifact: the entry "${given}" is not one of the files in "${label}"; give its path relative to that directory.`
   )
-}
-
-/** What the agent says to link a recording from its document. */
-export const RECORDING_HINT =
-  "Download a meeting's audio from getRecording into your session files first, put it in the directory you publish, and link to it from the Markdown or HTML entry by its path; never embed the audio. Only meeting recordings belong in `recordings`."
-
-/** Whether an entry is a document that may link to recordings: Markdown or HTML. */
-function isLinkingDocument(entry: string): boolean {
-  const type = artifactMediaType(entry)
-  return type === 'text/markdown' || type === 'text/html'
-}
-
-/** Each marked recording's audio type, checked before any read: audio files of a directory beside a Markdown or HTML entry. */
-function recordingTypes(
-  entries: { path: string }[],
-  entry: string,
-  marked: readonly string[] | undefined,
-  isDir: boolean,
-  label: string
-): Map<string, string> {
-  const types = new Map<string, string>()
-  if (!marked?.length) return types
-  const refuse = (why: string) =>
-    new ArtifactToolError(`publishArtifact: ${why}; nothing was uploaded. ${RECORDING_HINT}`)
-  if (!isDir) throw refuse('`recordings` go in a directory beside the document that links to them, not a single file')
-  if (!isLinkingDocument(entry))
-    throw refuse(`recordings ride beside a Markdown or HTML entry, and "${entry}" is neither`)
-  for (const given of marked) {
-    const path = given.replace(/^\.\//, '')
-    if (!entries.some((e) => e.path === path))
-      throw refuse(
-        `the recording "${given}" is not one of the files in "${label}"; give its path relative to that directory`
-      )
-    if (path === entry) throw refuse(`the entry "${entry}" is the document, not a recording`)
-    const audio = artifactAudioType(path)
-    if (!audio)
-      throw refuse(
-        `the recording "${given}" is not an audio file (.ogg, .opus, .webm, .mp3, .m4a, .aac, .wav or .flac)`
-      )
-    types.set(path, audio)
-  }
-  return types
 }
 
 function tooLarge(path: string, size: number, total: number, maxFileBytes: number): ArtifactToolError {
@@ -293,8 +204,7 @@ export function artifactIdempotencyKey(parts: {
         parts.artifactId ?? null,
         parts.title ?? null,
         parts.manifest.entry,
-        // A role joins the key only where a file has one, so keys of plain publishes stay as they were.
-        files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType, ...(f.role ? [f.role] : [])]),
+        files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType]),
         ...(parts.base !== undefined ? [parts.base] : []),
         ...(parts.folderId !== undefined ? [{ folderId: parts.folderId }] : []),
         ...(parts.meetingId !== undefined ? [{ meetingId: parts.meetingId }] : [])

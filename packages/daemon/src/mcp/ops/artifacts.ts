@@ -2,12 +2,10 @@
 import { createHash } from 'node:crypto'
 import { WireError } from '@agentconnect.md/connection'
 import {
-  ARTIFACT_MAX_FILES,
   ARTIFACT_PATH_MAX_BYTES,
   ARTIFACT_TITLE_MAX,
   ArtifactManifest,
   artifactPathProblem,
-  artifactRevisionLimitProblem,
   ArtifactCannotChange,
   ArtifactNeedsApproval,
   type ArtifactGeneralAccess,
@@ -30,7 +28,6 @@ import {
   type ArtifactInitiator,
   type ArtifactListOk,
   type ArtifactListReq,
-  type ArtifactManifestFile,
   type ArtifactPublishBeginOk,
   type ArtifactPublishBeginReq,
   type ArtifactPublishCompleteOk,
@@ -115,8 +112,6 @@ export interface ArtifactPort {
   sharingServed(): boolean
   /** Whether it takes a publish's `folderId` and answers `artifact/folder/create|list` (artifacts.md §15). */
   foldersServed(): boolean
-  /** Whether it takes `recording` files beside an artifact's document (`artifact-recordings-v1`, google-meeting-service.md §7.3). */
-  recordingsServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
   /** Trusted platform visibility and memory audience evidence, never a model-supplied tool argument. */
   organizationConversation?(ctx: SessionContext): Promise<boolean>
@@ -138,10 +133,6 @@ export interface ArtifactPort {
   network(): TransferNetwork
   /** The largest file one transfer carries here, clamped to the revision limit. */
   maxFileBytes(): number
-  /** The largest recording one transfer carries: the transfer cap, which the revision limit does not clamp. */
-  maxRecordingBytes(): number
-  /** The recording a meeting's notes run publishes beside its file (meeting-notetaker.md §6); undefined for any other publish. */
-  recording?(ctx: SessionContext): Promise<ArtifactRecording | undefined>
   /** The `files:` name of a session-file path, so results never carry a host path. */
   normalizePath(ctx: SessionContext, path: string): Promise<string>
   /** `shareFile`'s resolver and fence, as a tree to walk. */
@@ -158,15 +149,6 @@ export interface ArtifactPort {
   download(url: string, maxBytes: number): Promise<Buffer>
   /** Cards this process already wrote, so a replayed publish leaves one card per revision. */
   cards: Set<string>
-}
-
-/** A file the daemon adds to a publish itself, never one the agent handles. */
-export interface ArtifactRecording {
-  path: string
-  mediaType: string
-  bytes: Buffer
-  /** A one-file document reading exactly `from` is published as `to` when the recording is left out, so it never promises it. */
-  without?: { from: string; to: string }
 }
 
 export interface ArtifactToolDeps {
@@ -205,18 +187,7 @@ export const PUBLISH_ARTIFACT_ARGS = z.object({
     .positive('argument baseRevision must be 1 or more')
     .optional(),
   replace: z.boolean('argument replace must be true or false').optional(),
-  folderId: FOLDER_ID('folderId').optional(),
-  recordings: z
-    .array(
-      z
-        .string('argument recordings must list file paths')
-        .min(1, 'argument recordings must not hold an empty path')
-        .max(ARTIFACT_PATH_MAX_BYTES),
-      'argument recordings must be a list of file paths'
-    )
-    .min(1, 'argument recordings must name at least one file; leave it out otherwise')
-    .max(ARTIFACT_MAX_FILES, `argument recordings may name at most ${ARTIFACT_MAX_FILES} files`)
-    .optional()
+  folderId: FOLDER_ID('folderId').optional()
 })
 
 export const FETCH_ARTIFACT_ARGS = z.object({
@@ -355,36 +326,6 @@ export const PUBLISH_ARTIFACT_FOLDER_TOOL: ToolDescriptor = {
     },
     ['path']
   )
-}
-
-/** `recordings` toward a CP with `artifact-recordings-v1`: a meeting's audio beside the document, outside the 200 MB limit. */
-const RECORDINGS_PROPERTY = {
-  type: 'array',
-  minItems: 1,
-  maxItems: ARTIFACT_MAX_FILES,
-  items: { type: 'string', minLength: 1 },
-  description:
-    'For a directory with a Markdown or HTML `entry`: the paths, relative to it, of meeting audio files ' +
-    '(downloaded from getRecording) that the entry links to. They stand outside the 200 MB limit.'
-} as const
-
-/** publishArtifact as a session is offered it: `folderId` toward `artifact-folders-v1`, `recordings` toward `artifact-recordings-v1`. */
-export function publishArtifactTool(folders: boolean, recordings: boolean): ToolDescriptor {
-  const tool = folders ? PUBLISH_ARTIFACT_FOLDER_TOOL : PUBLISH_ARTIFACT_TOOL
-  if (!recordings) return tool
-  return {
-    ...tool,
-    description:
-      tool.description +
-      " To keep a meeting's audio, download it from getRecording into your session files, put it in the directory " +
-      'beside a Markdown or HTML `entry` that links to it by its path, and name it in `recordings`: it stands outside ' +
-      'the 200 MB limit. Never embed the audio in the document; only meeting recordings belong there. An update ' +
-      'keeps the recordings of the revision it builds on that are still in the directory, so a fetched copy ' +
-      'published again keeps them without `recordings`.',
-    inputSchema: obj({ ...(tool.inputSchema as ObjectToolSchema).properties, recordings: RECORDINGS_PROPERTY }, [
-      'path'
-    ])
-  }
 }
 
 export const LIST_ARTIFACT_FOLDERS_ARGS = z.object({
@@ -620,11 +561,10 @@ export function artifactToolsFor(
   sharesServed = false,
   deleteServed = false,
   sharingServed = false,
-  foldersServed = false,
-  recordingsServed = false
+  foldersServed = false
 ): ToolDescriptor[] {
   if (!served || narrowed(at.thread)) return []
-  const publish = publishArtifactTool(foldersServed, recordingsServed && !isNotesCoordinate(at.thread))
+  const publish = foldersServed ? PUBLISH_ARTIFACT_FOLDER_TOOL : PUBLISH_ARTIFACT_TOOL
   return [
     ...ARTIFACT_TOOLS.map((tool) => (tool === PUBLISH_ARTIFACT_TOOL ? publish : tool)),
     ...(sharesServed ? (sharingServed ? sharingToolsOn(at.platform) : ARTIFACT_SHARE_TOOLS) : []),
@@ -1006,16 +946,14 @@ async function uploadAll(
   tree: ArtifactSourceTree,
   files: ArtifactSourceFile[],
   uploads: { path: string; url: string; headers: Record<string, string> }[],
-  port: ArtifactPort,
-  rewritten: ReadonlyMap<string, Buffer> = new Map()
+  port: ArtifactPort
 ): Promise<void> {
   const byPath = new Map(uploads.map((upload) => [upload.path, upload]))
   await eachLimited(files, PUT_CONCURRENCY, async (file) => {
     const upload = byPath.get(file.path)
     if (!upload)
       throw new Error(`publishArtifact: the control plane signed no upload for "${file.path}" — publish again.`)
-    const own = rewritten.get(file.path)
-    const read = own ? { bytes: own } : await tree.read(file.rel, file.bytes)
+    const read = await tree.read(file.rel, file.bytes)
     if (!read || !('bytes' in read) || sha256Hex(read.bytes) !== file.sha256)
       throw new ArtifactToolError(
         `publishArtifact: "${file.path}" changed while it was being published — publish again once it is final.`
@@ -1042,96 +980,6 @@ async function putFile(
       )
     }
   }
-}
-
-/** The notice a notes run gets when its publish went out without the meeting's recording. */
-export const MEETING_RECORDING_NOT_ATTACHED =
-  "The meeting's recording could not be attached, so these notes were published without it"
-
-/** The agent's one-file document rewritten as `without` says, for a publish that leaves the recording out; undefined when it does not read exactly `from`. */
-async function rewrittenWithout(
-  tree: ArtifactSourceTree,
-  built: { manifest: ArtifactManifest; files: ArtifactSourceFile[] },
-  without: { from: string; to: string } | undefined,
-  maxBytes: number
-): Promise<{ manifest: ArtifactManifest; files: ArtifactSourceFile[]; bytes: Buffer } | undefined> {
-  const [file, ...more] = built.files
-  if (!without || !file || more.length) return undefined
-  const read = await tree.read(file.rel, maxBytes)
-  if (!read || !('bytes' in read) || sha256Hex(read.bytes) !== file.sha256) return undefined
-  if (read.bytes.toString('utf8').trim() !== without.from) return undefined
-  const bytes = Buffer.from(`${without.to}\n`)
-  const changed = { ...file, sha256: sha256Hex(bytes), bytes: bytes.length }
-  const { rel: _rel, ...listed } = changed
-  return { manifest: { entry: built.manifest.entry, files: [listed] }, files: [changed], bytes }
-}
-
-/** Refusals of a publish carrying a recording that the same publish without it may pass: its size, or a CP that takes no recording here. */
-const RECORDING_REFUSALS = new Set(['too-large', 'revision-limit', 'org-limit', 'notes-format'])
-
-/** The agent's manifest with the meeting's recording added as a `recording` file; undefined when there is none or it does not fit. */
-async function withRecording(
-  ctx: SessionContext,
-  port: ArtifactPort,
-  manifest: ArtifactManifest
-): Promise<
-  | { manifest: ArtifactManifest; file: ArtifactManifestFile; bytes: Buffer; without?: ArtifactRecording['without'] }
-  | undefined
-> {
-  const found = await port.recording?.(ctx).catch(() => undefined)
-  if (!found || found.bytes.length === 0) return undefined
-  const file = {
-    path: found.path,
-    sha256: sha256Hex(found.bytes),
-    bytes: found.bytes.length,
-    mediaType: found.mediaType,
-    role: 'recording' as const
-  }
-  const checked = ArtifactManifest.safeParse({ entry: manifest.entry, files: [...manifest.files, file] })
-  if (!checked.success || artifactRevisionLimitProblem(checked.data)) return undefined
-  return { manifest: checked.data, file, bytes: found.bytes, ...(found.without ? { without: found.without } : {}) }
-}
-
-/** A refusal of the agent's own recordings: the control plane's reason, then how to publish them. */
-const RECORDING_REFUSALS_TEXT: Record<string, Refusal> = {
-  'notes-format': (name, err) =>
-    `${name}: the recordings were refused (${err.message}); nothing was published. To publish the document ` +
-    'anyway, leave out `recordings` and move the audio out of the directory.'
-}
-
-/** The recording paths of the revision an update builds on, the latest without a base; none when it cannot be read. */
-async function recordingsOf(
-  port: ArtifactPort,
-  ctx: SessionContext,
-  turn: ArtifactTurn,
-  artifactId: string,
-  revision: number | undefined
-): Promise<string[]> {
-  try {
-    const got = await port.fetch({
-      agentId: ctx.agentId,
-      sessionId: turn.sessionId,
-      artifactId,
-      ...(revision !== undefined ? { revision } : {}),
-      network: port.network(),
-      ...(turn.initiator ? { initiator: turn.initiator } : {})
-    })
-    return got.manifest.files.filter((file) => file.role === 'recording').map((file) => file.path)
-  } catch {
-    return []
-  }
-}
-
-/** What an update that left out its base revision's recordings tells the agent: they now live only in older revisions. */
-function droppedRecordingsNotice(paths: string[], served: boolean): string {
-  const why = served
-    ? 'If they should stay, put them back beside the entry that links to them and publish again naming them in ' +
-      '`recordings`: this revision no longer marks them, so an update built on it does not keep them by itself.'
-    : 'Recordings cannot be published again here, so tell the person.'
-  return (
-    `This revision does not have the meeting recordings ${quoted(paths)} of the revision it builds on; they stay ` +
-    `only in older revisions, which expire. ${why}`
-  )
 }
 
 /** Mark a card as written, keeping the set bounded; false when this process already wrote it. */
@@ -1225,15 +1073,6 @@ async function publish(
       'publishArtifact: folders are not available on this control plane; leave out `folderId` to publish at the ' +
         'top level. Nothing was published.'
     )
-  if (a.recordings && isNotesCoordinate(ctx.thread))
-    throw new Error(
-      "publishArtifact: notes carry the meeting's recording themselves; leave out `recordings`. Nothing was published."
-    )
-  if (a.recordings && !port.recordingsServed())
-    throw new Error(
-      'publishArtifact: recordings cannot be published into an artifact here; leave out `recordings` and keep the ' +
-        'audio out of the published directory. Nothing was published.'
-    )
   // An older CP checks no base, so an update there publishes as it always did and nothing is sent (artifacts.md §5.6).
   const checked = port.baseServed()
   if (a.artifactId && checked && a.baseRevision === undefined && !replace)
@@ -1249,22 +1088,12 @@ async function publish(
   const label = await port.normalizePath(ctx, a.path).catch(() => a.path)
   const source = await port.source(ctx, a.path)
   if (!source.ok) throw new Error(SOURCE_REFUSALS[source.reason](label))
-  // An update keeps its base revision's recordings, so a fetched copy published again does not lose them (google-meeting-service.md §7.3).
-  const baseRecordings =
-    a.artifactId && !isNotesCoordinate(ctx.thread)
-      ? await recordingsOf(port, ctx, turn, a.artifactId, replace ? undefined : a.baseRevision)
-      : []
-  const kept = port.recordingsServed() ? baseRecordings : []
-
   let built: BuiltArtifactManifest
   try {
     built = await buildArtifactManifest(source.tree, {
       label,
       ...(a.entry !== undefined ? { entry: a.entry } : {}),
-      maxFileBytes: port.maxFileBytes(),
-      ...(a.recordings ? { recordings: a.recordings } : {}),
-      ...(kept.length ? { keptRecordings: kept } : {}),
-      ...(a.recordings || kept.length ? { maxRecordingBytes: port.maxRecordingBytes() } : {})
+      maxFileBytes: port.maxFileBytes()
     })
   } catch (err) {
     if (err instanceof ArtifactToolError) throw err
@@ -1286,11 +1115,6 @@ async function publish(
       if (bytes.includes('![')) throw new Error(NOTES_IMAGE_REFUSAL)
     }
   }
-
-  // A meeting's notes carry its recording beside the agent's file, which the agent never handles (meeting-notetaker.md §6).
-  let recording = isNotesCoordinate(ctx.thread) ? await withRecording(ctx, port, built.manifest) : undefined
-  let recordingRefused: string | undefined
-  const rewritten = new Map<string, Buffer>()
 
   const creating = a.artifactId === undefined
   const organizationConversation = creating && (await port.organizationConversation?.(ctx).catch(() => false))
@@ -1320,42 +1144,14 @@ async function publish(
       network: port.network(),
       ...(turn.initiator ? { initiator: turn.initiator } : {})
     })
-  const begun = await cp(
-    'publishArtifact',
-    async () => {
-      if (!recording) return await beginWith(built.manifest)
-      try {
-        return await beginWith(recording.manifest)
-      } catch (err) {
-        // A refused recording is left out and the notes published without it, so they are never lost with it.
-        if (!(err instanceof WireError) || !RECORDING_REFUSALS.has(String(err.details?.reason))) throw err
-        recordingRefused = String(err.details?.reason)
-        const without = await rewrittenWithout(source.tree, built, recording.without, port.maxFileBytes())
-        recording = undefined
-        if (!without) return await beginWith(built.manifest)
-        // A note that said the recording is attached says instead that it could not be, before anything is published.
-        built = { ...built, manifest: without.manifest, files: without.files }
-        rewritten.set(without.files[0]!.path, without.bytes)
-        return await beginWith(built.manifest)
-      }
-    },
-    built.manifest.files.some((file) => file.role === 'recording') ? RECORDING_REFUSALS_TEXT : {}
-  )
+  const begun = await cp('publishArtifact', () => beginWith(built.manifest))
 
   let published: ArtifactPublished
   if (begun.state === 'ready') {
     const { state: _state, personHasNoAccount: _noAccount, ...ready } = begun
     published = ready
   } else {
-    await uploadAll(source.tree, built.files, begun.uploads, port, rewritten)
-    if (recording) {
-      const upload = begun.uploads.find((u) => u.path === recording!.file.path)
-      if (!upload)
-        throw new Error(
-          `publishArtifact: the control plane signed no upload for "${recording.file.path}" — publish again.`
-        )
-      await putFile(port, upload, recording.file.path, recording.bytes)
-    }
+    await uploadAll(source.tree, built.files, begun.uploads, port)
     published = await cp('publishArtifact', () =>
       port.complete({ agentId: ctx.agentId, artifactId: begun.artifactId, revision: begun.revision })
     )
@@ -1372,11 +1168,6 @@ async function publish(
   if (!forkedFrom && !creating && a.title !== undefined && a.title !== published.title)
     notices.push(`A new revision keeps the artifact’s title "${published.title}"; only people rename it.`)
   if (built.skipped.length) notices.push(`Left out: ${built.skipped.join(', ')}.`)
-  if (recordingRefused) notices.push(`${MEETING_RECORDING_NOT_ATTACHED} (${recordingRefused}).`)
-  const dropped = baseRecordings.filter(
-    (path) => !built.manifest.files.some((file) => file.path === path && file.role === 'recording')
-  )
-  if (dropped.length) notices.push(droppedRecordingsNotice(dropped, port.recordingsServed()))
   if (!forkedFrom && a.baseRevision !== undefined && !checked)
     notices.push(
       'This control plane does not check base revisions yet, so this revision became the latest without checking ' +
@@ -1478,9 +1269,8 @@ export const fetchArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
     })
   )
   const urls = new Map(got.downloads.map((d) => [d.path, d.url]))
-  // Recordings come along where they can be published again; a notes run works on the notes' own files only (meeting-notetaker.md §6).
-  const withRecordings = port.recordingsServed() && !isNotesCoordinate(ctx.thread)
-  const files = got.manifest.files.filter((file) => withRecordings || file.role !== 'recording')
+  // A recording an earlier release filed in a revision cannot be published again, so it is not downloaded.
+  const files = got.manifest.files.filter((file) => file.role !== 'recording')
   const recordings = got.manifest.files.filter((file) => file.role === 'recording').map((file) => file.path)
   for (const file of files) {
     if (artifactPathProblem(file.path) || !urls.has(file.path))
@@ -1520,18 +1310,11 @@ export const fetchArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
     files: files.length,
     untrusted: FETCHED_IS_UNTRUSTED,
     ...(recordings.length && !isNotesCoordinate(ctx.thread)
-      ? withRecordings
-        ? {
-            recordings,
-            notice:
-              `The meeting recordings ${quoted(recordings)} came along. Publishing this directory again with ` +
-              '`baseRevision` keeps them as recordings; link to them from the document, never embed them.'
-          }
-        : {
-            notice:
-              `The meeting recordings ${quoted(recordings)} were not downloaded: they cannot be published again ` +
-              'here, so a new revision published from this copy will not have them. Tell the person before you do.'
-          }
+      ? {
+          notice:
+            `The meeting recordings ${quoted(recordings)} were not downloaded: they cannot be published again, ` +
+            'so a new revision published from this copy will not have them. Tell the person before you do.'
+        }
       : {})
   }
 }

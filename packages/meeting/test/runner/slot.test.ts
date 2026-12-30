@@ -206,20 +206,15 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
         'account_challenged',
         'admit_timeout',
         'browser_lost',
-        'computer_stopped',
-        'computer_unavailable',
-        'daemon_stopped',
         'denied',
         'idp_unreachable',
         'internal',
         'invalid_meeting',
         'network_error',
-        'no_credential',
         'no_guests',
         'refused',
         'sign_in_failed',
         'signed_out',
-        'transcription_failed',
         'unsupported'
       ].sort()
     )

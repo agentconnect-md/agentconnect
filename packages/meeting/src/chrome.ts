@@ -138,8 +138,6 @@ export interface ChromeArgsOptions {
   extraArgs?: readonly string[]
   // On a person's desktop: muted, and never throttled behind other windows.
   desktop?: boolean
-  // Muted: the call is recorded inside the page, never from an audio device.
-  muted?: boolean
   // The Linux display protocol; X11 unless only a Wayland session is there.
   ozone?: 'x11' | 'wayland'
   // DevTools on a dynamic loopback port (the default), or on fds 3 and 4 where several browsers share one loopback.
@@ -185,8 +183,7 @@ export function chromeArgs(options: ChromeArgsOptions): string[] {
     '--password-store=basic',
     '--lang=en-US',
     ...((options.platform ?? process.platform) === 'linux' ? [`--ozone-platform=${options.ozone ?? 'x11'}`] : []),
-    ...(options.desktop || options.muted ? ['--mute-audio'] : []),
-    ...(options.desktop ? DESKTOP_ARGS : []),
+    ...(options.desktop ? ['--mute-audio', ...DESKTOP_ARGS] : []),
     ...callerArgs(options.extraArgs ?? []),
     ...(options.trustedSpki?.length ? [`--ignore-certificate-errors-spki-list=${spkiList(options.trustedSpki)}`] : []),
     `--user-data-dir=${options.profileDir}`,
@@ -220,8 +217,6 @@ export interface LaunchChromeOptions {
   display?: string
   // On the desktop session: the person's own HOME and display, muted, in a profile of its own.
   desktop?: boolean
-  // The call is recorded inside the page: muted, and no null ALSA device, whose clock breaks in-page recording.
-  pageAudio?: boolean
   // Extra environment; a PULSE_SINK or PULSE_SERVER in it sends the call's audio there instead of the null device.
   env?: NodeJS.ProcessEnv
   extraArgs?: readonly string[]
@@ -262,7 +257,7 @@ export async function launchChrome(options: LaunchChromeOptions): Promise<Chrome
     if (homeDir) rmSync(homeDir, { recursive: true, force: true })
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true })
   }
-  if (homeDir && !pulseGiven(options.env) && !options.pageAudio) writeFileSync(join(homeDir, '.asoundrc'), ASOUNDRC)
+  if (homeDir && !pulseGiven(options.env)) writeFileSync(join(homeDir, '.asoundrc'), ASOUNDRC)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...(homeDir ? { HOME: homeDir } : {}),
@@ -278,7 +273,6 @@ export async function launchChrome(options: LaunchChromeOptions): Promise<Chrome
       size: options.size,
       extraArgs: options.extraArgs,
       desktop: options.desktop,
-      muted: options.pageAudio,
       ozone,
       devtools: options.devtools,
       trustedSpki: options.trustedSpki

@@ -48,8 +48,8 @@ export const ComputerChannelTokenClaims = z
     stun: z.array(ComputerStunUrl).max(COMPUTER_STUN_URLS_MAX).optional(),
     // `view` only, behind `computer-desktops-v1`: the one desktop it may watch (§3.9); absent, the main desktop.
     dsk: ComputerDesktopId.optional(),
-    // `mcp` only, behind `computer-meeting-v1`: the one meeting whose tools it reaches (meeting-notetaker.md §4.1).
-    mtg: z.string().uuid().optional()
+    // An older CP's token for one meeting's tools, which are gone: refused, since without the claim it would reach the desktop.
+    mtg: z.never().optional()
   })
   // Unknown claims are stripped, not refused, so a later additive claim does not lock out older desktops.
   .strip()
@@ -59,7 +59,6 @@ export const ComputerChannelTokenClaims = z
   .refine((c) => c.aud !== 'view' || (c.usr !== undefined && c.mode !== undefined), {
     message: 'a view token names its member and mode'
   })
-  .refine((c) => c.aud === 'mcp' || c.mtg === undefined, { message: 'only an mcp token names a meeting' })
   .refine((c) => c.exp > c.iat && c.exp - c.iat <= COMPUTER_CHANNEL_TOKEN_MAX_TTL_MS, {
     message: 'token lifetime out of range'
   })

@@ -1,8 +1,9 @@
 # Meeting Notetaker: an Agent Joins Google Meet
 
-> **Superseded in part (2026-12-17)** by [google-meeting-service.md](google-meeting-service.md),
-> which moves joining, recording and transcription into a standalone meeting service. That
-> document decides wherever the two differ; its §19 lists every outcome. Replaced here:
+> **History.** This design was replaced on 2026-12-17 by
+> [google-meeting-service.md](google-meeting-service.md), which moves joining, recording and
+> transcription into a standalone meeting service, and the code of what is replaced has been
+> removed. That document decides wherever the two differ; its §19 lists every outcome. Replaced:
 >
 > - joining from the agent's daemon or a Computer (D1, D7, §4.1, §4.2), `meeting-join-v1`,
 >   `computer-meeting-v1` and the meeting grant (§9.1);
@@ -20,8 +21,8 @@
 > two leave rules (alone for 2 minutes, silent for 10) with new
 > readers, and the calendar invite (§7), which now calls the service.
 
-**Status:** Approved, being built behind the `meetings` feature switch (§8.1). Product decisions
-approved 2026-12-15 (§1); the open items were settled the same day (§9.1). This is the
+**Status:** History, kept for its findings and for what is still in force (above). Product decisions
+were approved 2026-12-15 (§1); the open items were settled the same day (§9.1). This was the
 concrete design for phase 1 of [voice-meeting-participation.md](voice-meeting-participation.md)
 (§6.2 there: Google Meet, listen only), rewritten after two rounds of joining real meetings
 (§2). Where the two differ, this document decides phase 1 (D7 to D9).

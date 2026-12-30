@@ -165,7 +165,7 @@ const CoreConfigShape = {
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
-  // The meeting notetaker (meeting-notetaker.md §8.1): 'true' serves the agent Meetings setting and meeting grants; the console flag `meetings` shows it.
+  // Google Meeting (google-meeting-service.md §4.5): 'true' serves it where the meeting service below is configured; the console flag `meetings` shows it.
   MEETINGS_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

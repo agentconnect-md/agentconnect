@@ -1,4 +1,4 @@
-// Meeting notes (meeting-notetaker.md §6, §8.1): the source migration, the member audience, the list and the transcript read, against real Postgres.
+// Meeting notes (meeting-notetaker.md §6, §8.1): the source migration, the member audience and the list, against real Postgres.
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -7,19 +7,9 @@ import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { agentAndSession, harness, makeUser, manifestOf, newSession, publish } from '../fixtures/artifacts.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
-import { DEFAULT_DAEMON_CAPABILITIES } from '../fixtures/seed.js'
-import { NoConnection, type ControlSender } from '../../src/orchestrator/outbound.js'
 import { PgArtifactRepo } from '../../src/persistence/index.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
-import {
-  ARTIFACT_MAX_BYTES,
-  MEETING_TRANSCRIPT_READS_FEATURE,
-  NOTES_SOURCE_READS_FEATURE,
-  type ArtifactManifest,
-  type ArtifactManifestFile,
-  type NotesSourceMeetingPage,
-  type NotesSourceMeetingReq
-} from '@agentconnect.md/protocol'
+import { type ArtifactManifest, type ArtifactManifestFile } from '@agentconnect.md/protocol'
 
 const MIGRATION = fileURLToPath(
   new URL('../../prisma/migrations/20270317000000_notes_meeting_source/migration.sql', import.meta.url)
@@ -50,51 +40,22 @@ async function archiveRun(agentId: string) {
   return sessionId
 }
 
-class SpyControl {
-  calls: Array<{ daemonId: string; orgId: string; req: NotesSourceMeetingReq }> = []
-  constructor(private readonly answer: NotesSourceMeetingPage | 'offline' = PAGE) {}
-  async notesSourceMeeting(daemonId: string, orgId: string, req: NotesSourceMeetingReq) {
-    this.calls.push({ daemonId, orgId, req })
-    if (this.answer === 'offline') throw new NoConnection(daemonId)
-    return this.answer
-  }
-}
-
-const PAGE: NotesSourceMeetingPage = {
-  segments: [
-    { seq: 2, at: '2026-12-01T09:00:10.000Z', endAt: '2026-12-01T09:00:20.000Z', speaker: 'Alice', text: 'next steps' },
-    { seq: 1, at: '2026-12-01T09:00:00.000Z', endAt: '2026-12-01T09:00:10.000Z', text: 'hello' }
-  ],
-  nextCursor: 'c-2',
-  gaps: [{ from: '2026-12-01T08:59:00.000Z', to: '2026-12-01T09:00:00.000Z' }],
-  state: 'ended',
-  title: 'abc-defg-hij 2026-12-01'
-}
-
-function appAs(userId: string, h: ReturnType<typeof harness>, meetings = true, spy = new SpyControl()) {
-  const app = buildHttpApp(
-    prisma,
-    { DEFAULT_OWNER_ID: userId, MEETINGS_ENABLED: meetings },
-    undefined,
-    spy as unknown as ControlSender,
-    { artifacts: h.service }
-  )
+function appAs(userId: string, h: ReturnType<typeof harness>, meetings = true) {
+  const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId, MEETINGS_ENABLED: meetings }, undefined, undefined, {
+    artifacts: h.service
+  })
   opened.push(app)
   return app.app
 }
 
-/** An agent on a daemon advertising `features`, with one meeting's notes listing `members`, and an archive's notes. */
-async function seed(members: string[], features: string[] = [MEETING_TRANSCRIPT_READS_FEATURE]) {
+/** An agent with one meeting's notes listing `members`, and an archive's notes. */
+async function seed(members: string[]) {
   const h = harness()
-  const { agent, agentId, daemonId } = await agentAndSession()
-  await prisma.daemon.update({
-    where: { id: daemonId },
-    data: { capabilities: { ...DEFAULT_DAEMON_CAPABILITIES, features } }
-  })
+  const { agent, agentId } = await agentAndSession()
   const meetingId = randomUUID()
   const meeting = await publish(h, agent, await meetingRun(agentId, meetingId, members), { manifest: notesDoc() })
   const archive = await publish(h, agent, await archiveRun(agentId), { manifest: notesDoc('# Archive') })
-  return { h, agent, agentId, daemonId, meetingId, meeting, archive }
+  return { h, agent, agentId, meetingId, meeting, archive }
 }
 
 describe('the meeting source migration', () => {
@@ -176,68 +137,15 @@ describe('the meeting notes publisher', () => {
   })
 })
 
-describe('the call recording in meeting notes', () => {
-  const doc = notesDoc().files[0]!
-  // Larger than a whole revision may be, which only a recording is allowed.
-  const recording = (path = 'recording.webm', mediaType = 'audio/webm'): ArtifactManifestFile => ({
-    path,
-    sha256: 'a'.repeat(64),
-    bytes: ARTIFACT_MAX_BYTES + 1,
-    mediaType,
-    role: 'recording'
-  })
-  const withRecording = (...files: ArtifactManifestFile[]): ArtifactManifest => ({
-    entry: 'notes.md',
-    files: [doc, ...files]
-  })
-  const refusal = async (p: Promise<unknown>) => {
-    const err = await p.catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(ArtifactRefusal)
-    return (err as ArtifactRefusal).reason
-  }
-
-  it('files the recording beside the notes, outside the revision limit but inside the organization total', async () => {
-    const h = harness()
-    const { agent, agentId } = await agentAndSession()
-    const meetingId = randomUUID()
-    const manifest = withRecording(recording('recording.ogg', 'audio/ogg'))
-    const notes = await publish(h, agent, await meetingRun(agentId, meetingId), { manifest })
-    const revision = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: notes.artifactId } })
-    expect(revision).toMatchObject({ manifest, fileCount: 2, totalBytes: doc.bytes + ARTIFACT_MAX_BYTES + 1 })
-
-    // A later run may file the notes alone, and the organization's total still counts the recording.
-    const limited = harness(undefined, undefined, { orgBytesLimit: async () => ARTIFACT_MAX_BYTES })
-    const begin = (sessionId: string, files: ArtifactManifest) =>
-      limited.service.begin(DEFAULT_ORG_ID, agent, {
-        agentId,
-        sessionId,
-        title: 'Meeting',
-        manifest: files,
-        idempotencyKey: `notes-${randomUUID()}`,
-        network: 'cluster'
-      })
-    expect(await refusal(begin(await meetingRun(agentId, randomUUID()), withRecording(recording())))).toBe('org-limit')
-    expect(
-      (await publish(h, agent, await meetingRun(agentId, meetingId), { manifest: notesDoc('# Two') })).revision
-    ).toBe(2)
-
-    // Not even an owner forks the notes, so the recording never leaves them for an ordinary artifact.
-    const before = await prisma.artifact.count()
-    const forked = await appAs(DEFAULT_OWNER_ID, h).inject({
-      method: 'POST',
-      url: `${ORG}/artifacts/${notes.artifactId}/forks`,
-      payload: { revision: 1, idempotencyKey: `fork-${randomUUID()}` }
-    })
-    expect(forked.statusCode).toBe(404)
-    expect(await prisma.artifact.count()).toBe(before)
-  })
-
-  it('is refused outside a meeting’s notes, twice, as the entry, without its role, and at any other path or type', async () => {
+describe('files beside meeting notes', () => {
+  it('are refused, and a recording beside any other artifact too', async () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
-    const begin = (session: string, manifest: ArtifactManifest) =>
-      refusal(
-        h.service.begin(DEFAULT_ORG_ID, agent, {
+    const doc = notesDoc().files[0]!
+    const beside = async (file: ArtifactManifestFile, session: string) => {
+      const manifest: ArtifactManifest = { entry: 'notes.md', files: [doc, file] }
+      return h.service
+        .begin(DEFAULT_ORG_ID, agent, {
           agentId,
           sessionId: session,
           title: 'Meeting',
@@ -246,27 +154,38 @@ describe('the call recording in meeting notes', () => {
           network: 'cluster',
           initiator: { kind: 'console', userId: DEFAULT_OWNER_ID }
         })
-      )
-    const meeting = () => meetingRun(agentId, randomUUID())
-    expect(await begin(await archiveRun(agentId), withRecording(recording()))).toBe('notes-format')
-    expect(await begin(sessionId, withRecording(recording()))).toBe('notes-format')
-    const page = { entry: 'index.html', files: [{ ...doc, path: 'index.html', mediaType: 'text/html' }, recording()] }
-    expect(await begin(sessionId, page)).toBe('notes-format')
-    expect(await begin(await meeting(), withRecording(recording(), recording('recording.ogg', 'audio/ogg')))).toBe(
-      'notes-format'
-    )
-    expect(await begin(await meeting(), { ...withRecording(recording()), entry: 'recording.webm' })).toBe(
-      'notes-format'
-    )
-    const { role: _role, ...unmarked } = recording()
-    expect(await begin(await meeting(), withRecording({ ...unmarked, bytes: 10 }))).toBe('notes-format')
-    expect(await begin(await meeting(), withRecording(recording('recording.mp3', 'audio/mpeg')))).toBe('notes-format')
-    expect(await begin(await meeting(), withRecording(recording('audio/recording.webm')))).toBe('notes-format')
-    expect(await begin(await meeting(), withRecording(recording('recording.webm', 'video/webm')))).toBe('notes-format')
-    expect(await begin(await meeting(), withRecording(recording('recording.ogg', 'audio/webm')))).toBe('notes-format')
-    expect(await begin(await meeting(), { entry: 'recording.webm', files: [recording()] })).toBe('notes-format')
-    // A recording past what one transfer carries is refused for size, so the run can file the notes alone.
-    expect(await begin(await meeting(), withRecording({ ...recording(), bytes: 2 ** 31 }))).toBe('too-large')
+        .catch((e: unknown) => e)
+    }
+    const audio = { path: 'recording.webm', sha256: 'a'.repeat(64), bytes: 10, mediaType: 'audio/webm' }
+    const marked = { ...audio, role: 'recording' as const }
+    const meeting = await meetingRun(agentId, randomUUID())
+    for (const refused of [
+      await beside(audio, meeting),
+      await beside(marked, meeting),
+      await beside(marked, sessionId)
+    ]) {
+      expect(refused).toBeInstanceOf(ArtifactRefusal)
+      expect(refused).toMatchObject({ reason: 'notes-format' })
+    }
+  })
+
+  it('stay in a revision filed before, and the notes still open with them', async () => {
+    const alice = await makeUser(`meeting-old-recording-${randomUUID()}`, 'collaborator')
+    const { h, meeting } = await seed([alice])
+    const revision = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: meeting.artifactId } })
+    const files = [
+      ...(revision.manifest as unknown as ArtifactManifest).files,
+      { path: 'recording.webm', sha256: 'a'.repeat(64), bytes: 10, mediaType: 'audio/webm', role: 'recording' }
+    ]
+    await prisma.artifactRevision.update({
+      where: { id: revision.id },
+      data: { manifest: { entry: 'notes.md', files }, fileCount: 2 }
+    })
+    const read = await appAs(alice, h).inject({
+      method: 'GET',
+      url: `${ORG}/artifacts/${meeting.artifactId}/revisions/1`
+    })
+    expect(read.statusCode, read.body).toBe(200)
   })
 })
 
@@ -519,72 +438,5 @@ describe('the Meeting Notes folder migration', () => {
     expect(await folderIdOf(archive)).toBe(notesHere)
     expect(await folderIdOf(movedOut)).toBeNull()
     expect(await folderIdOf(archiveThere)).toBe(notesThere)
-  })
-})
-
-describe('the meeting transcript read', () => {
-  const url = (artifactId: string, query = '') => `${ORG}/notes/${artifactId}/source/transcript${query}`
-  const unavailable = (res: { statusCode: number; json: () => unknown }, reason: string) => {
-    expect(res.statusCode).toBe(503)
-    expect(res.json()).toMatchObject({ code: 'NOTES_SOURCE_UNAVAILABLE', details: { reason } })
-  }
-
-  it('gives an owner and the listed member a page through the daemon serving the agent, every page authorized', async () => {
-    const alice = await makeUser(`transcript-alice-${randomUUID()}`, 'collaborator')
-    const { h, agentId, daemonId, meetingId, meeting } = await seed([alice])
-    const spy = new SpyControl()
-    const res = await appAs(DEFAULT_OWNER_ID, h, true, spy).inject({
-      method: 'GET',
-      url: url(meeting.artifactId, '?limit=20&cursor=c-1&meetingId=00000000-0000-4000-8000-000000000000')
-    })
-    expect(res.statusCode, res.body).toBe(200)
-    expect(res.json()).toEqual(PAGE)
-    expect(spy.calls).toEqual([
-      { daemonId, orgId: DEFAULT_ORG_ID, req: { agentId, meetingId, limit: 20, cursor: 'c-1' } }
-    ])
-    const member = await appAs(alice, h, true, spy).inject({
-      method: 'GET',
-      url: url(meeting.artifactId, '?cursor=c-2')
-    })
-    expect(member.statusCode).toBe(200)
-    expect(spy.calls[1]?.req).toEqual({ agentId, meetingId, limit: 50, cursor: 'c-2' })
-    const tooMany = await appAs(DEFAULT_OWNER_ID, h, true, spy).inject({
-      method: 'GET',
-      url: url(meeting.artifactId, '?limit=201')
-    })
-    expect(tooMany.statusCode).toBe(400)
-  })
-
-  it('reads as not found to another member, for archive notes, with meetings off, and the archive read refuses meeting notes', async () => {
-    const bob = await makeUser(`transcript-bob-${randomUUID()}`, 'collaborator')
-    const { h, meeting, archive } = await seed([], [MEETING_TRANSCRIPT_READS_FEATURE, NOTES_SOURCE_READS_FEATURE])
-    const spy = new SpyControl()
-    const status = async (userId: string, path: string, meetings = true) =>
-      (await appAs(userId, h, meetings, spy).inject({ method: 'GET', url: path })).statusCode
-    expect(await status(bob, url(meeting.artifactId))).toBe(404)
-    expect(await status(DEFAULT_OWNER_ID, url(archive.artifactId))).toBe(404)
-    expect(await status(DEFAULT_OWNER_ID, url(meeting.artifactId), false)).toBe(404)
-    expect(await status(DEFAULT_OWNER_ID, url(randomUUID()))).toBe(404)
-    expect(await status(DEFAULT_OWNER_ID, `${ORG}/notes/${meeting.artifactId}/source/messages`)).toBe(404)
-    expect(spy.calls).toEqual([])
-  })
-
-  it('answers unavailable for a daemon without the feature, an offline one, and a refusal', async () => {
-    const older = await seed([], [])
-    const spy = new SpyControl()
-    unavailable(
-      await appAs(DEFAULT_OWNER_ID, older.h, true, spy).inject({ method: 'GET', url: url(older.meeting.artifactId) }),
-      'daemon_outdated'
-    )
-    expect(spy.calls).toEqual([])
-
-    const current = await seed([])
-    const read = async (answer: ConstructorParameters<typeof SpyControl>[0]) =>
-      appAs(DEFAULT_OWNER_ID, current.h, true, new SpyControl(answer)).inject({
-        method: 'GET',
-        url: url(current.meeting.artifactId)
-      })
-    unavailable(await read('offline'), 'daemon_offline')
-    unavailable(await read({ refused: 'not_found' }), 'not_found')
   })
 })

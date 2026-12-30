@@ -19,8 +19,6 @@ export const ARTIFACT_FORK_FEATURE = 'artifact-fork-v1'
 export const ARTIFACT_SHARING_FEATURE = 'artifact-sharing-v1'
 /** This CP takes `folderId` on a publish's begin and reports where it went, and answers `artifact/folder/create|list` (artifacts.md §7.2, §15). */
 export const ARTIFACT_FOLDERS_FEATURE = 'artifact-folders-v1'
-/** This CP takes `recording` files beside an artifact's document while its organization has Google Meeting on (google-meeting-service.md §7.3). */
-export const ARTIFACT_RECORDINGS_FEATURE = 'artifact-recordings-v1'
 /** This CP takes `as: 'organization'` on `artifact/fetch` and `artifact/list`; an older one would read as a person instead (artifacts.md §7.3). */
 export const ARTIFACT_ORGANIZATION_READ_FEATURE = 'artifact-organization-read-v1'
 
@@ -71,7 +69,7 @@ export function formatArtifactBytes(bytes: number): string {
   return bytes >= mb && bytes % mb === 0 ? `${bytes / mb} MB` : `${bytes} bytes`
 }
 
-/** What a file is beyond content: `recording` is a meeting's call audio, outside §10.2's byte limit (google-meeting-service.md §7.3). */
+/** What a file is beyond content: `recording` is a meeting's call audio in a revision an earlier release made; no new one takes it (§10.2). */
 export const ArtifactFileRole = z.enum(['recording'])
 export type ArtifactFileRole = z.infer<typeof ArtifactFileRole>
 
@@ -128,7 +126,6 @@ export const ArtifactManifestFile = z.object({
   // An empty file has nothing to sign a checksum PUT for; the daemon leaves it out.
   bytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   mediaType: ArtifactMediaType,
-  // A meeting's notes carry one toward `notes-meeting-recording-v1`, any artifact's document several toward `artifact-recordings-v1`.
   role: ArtifactFileRole.optional()
 })
 export type ArtifactManifestFile = z.infer<typeof ArtifactManifestFile>
@@ -768,7 +765,7 @@ export const ArtifactRefusalReason = z.enum([
   'cannot-change',
   /** `conversation` general access on an artifact that was not created in a conversation (§6.2). */
   'no-conversation',
-  /** A notes run published something other than one Markdown file and a meeting's recording, or a recording came outside a meeting's notes (notes.md §5). */
+  /** A notes run published something other than one Markdown file (notes.md §5), or a file came with a role. */
   'notes-format',
   /** The person can only view the folder a new folder was asked in; creating in it needs edit (§15). */
   'folder-add-forbidden',

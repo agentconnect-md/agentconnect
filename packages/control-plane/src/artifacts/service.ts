@@ -88,7 +88,7 @@ import type { ArtifactShareService, PublicClosed } from './shares.js'
 import { createArtifactAudit, type ArtifactAuditActor } from './audit.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
-import { artifactKind, isMarkdown } from './kind.js'
+import { isMarkdown } from './kind.js'
 import {
   ArtifactIdempotencyConflictError,
   ArtifactOrgLimitError,
@@ -414,7 +414,7 @@ export interface ArtifactServiceDeps {
   memberAccess?: ArtifactMemberAccess
   /** The organization's artifact total in bytes, null for none; absent sets no total (artifacts.md §10.2). */
   orgBytesLimit?: (orgId: string) => Promise<number | null>
-  /** Whether the agent has Google Meeting where a meeting service is configured; absent, only a meeting's notes carry a recording. */
+  /** Whether the agent has Google Meeting where a meeting service is configured; absent, no session saves a meeting's notes. */
   meetingIntegration?: (agentId: string) => Promise<boolean>
   /** The console's origin, for absolute links. */
   webAppUrl?: string
@@ -452,8 +452,6 @@ export interface ArtifactService {
   delete(orgId: string, req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
   /** Whether `folderId` and `artifact/folder/*` are served: this service was given folders (§15). */
   foldersServed(): boolean
-  /** Whether an artifact's document may carry `recording` files: the deployment has a meeting service (google-meeting-service.md §7.3). */
-  recordingsServed(): boolean
   /** Whether a publish's `meetingNotes` is filed in Meeting Notes: the deployment has a meeting service (google-meeting-service.md §8.4). */
   meetingNotesServed(): boolean
   /** Of these meetings, those that still have Meeting Notes, for the service's daily check (§9.3). */
@@ -513,36 +511,16 @@ const canonicalManifest = (manifest: ArtifactManifest): string =>
     files: manifest.files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType, ...(f.role ? [f.role] : [])])
   })
 
-/** The most bytes `artifact_revision.totalBytes`, a Postgres integer, records. */
-const REVISION_ROW_MAX_BYTES = 2 ** 31 - 1
-
-/** The paths a meeting's recording may take, each with the one media type the console plays it by. */
-const RECORDING_MEDIA_TYPES: Readonly<Record<string, string>> = {
-  'recording.webm': 'audio/webm',
-  'recording.ogg': 'audio/ogg'
-}
-
-/** Whether a notes manifest is one Markdown entry, plus at most one audio recording for a meeting (notes.md §5). */
-function isNotesManifest(manifest: ArtifactManifest, meeting: boolean): boolean {
-  const recordings = manifest.files.filter((file) => file.role === 'recording')
-  const docs = manifest.files.filter((file) => file.role === undefined)
-  const [doc] = docs
-  if (docs.length !== 1 || !doc || doc.path !== manifest.entry || !isMarkdown(doc.mediaType, doc.path)) return false
-  const [recording, ...more] = recordings
-  if (!recording) return true
-  return meeting && more.length === 0 && RECORDING_MEDIA_TYPES[recording.path] === recording.mediaType
-}
-
-/** Why recordings may not ride beside this manifest's document, or undefined; the organization's switch is checked apart (google-meeting-service.md §7.3). */
-function recordingManifestProblem(manifest: ArtifactManifest): string | undefined {
-  const entry = manifest.files.find((file) => file.path === manifest.entry)
-  const linkable =
-    entry && (isMarkdown(entry.mediaType, entry.path) || artifactKind(entry.mediaType, entry.path) === 'page')
-  if (!entry || entry.role !== undefined || !linkable)
-    return 'a recording rides beside a document that links to it: make the entry a Markdown or HTML document'
-  if (manifest.files.some((file) => file.role === 'recording' && !file.mediaType.toLowerCase().startsWith('audio/')))
-    return 'a recording is an audio file'
-  return undefined
+/** Whether a notes manifest is one Markdown entry and nothing else (notes.md §5). */
+function isNotesManifest(manifest: ArtifactManifest): boolean {
+  const [doc, ...more] = manifest.files
+  return (
+    !!doc &&
+    more.length === 0 &&
+    doc.role === undefined &&
+    doc.path === manifest.entry &&
+    isMarkdown(doc.mediaType, doc.path)
+  )
 }
 
 /** Who can open the artifact or folder now under the sharing model, for the agent to pass on (§7.2); public through a folder above too. */
@@ -1322,39 +1300,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async begin(orgId, agent, req, daemonId, features = []) {
       const bucket = requireTransfer()
       requireWithinLimits(bucket, req.manifest)
-      // A revision row keeps its size as a 32-bit integer, which a recording outside the byte limit could pass.
-      const totalBytes = req.manifest.files.reduce((sum, file) => sum + file.bytes, 0)
-      if (totalBytes > REVISION_ROW_MAX_BYTES) {
-        throw new ArtifactRefusal(
-          'too-large',
-          'BAD_PAYLOAD',
-          `a revision holds at most ${REVISION_ROW_MAX_BYTES} bytes in all`
-        )
-      }
       const own = await agentSession(orgId, agent.id, req.sessionId)
       // The owner session's notes of a meeting are filed as a notes run's are (google-meeting-service.md §8.4).
       const session = req.meetingNotes ? await meetingNotesSession(orgId, agent.id, own, req) : own
       // Notes are one Markdown file, so a steered run cannot publish a page in their place (notes.md §5).
-      const meeting = session.notesSource?.kind === 'meeting'
-      if (session.notesSource && !isNotesManifest(req.manifest, meeting)) {
-        const message = meeting
-          ? 'notes are one Markdown file and at most one audio recording'
-          : 'notes are one Markdown file'
-        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', message)
-      }
-      // Recordings are left out of the revision's byte limit: a meeting's notes carry one, another document several while the agent has Google Meeting.
-      if (!session.notesSource && req.manifest.files.some((file) => file.role !== undefined)) {
-        if (!deps.meetingIntegration)
-          throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', "only a meeting's notes carry a recording")
-        const problem = recordingManifestProblem(req.manifest)
-        if (problem) throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', problem)
-        if (!(await deps.meetingIntegration(agent.id)))
-          throw new ArtifactRefusal(
-            'notes-format',
-            'BAD_PAYLOAD',
-            'recordings ride an artifact only while the agent has the Google Meeting integration'
-          )
-      }
+      if (session.notesSource && !isNotesManifest(req.manifest))
+        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'notes are one Markdown file')
+      if (req.manifest.files.some((file) => file.role !== undefined))
+        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'an artifact takes no meeting recordings')
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
       const person = await personOfTurn(orgId, agent.id, session, req.initiator)
       const { initiatedBy } = person
@@ -1856,7 +1809,6 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     },
 
     foldersServed: () => deps.folders !== undefined,
-    recordingsServed: () => deps.meetingIntegration !== undefined,
     meetingNotesServed: () => deps.meetingIntegration !== undefined,
     meetingNotesPresent: (meetings) => artifacts.meetingNotesPresent(meetings),
     async viewableMeetingNotes(orgId, principal, agentId, meetingId) {

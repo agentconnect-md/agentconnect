@@ -1,17 +1,8 @@
-// A meeting's audio (meeting-notetaker.md §4.3): a PulseAudio null sink per meeting, recorded into 10 s Ogg Opus chunks in memory.
+// A meeting's audio (google-meeting-service.md §7.1): a PulseAudio null sink per meeting, recorded and cut into Ogg Opus chunks.
 import { spawn } from 'node:child_process'
 import { chmodSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
-import {
-  MEETING_AUDIO_CHUNKS_MAX,
-  MEETING_CAPTIONS_MAX,
-  type MeetingAudio,
-  type MeetingCaption
-} from '@agentconnect.md/protocol/meetings'
-import type { CaptionBatch } from './captions.js'
-import { findExecutable } from './process.js'
 
 export const SAMPLE_RATE = 16_000
 // s16le mono: two bytes a sample.
@@ -20,20 +11,14 @@ const SAMPLES_PER_MS = SAMPLE_RATE / 1000
 export const CHUNK_MS = 10_000
 // Ten minutes of unread audio; older chunks are dropped and the reader sees a seq gap.
 export const MAX_HELD_CHUNKS = 60
+// The most chunks one read returns.
+const READ_CHUNKS_MAX = 3
 // A shorter tail than this at the end of a capture is not worth a chunk.
 const MIN_TAIL_MS = 500
 const MAX_CAPTURE_RESTARTS = 3
 const RESTART_DELAY_MS = 1000
-const MAX_HELD_CAPTIONS = 1000
 const SERVER_START_MS = 10_000
 const RUN_TIMEOUT_MS = 15_000
-
-/** The audio tools a meeting needs: the PulseAudio server and client, and the Opus encoder. */
-export const AUDIO_COMMANDS = ['pulseaudio', 'pactl', 'parec', 'opusenc'] as const
-
-/** The audio commands not on PATH. */
-export const missingAudioCommands = (env: NodeJS.ProcessEnv = process.env): string[] =>
-  AUDIO_COMMANDS.filter((command) => !findExecutable(command, env))
 
 /** A long-running child: its output, and a promise of its exit once its output is closed. */
 export interface RunningProcess {
@@ -106,13 +91,12 @@ export const opusenc =
       pcm
     )
 
-/** One chunk as held: `startedAt` in epoch ms; an Ogg Opus file unless `mime` says webm. */
+/** One chunk as held: an Ogg Opus file, `startedAt` in epoch ms. */
 export interface AudioChunk {
   seq: number
   startedAt: number
   durationMs: number
   data: Buffer
-  mime?: 'audio/ogg' | 'audio/webm'
 }
 
 /** The chunks not yet acknowledged, oldest first; a seq reserved but never added is a gap the reader sees. */
@@ -138,7 +122,7 @@ export class ChunkStore {
   }
 
   /** Drops what `after` acknowledges and returns the next `limit` chunks, and whether more are held. */
-  read(after: number, limit = MEETING_AUDIO_CHUNKS_MAX): { chunks: AudioChunk[]; more: boolean } {
+  read(after: number, limit = READ_CHUNKS_MAX): { chunks: AudioChunk[]; more: boolean } {
     this.chunks = this.chunks.filter((chunk) => chunk.seq > after)
     return { chunks: this.chunks.slice(0, limit), more: this.chunks.length > limit }
   }
@@ -328,14 +312,6 @@ export class Recorder {
   }
 }
 
-/** Where a daemon's PulseAudio server keeps its socket: the data dir, else a short private dir named by `fallback` when that path is too long. */
-export function pulseDir(dataDir: string, fallback = 'agentconnect-pulse'): string {
-  const dir = join(dataDir, 'pulse')
-  return join(dir, 'native').length <= 100 && !/\s/.test(dir)
-    ? dir
-    : join(tmpdir(), `${fallback}-${process.getuid?.() ?? 'user'}`)
-}
-
 /** A user-mode PulseAudio server of the daemon's own on a private socket, started on first use (§4.3). */
 export class PulseServer {
   readonly address: string
@@ -489,135 +465,5 @@ export class PulseServer {
 
   private async pactl(...args: string[]): Promise<string> {
     return (await this.tools.run('pactl', ['-s', this.address, ...args])).toString()
-  }
-}
-
-/** What one audio read returns before encoding: the chunks, the captions, and whether more are held. */
-export interface AudioRead {
-  chunks: AudioChunk[]
-  captions: MeetingCaption[]
-  captionsAfter?: string
-  more: boolean
-}
-
-/** The captions a meeting holds until read, and where the next read may start. */
-export class HeldCaptions {
-  private captions: MeetingCaption[] = []
-  private settledBefore: string | undefined
-
-  add(batch: CaptionBatch): void {
-    this.captions.push(...batch.captions)
-    this.captions.splice(0, Math.max(0, this.captions.length - MAX_HELD_CAPTIONS))
-    this.settledBefore = batch.settledBefore
-  }
-
-  /** At most one reply's captions, and the time before which all have been handed over. */
-  take(): { captions: MeetingCaption[]; captionsAfter?: string; more: boolean } {
-    const captions = this.captions.splice(0, MEETING_CAPTIONS_MAX)
-    const left = this.captions.reduce<string | undefined>(
-      (min, c) => (min === undefined || c.at < min ? c.at : min),
-      undefined
-    )
-    const captionsAfter = left ?? this.settledBefore
-    return { captions, ...(captionsAfter ? { captionsAfter } : {}), more: this.captions.length > 0 }
-  }
-}
-
-/** One meeting's audio as its runner sees it. */
-export interface MeetingAudioSession {
-  // The browser's environment: the server and the meeting's sink.
-  readonly env: NodeJS.ProcessEnv
-  // Resolves once the sink exists.
-  readonly ready: Promise<void>
-  startCapture(): void
-  addCaptions(batch: CaptionBatch): void
-  read(after: number): AudioRead
-  // Stops the capture with its last chunk encoded, then removes the sink; safe to call more than once.
-  close(): Promise<void>
-}
-
-/** A meeting's null sink, its recorder and its captions. */
-export class MeetingAudioCapture implements MeetingAudioSession {
-  readonly sink: string
-  readonly env: NodeJS.ProcessEnv
-  readonly ready: Promise<void>
-  private module: number | undefined
-  private recorder: Recorder | undefined
-  private closing: Promise<void> | undefined
-  private readonly captions = new HeldCaptions()
-  private readonly store = new ChunkStore()
-
-  constructor(
-    meetingId: string,
-    private readonly options: {
-      server: PulseServer
-      encode: (pcm: Buffer) => Promise<Buffer>
-      log: (line: string) => void
-      now?: () => number
-    }
-  ) {
-    this.sink = `meeting_${meetingId.replace(/-/g, '').slice(0, 12)}`
-    this.env = { PULSE_SERVER: options.server.address, PULSE_SINK: this.sink }
-    this.ready = options.server.loadSink(this.sink).then((index) => {
-      this.module = index
-    })
-    this.ready.catch(() => undefined)
-  }
-
-  startCapture(): void {
-    if (this.recorder || this.closing) return
-    void this.ready.then(
-      () => {
-        if (this.recorder || this.closing) return
-        this.recorder = new Recorder({
-          start: () => this.options.server.record(this.sink),
-          encode: this.options.encode,
-          store: this.store,
-          now: this.options.now ?? Date.now,
-          log: this.options.log
-        })
-        this.recorder.start()
-      },
-      () => undefined
-    )
-  }
-
-  addCaptions(batch: CaptionBatch): void {
-    this.captions.add(batch)
-  }
-
-  read(after: number): AudioRead {
-    const { chunks, more } = this.store.read(after)
-    const held = this.captions.take()
-    return { chunks, ...held, more: more || held.more }
-  }
-
-  close(): Promise<void> {
-    this.closing ??= (async () => {
-      await this.ready.catch(() => undefined)
-      await this.recorder?.stop()
-      if (this.module !== undefined)
-        await this.options.server
-          .unload(this.module)
-          .catch((error: Error) => this.options.log(`audio: sink ${this.sink} not removed: ${error.message}`))
-    })()
-    return this.closing
-  }
-}
-
-/** One audio read in the wire shape of `meeting_audio`; `final` once the meeting is over and nothing is held. */
-export function meetingAudioReply(meetingId: string, read: AudioRead | undefined, over: boolean): MeetingAudio {
-  return {
-    meetingId,
-    chunks: (read?.chunks ?? []).map((chunk) => ({
-      seq: chunk.seq,
-      startedAt: new Date(chunk.startedAt).toISOString(),
-      durationMs: chunk.durationMs,
-      mime: chunk.mime ?? 'audio/ogg',
-      data: chunk.data.toString('base64')
-    })),
-    captions: read?.captions ?? [],
-    ...(read?.captionsAfter ? { captionsAfter: read.captionsAfter } : {}),
-    final: over && !read?.more
   }
 }

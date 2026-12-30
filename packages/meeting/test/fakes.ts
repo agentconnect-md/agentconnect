@@ -98,7 +98,6 @@ export class FakePage implements MeetPage {
   readonly isolatedScripts: string[] = []
   // What a script in the join's own world returns.
   isolated: (expression: string) => unknown = () => null
-  readonly peerCalls: { args: readonly unknown[]; peers: boolean }[] = []
   readonly cookiesSet: CookieToSet[] = []
   readonly jar: CookieSeen[] = []
   // Meet's one side panel, and the participant panel's rows: null when the list cannot be read.
@@ -115,8 +114,6 @@ export class FakePage implements MeetPage {
   readonly scripted: string[] = []
   scriptsIgnored = false
   people: string[] | null = ['Notetaker', 'Ada']
-  // Answers the join's calls into the page's own world, as the test says.
-  peerCall: (args: readonly unknown[], peers: boolean) => unknown = () => null
   private enteredAt = 0
   private sendAt: number | undefined
   private pointer = { x: 0, y: 0 }
@@ -230,12 +227,6 @@ export class FakePage implements MeetPage {
       return open && !this.chatHidden ? this.chat.filter((text) => text === line).length : 0
     }
     return this.isolated(expression)
-  }
-
-  async callWithPeers(_functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown> {
-    if (this.closed) return null
-    this.peerCalls.push({ args, peers })
-    return this.peerCall(args, peers)
   }
 
   keyEvents(): KeyInput[] {

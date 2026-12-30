@@ -163,6 +163,11 @@ old unread chats. To make them agree, Phase 1 adds `GET /orgs/:orgId/me/attentio
 `{ unreadMyChats, pendingApprovals, pendingConfirmations, badge }`, and the app uses it for its badge
 while running too.
 
+A meeting's own session is not in `unreadMyChats`, however the meeting was started, because My chats
+does not list it ([google-meeting-service.md](google-meeting-service.md) §14); both read one
+condition, `withoutMeetingsSql`. The chat that asked for the meeting is an ordinary chat and counts.
+An approval that waits in a meeting's session still counts under `pendingApprovals`.
+
 Each push carries the pushing account's count (`aps.badge` on iOS, `notification_count` on Android).
 A device signed in to several organizations, possibly on different servers, has one badge: until the
 app next runs (or a background push reaches it, §5.4), the badge shows the count of the account

@@ -33,7 +33,6 @@ import {
   AssistantModePolicy,
   AgentComputerUse,
   AgentComputerSetting,
-  AgentMeetingsSetting,
   COMPUTER_APPROVAL_RESULTS,
   AgentModelSelection,
   CoordinatorModel,
@@ -97,10 +96,6 @@ import {
   NotesSourceMessagesReq,
   NOTES_SOURCE_PAGE_DEFAULT,
   NOTES_SOURCE_PAGE_MAX,
-  NOTES_SOURCE_MEETING_PAGE_MAX,
-  MeetingState,
-  MeetingTranscriptSegment,
-  NotesSourceMeetingReq,
   PersonRemarkName,
   HandbookTopicDescription,
   WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR_MAX
@@ -917,9 +912,6 @@ export const UpdateAgentBody = z
     knowledgeEntryIds: z.array(z.string().uuid()).max(AGENT_KNOWLEDGE_ENTRIES_MAX).optional(),
     newConversationMode: NewConversationMode.nullable().optional(), // what new rooms start at; null restores the platform default
     computerUse: AgentComputerSetting.nullable().optional(), // the managed computer mode (computer-use.md §4.1); null clears
-    // meeting-notetaker.md §8: replaced wholesale, null clears; `acknowledged` is the Control Plane's and ignored here.
-    meetings: AgentMeetingsSetting.nullable().optional(),
-    acknowledge: z.boolean().optional(), // confirms the one-time Meetings notice when this write first turns Meetings on
     execution: ExecutorStrategyName.optional(), // the strategy sessions run in, checked against the placement's table
     // Same-repository capability widening only. Workspace identity/conversion
     // stays on the dedicated cold action, and downgrades are deliberately not
@@ -1105,7 +1097,6 @@ export const AgentDto = z.object({
   newConversationMode: NewConversationMode.nullable(),
   githubAppId: z.string().nullable(), // the agent's dedicated GitHub App; null ⇒ the deployment App
   computerUse: AgentComputerUse.nullable(), // derived (computer-use.md §4.1): the Computers granting it and its managed mode; null ⇒ none
-  meetings: AgentMeetingsSetting.nullable().optional(), // meeting-notetaker.md §8: null ⇒ never set; absent while the deployment's switch is off
   // The strategy sessions run in (session-executors.md §5).
   execution: ExecutorStrategyName,
   // What the placement offers `execution`: its daemon's table, or for a group what one ready member offers; only `host` for an unplaced agent.
@@ -5732,7 +5723,7 @@ export const ArtifactManifestFileDto = z.object({
   sha256: z.string(),
   bytes: z.number().int(),
   mediaType: z.string(),
-  /** `recording` for a meeting's call audio in its notes (meeting-notetaker.md §6). */
+  /** `recording` for a meeting's call audio, in a revision an earlier release made. */
   role: z.enum(['recording']).optional()
 })
 export const ArtifactRevisionSummaryDto = z.object({
@@ -5953,22 +5944,6 @@ export const NotesSourceMediaParams = ArtifactParams.extend({ messageId: z.strin
 export const NotesSourceQuery = z.object({
   limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
   cursor: NotesSourceMessagesReq.shape.cursor
-})
-export const NotesTranscriptQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_MEETING_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
-  cursor: NotesSourceMeetingReq.shape.cursor
-})
-export const NotesTranscriptPageDto = z.object({
-  /** Newest first: each transcribed span with its caption speaker when one overlapped it. */
-  segments: z.array(MeetingTranscriptSegment),
-  /** Pass back as `cursor` for earlier segments; absent on the last page. */
-  nextCursor: z.string().optional(),
-  /** Spans of the meeting that were not transcribed, as ISO times. */
-  gaps: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
-  /** The meeting's state as its daemon holds it. */
-  state: MeetingState,
-  /** The meeting's title, when the daemon has one. */
-  title: z.string().optional()
 })
 export const NotesSourceMessageDto = NotesSourceMessage.extend({
   /** The organization's remark for a human sender, shown in place of `senderName`, which stays the platform's. */

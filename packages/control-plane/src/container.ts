@@ -1081,7 +1081,6 @@ export function buildContainer(
     repos.githubApp,
     // The MCP providers each agent is restricted on, dropped from the spec an older daemon receives.
     repos.agentMcpToolPolicy,
-    config.MEETINGS_ENABLED,
     meetingServiceConfigured ? { has: agentHasMeetingIntegration } : undefined
   )
 
@@ -1606,14 +1605,7 @@ export function buildContainer(
     },
     stunUrls: externalStun ? () => Promise.resolve(externalStun) : () => relayRoster.stunUrls(),
     onUse: (computerId) => computerPool?.touch(computerId),
-    viewerQuota: computerPlan,
-    // Meeting tokens follow the agent's Meetings setting, and only while the switch is on (meeting-notetaker.md §8.1).
-    ...(config.MEETINGS_ENABLED
-      ? {
-          meetingsOf: async (orgId: OrgId, agentId: string) =>
-            (await repos.agent.get(orgId, AgentId(agentId)))?.meetings
-        }
-      : {})
+    viewerQuota: computerPlan
   })
   // Cloud compute starts ask the key server first (key-server.md §2.3); unset ⇒ no standing gate.
   const orgStanding: OrgStanding | undefined =
@@ -4309,7 +4301,6 @@ export function buildContainer(
     pullRequestFeedback: sessionPullRequestFeedback,
     followUpWatch,
     ...(config.CAPABILITY_REQUESTS_ENABLED ? { capabilityRequests } : {}),
-    meetingsEnabled: config.MEETINGS_ENABLED,
     agentCrons,
     codeHostFeedback,
     events,
