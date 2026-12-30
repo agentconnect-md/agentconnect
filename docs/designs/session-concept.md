@@ -326,17 +326,15 @@ its origin:
 
 ```text
 - Thread: <current thread id>             # thread segment from sessionKey; session-manager.ts:216
-- Session: <this session id>              # acpSessionId, when available
+- Session: <this session id>              # the outward id (§1.1), from the first turn
 - Created by session: <origin session id> # Only for a session woken by sendMessage; a record, not a reply address
 ```
 
 - **`Thread`** is the current session's platform thread:
   `msg.thread ?? msg.msgId`.
-- **`Session`** is its runtime `acpSessionId`. It is conditional because
-  `agentMeta` is assembled before `host.newSession(...)`
-  (`session-manager.ts:312` versus `session-manager.ts:411`), while a new
-  `acpSessionId` is returned only by that call. A resumed session can include it
-  reliably.
+- **`Session`** is its outward id (§1.1). The daemon mints it before it assembles
+  `agentMeta`, so a new session's first prompt names it too. The session row adopts
+  the same id.
 - **`Created by session`** is the **origin session's ID**, described in section 5.1.
   It appears only when `sendMessage` created or woke this session, as in cases
   2, 3, and 3b. A human-created root session has no line. `CallMeta.originSessionId`

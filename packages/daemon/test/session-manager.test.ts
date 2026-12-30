@@ -890,7 +890,10 @@ describe('SessionManager', () => {
     expect(decision).toBe(trigger + 1)
     expect(first.captureInput).not.toContain('Background conversation')
     expect(first.captureInput).not.toContain('Decision evidence')
-    expect(withoutNow((await run()).blocks)).toEqual(withoutNow(first.blocks))
+    // Each run opens a session of its own, so only its id differs.
+    const withoutId = (blocks: any[]) =>
+      withoutNow(blocks).map((b) => ({ ...b, text: b.text.replace(/^- Session: .+$/m, '') }))
+    expect(withoutId((await run()).blocks)).toEqual(withoutId(first.blocks))
   })
 
   it('starts a session without standing context, and warns, when the memory home is out of reach', async () => {
@@ -1276,13 +1279,28 @@ describe('SessionManager', () => {
     expect(metaArg).toContain('be helpful')
     // No resolved display name for C42 → the channel-name line is omitted.
     expect(metaArg).not.toContain('- Channel name:')
-    // session-concept §2.3 standing locators: Thread is always rendered; Session is
-    // absent on a brand-new session's FIRST turn (its acpSessionId is minted AFTER this
-    // block is composed); Created by session is absent when no session created this one.
+    // session-concept §2.3 standing locators: Created by session is absent when no session created this one.
     expect(metaArg).toContain('- Thread: 100.1')
-    expect(metaArg).not.toContain('- Session:')
     expect(metaArg).not.toContain('- Created by session:')
     await (await store).close()
+  })
+
+  it.each([
+    ['in the system prompt', true],
+    ['in the first prompt block', false]
+  ])('names a new session by the id its row and links use, %s', async (_where, usesMeta) => {
+    const store = await newStore()
+    const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => usesMeta } as any
+    const sm = new SessionManager({ store, hostFor: async () => host, agentById: () => agent, memory })
+    const { blocks } = await sm.handle('bot-a', msg({ ts: '100.1', text: 'hi' }))
+    const standing = usesMeta ? host.newSession.mock.calls[0][3] : blocks.map((b: any) => b.text).join('\n')
+    const key = sessionKey('slack', 'C1', '100.1', 'bot-a')
+    const outward = (await store.getSession(key))!.sessionId
+    expect(outward).toBeTruthy()
+    expect(outward).not.toBe('acp-1')
+    expect(standing).toContain(`- Session: ${outward}\n`)
+    expect(await store.ensureOutwardSessionId(key, 'bot-a')).toBe(outward)
+    await store.close()
   })
 
   it('adds the channel name to the meta object when a display name is resolved', async () => {
