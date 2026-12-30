@@ -24,6 +24,7 @@ import { createWorkspaceScope } from '../src/cp/workspace-scope.js'
 import { AgentSchema } from '../src/agents/agent-schema.js'
 import { WorkspaceManager } from '../src/workspace/workspace-manager.js'
 import { hostKeyDirName, sessionHostKey } from '../src/acp/host-key.js'
+import { DEFAULT_CREDENTIAL_TTL_MS } from '../src/shim/connection.js'
 import { ShimClient, type ShimTransport } from '../src/shim/client.js'
 import { ShimBundleClient } from '../src/shim/bundle-client.js'
 import { ShimServer } from '../src/shim/server.js'
@@ -143,6 +144,7 @@ function shimAgainst(
     token?: string
     handle?: (capability: string, payload: unknown) => Promise<unknown>
     features?: ShimFeature[]
+    clock?: FakeClock
   } = {}
 ): ShimClient {
   const server = serverByPort.get(port)
@@ -165,7 +167,7 @@ function shimAgainst(
     endpoint: 'accepted-daemon-channel',
     dial: () => server.nextTransport() as Promise<ShimTransport>,
     readToken: () => handlers.token ?? 'projected-token',
-    clock: new FakeClock(),
+    clock: handlers.clock ?? new FakeClock(),
     backoff: new Backoff({ jitter: () => 0 }),
     log: { info: () => {}, warn: () => {} }
   })
@@ -503,15 +505,25 @@ describe('k8s runtime plane assembly', () => {
       env: { AC_AGENT_ID: 'agent-a' },
       cwd: '/agent'
     } as never)
-    const first = shimAgainst(port)
+    const clock = new FakeClock()
+    const shim = shimAgainst(port, { clock })
     await launching
     expect(await until(() => plane.gitRunnerFor('agent-a') !== undefined)).toBe(true)
 
-    // Drop the socket the way a renewal does, then let a replacement bind.
-    first.stop()
-    expect(await until(() => plane.dialer.connectionsFor('agent-a').length === 0)).toBe(true)
-    shimAgainst(port)
-    expect(await until(() => plane.dialer.connectionsFor('agent-a').length > 0)).toBe(true)
+    // Its renewal timer is armed once its own side has bound.
+    expect(await until(() => shim.binding() !== undefined)).toBe(true)
+
+    // Half the credential's lifetime: the same shim closes its socket and a replacement binds.
+    const [first] = plane.dialer.connectionsFor('agent-a')
+    const session = plane.driver.sessionFor('agent-a')
+    clock.advance(DEFAULT_CREDENTIAL_TTL_MS / 2)
+    expect(
+      await until(() => {
+        const [current] = plane.dialer.connectionsFor('agent-a')
+        return current !== undefined && current !== first
+      })
+    ).toBe(true)
+    expect(plane.driver.sessionFor('agent-a')).toBe(session)
     // The seam still works, which it would not if the session had been closed on the drop.
     expect(await until(() => plane.gitRunnerFor('agent-a') !== undefined)).toBe(true)
   })

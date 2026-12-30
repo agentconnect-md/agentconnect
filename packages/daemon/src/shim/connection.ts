@@ -25,6 +25,8 @@ export interface ShimConnection {
   /** The pod's workspace mount as the shim reported it; absent on legacy shims. Pod-reported
    *  and only ever used to build paths sent back INTO that pod, never on this filesystem. */
   workspaceRoot?: string
+  /** Which shim process answered; absent on legacy shims. */
+  shimInstance?: string
   /** The optional surfaces the shim advertised and this daemon supports; absent on legacy shims. */
   features?: readonly ShimFeature[]
   send(frame: ShimFrame): void

@@ -440,6 +440,14 @@ After loss is reported, the driver revokes the outbound dial and forgets the lau
 socket therefore cannot reattach to the terminal session; the next turn creates a fresh
 generation and dials the pod through the ordinary wake path.
 
+**A container restarted in place is a loss too.** The kubelet restarts an out-of-memory container
+inside the same pod, so the replacement shim binds at the same generation within the grace window
+and looks like a renewal, while every runtime and tunnel it should serve is gone. Each shim process
+therefore names itself in `shim/identity` (`shimInstance`), and a rebind that carries another name
+is reported as a loss at once. An image that sends no name keeps the renewal reading; there the
+first write refused as an unknown stream ends the runtime, so the next message respawns it, but its
+tunnels return only with the next launch.
+
 **The loss window is measured from the pod being up, not from the socket that dropped.** A
 shim cannot dial back while its pod is still binding a PVC and pulling an image, so a fixed
 grace window counted a genuine cold start as a lost launch: the binding was revoked, the ACP

@@ -832,7 +832,7 @@ describe('shim client', () => {
     expect(sent).toEqual([])
     onMessage?.(hello())
     await waitFor(() => sent.length > 0)
-    expect(sent[0]).toEqual({ type: 'shim/identity', token: 'rotating-token' })
+    expect(sent[0]).toEqual({ type: 'shim/identity', token: 'rotating-token', shimInstance: expect.any(String) })
     onMessage?.(boundFrame(3, 'cred-1'))
     const bound = await started
     expect(bound.agentId).toBe('agent-a')
@@ -861,7 +861,12 @@ describe('shim client', () => {
     await waitFor(() => onMessage !== undefined)
     onMessage?.(hello())
     await waitFor(() => sent.length > 0)
-    expect(sent[0]).toEqual({ type: 'shim/identity', token: 't', workspaceRoot: '/agent' })
+    expect(sent[0]).toEqual({
+      type: 'shim/identity',
+      token: 't',
+      shimInstance: expect.any(String),
+      workspaceRoot: '/agent'
+    })
     client.stop()
   })
 

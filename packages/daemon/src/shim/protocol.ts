@@ -127,9 +127,14 @@ export const ShimIdentitySchema = z.object({
   shimVersion: z.string().max(64).optional(),
   /** This pod's workspace mount; absent on legacy shims means {@link DEFAULT_SHIM_WORKSPACE_ROOT}. */
   workspaceRoot: z.string().min(1).max(4096).optional(),
+  /** Random per shim process, so a change under one generation is a restarted container; absent on legacy shims. */
+  shimInstance: z.string().min(1).max(64).optional(),
   /** Versioned optional surfaces supported by this image; absent means a legacy shim. */
   features: z.array(ShimFeatureSchema).max(16).optional()
 })
+
+/** The refusal for a stream this shim process never opened; matched as text because older images send only this. */
+export const UNKNOWN_ACP_STREAM = 'unknown acp stream'
 
 /** The daemon's answer once the token is verified and mapped to a spawn record. */
 export const ShimBoundSchema = z.object({
