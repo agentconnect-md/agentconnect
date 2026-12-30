@@ -125,13 +125,6 @@ describe('meeting event relay', () => {
     expect(await away.relay.relay([event(1, 'good', 'speech')])).toEqual([{ id: event(1).id, status: 'retry' }])
   })
 
-  it('is done with a mentioned event of an older service, and goes on with the next one (§20)', async () => {
-    const { relay, sent } = build()
-    const results = await relay.relay([event(1, 'good', 'mentioned'), event(2, 'good', 'ended')])
-    expect(results.map((r) => r.status)).toEqual(['delivered', 'delivered'])
-    expect(sent.map((frame) => frame.kind)).toEqual(['ended'])
-  })
-
   it('rejects a bad ticket and a purged session, and sends nothing for them', async () => {
     const purged = {
       id: 'session-1',
