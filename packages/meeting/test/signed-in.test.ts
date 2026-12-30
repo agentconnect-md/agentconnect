@@ -1302,8 +1302,10 @@ describe('a signed-in call that goes (§5.5, §7.4)', () => {
     const { join, logs } = lost({ gone: LOST })
     const final = await join.ended
     expect(final).toMatchObject({ state: 'failed', reason: 'call_lost' })
-    expect(logs.filter(([event]) => event === 'call-page').at(-1)![1]).toMatchObject({
-      at: 'https://accounts.google.com/v3/signin/accountchooser',
+    const last = logs.filter(([event]) => event === 'call-page').at(-1)![1]
+    expect(last).not.toHaveProperty('at')
+    expect(last).toMatchObject({
+      page: 'https://accounts.google.com/v3/signin/accountchooser',
       leave: false
     })
     expect(JSON.stringify(logs)).not.toMatch(/secret|Weekly/)

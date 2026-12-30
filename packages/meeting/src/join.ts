@@ -1230,9 +1230,9 @@ class JoinRunner implements MeetingJoin {
   private async noteCallPage(page: MeetPage, snapshot: PageSnapshot | null): Promise<void> {
     const where = await page.location().catch(() => null)
     const code = parseMeetCode(this.options.code)
-    const at = code && onMeeting(where, code) ? 'meeting' : where ? originAndPath(where.url) : null
+    const stands = code && onMeeting(where, code) ? 'meeting' : where ? originAndPath(where.url) : null
     const seen = {
-      at,
+      page: stands, // Not `at`, which is the log line's own time.
       read: !!snapshot,
       leave: !!snapshot && !!find(snapshot, LEAVE),
       says: snapshot ? CALL_WORDS.flatMap((words) => words.exec(snapshot.text)?.[0] ?? []) : [],
