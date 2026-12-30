@@ -151,7 +151,7 @@ export function pushDeviceRoutes(deps: HttpDeps) {
           tags: [Tag.Notifications],
           summary: 'Count what waits on you',
           description:
-            'The badge a push carries: the caller’s unread own web chats, the sessions awaiting an approval the caller may answer, and the MCP write confirmations waiting on them, over all of their sessions in this organization.',
+            'The badge a push carries: the caller’s unread own web chats without the sessions of meetings, the sessions awaiting an approval the caller may answer, and the MCP write confirmations waiting on them, over all of their sessions in this organization.',
           operationId: 'getMyAttention',
           response: { 200: AttentionDto }
         }

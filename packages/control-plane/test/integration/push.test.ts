@@ -198,6 +198,9 @@ async function webchatSession(
     lastActivityAt?: Date
     taskParentSessionId?: string
     visibility?: 'private' | 'org' | 'editors'
+    meeting?: boolean
+    parentSessionId?: string
+    triggeredBy?: string
   } = {}
 ): Promise<string> {
   const id = randomUUID()
@@ -213,7 +216,10 @@ async function webchatSession(
       ownerIdentity: `user:${ownerId}`,
       title: opts.title ?? 'Ship the 1.4 notes',
       lastActivityAt: opts.lastActivityAt ?? new Date(T0 - 60_000),
-      ...(opts.taskParentSessionId ? { taskParentSessionId: opts.taskParentSessionId } : {})
+      ...(opts.taskParentSessionId ? { taskParentSessionId: opts.taskParentSessionId } : {}),
+      ...(opts.meeting ? { meeting: true } : {}),
+      ...(opts.parentSessionId ? { parentSessionId: opts.parentSessionId } : {}),
+      ...(opts.triggeredBy ? { triggeredBy: opts.triggeredBy } : {})
     }
   })
   return id
@@ -400,6 +406,45 @@ describe('push device routes', () => {
     await prisma.sessionMeta.update({ where: { id: hidden }, data: { activityState: 'awaiting_permission' } })
     const res = await running.app.inject({ method: 'GET', url: `${ORG}/me/attention` })
     expect(res.json()).toEqual({ unreadMyChats: 1, pendingApprovals: 1, pendingConfirmations: 0, badge: 2 })
+  })
+
+  it('leaves unread meetings out of the count, as My chats does, and keeps the chat that asked for one', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    running = buildHttpApp(prisma, undefined, undefined, undefined, { push: h.service })
+    const agentId = await seedPushAgent()
+    const own = { lastActivityAt: new Date(T0), triggeredBy: DEFAULT_OWNER_ID }
+    const asking = await webchatSession(agentId, DEFAULT_OWNER_ID, own)
+    const joined = await webchatSession(agentId, DEFAULT_OWNER_ID, { ...own, meeting: true, triggeredBy: 'meeting' })
+    const asked = await webchatSession(agentId, DEFAULT_OWNER_ID, { ...own, meeting: true, parentSessionId: asking })
+    const chat = await webchatSession(agentId, DEFAULT_OWNER_ID, own)
+    const opened = [asking, joined, asked, chat].map((id) => SessionId(id))
+    await h.session.markRead(DEFAULT_OWNER_ID, opened, new Date(T0 - 1_000))
+    // Every one of them reads unread, so only the meeting rule tells them apart.
+    expect(await h.session.unreadAmong(DEFAULT_OWNER_ID, opened)).toEqual(new Set(opened))
+
+    const get = async <T>(path: string) =>
+      (await running!.app.inject({ method: 'GET', url: `${ORG}${path}` })).json() as T
+    const list = await get<{ sessions: { sessionId: string; unread?: boolean }[] }>(
+      '/sessions?platform=webchat&mine=true&kind=conversation&view=flat'
+    )
+    const listed = list.sessions.filter((session) => session.unread).map((session) => session.sessionId)
+    expect(listed.sort()).toEqual([asking, chat].sort())
+    expect(await get('/me/attention')).toEqual({
+      unreadMyChats: 2,
+      pendingApprovals: 0,
+      pendingConfirmations: 0,
+      badge: 2
+    })
+
+    // The badge a push carries is the same count.
+    await milestone(h, agentId, chat)
+    await h.after(GRACE)
+    expect(h.transport.sent.map((sent) => sent.message)).toMatchObject([{ key: `conv:${chat}`, badge: 2 }])
+
+    // Reading the asking chat leaves the other one, whatever the meetings still hold.
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(asking)], new Date(h.clock.now()))
+    expect(await get('/me/attention')).toMatchObject({ unreadMyChats: 1, badge: 1 })
   })
 })
 

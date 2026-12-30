@@ -314,6 +314,9 @@ const consoleJoinSql = (a: Prisma.Sql): Prisma.Sql => Prisma.sql`(
   AND ${a}."parentSessionId" IS NULL AND ${a}."ownerIdentity" LIKE 'user:%'
 )`
 
+/** Rows that are not a meeting's own session, for My chats and its unread count (google-meeting-service.md §14). */
+export const withoutMeetingsSql = (a: Prisma.Sql = S): Prisma.Sql => Prisma.sql`NOT ${a}."meeting"`
+
 /** `starterOf`'s `triggeredBy`, in SQL. */
 const starterSql = (a: Prisma.Sql): Prisma.Sql =>
   Prisma.sql`CASE WHEN ${consoleJoinSql(a)} THEN substr(${a}."ownerIdentity", 6) ELSE ${a}."triggeredBy" END`
@@ -484,7 +487,7 @@ function pageWhereSql(
     : []
   if (startedBy.length || sharedWith.length)
     filters.push(Prisma.sql`(${Prisma.join([...startedBy, ...sharedWith], ' OR ')})`)
-  if (q.withoutMeetings) filters.push(Prisma.sql`NOT ${a}."meeting"`)
+  if (q.withoutMeetings) filters.push(withoutMeetingsSql(a))
   if (q.activityState) filters.push(Prisma.sql`${a}."activityState" = ${q.activityState}::"ActivityState"`)
   const kinds = sessionKindSql(q.kinds, a)
   if (kinds) filters.push(kinds)
