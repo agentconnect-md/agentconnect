@@ -311,7 +311,7 @@ Control Plane that advertises it, and keeps the organization's budget itself tow
 that does not.
 
 A daemon may advertise at most 32 relay capabilities, and a hello with more is refused
-whole. A daemon sends up to 29 today, so this one fits.
+whole. A test holds a hello with every facet held, voice input included, within that cap.
 
 ## 5. Daemon
 
@@ -323,8 +323,9 @@ claims it before it handles the frame. That state is the pool's, not the handler
 **The daemon is where the operation is allowed or refused.** The console's button is
 presentation. Any webchat client can send the op, including one whose token was minted for
 an API key (§7), and such a client never sees the console's gate. So the switch is the
-daemon's: one whose operator sets `WEBCHAT_VOICE_ENABLED` to `0`, `false`, `no` or `off`
-neither advertises `webchat-voice-v1` nor admits the op.
+daemon's: one whose operator sets `WEBCHAT_VOICE_ENABLED` to `false` neither advertises
+`webchat-voice-v1` nor admits the op. Any value that does not plainly say on (`1`, `true`,
+`yes`, `on`) reads as off, so a misspelt off does not leave a key being spent.
 
 **It is on by default.** The first release kept it off. Decided by the product owner on
 2026-12-28, a daemon served voice input only with the variable set, and the chart's
@@ -1301,7 +1302,7 @@ Built. §5 is the design.
 
 | Step | Where                                                 | Change                                                                                                                                               |
 | ---- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `packages/daemon/src/speech/webchat-voice.ts`         | `WEBCHAT_VOICE_ENABLED` turns voice input off (`0`, `false`, `no`, `off`); unset, or any other value, it is on.                                      |
+| 1    | `packages/daemon/src/speech/webchat-voice.ts`         | `WEBCHAT_VOICE_ENABLED` turns voice input off: unset or empty it is on, and so with `1`, `true`, `yes` or `on`; any other value is off.              |
 | 2    | `packages/web`                                        | The `voice-input` flag and its reads are removed: the button follows §6.1, and the card in Settings shows wherever the Control Plane holds a budget. |
 | 3    | `charts/agentconnect`, `scripts/test-chart-render.rb` | `features.voiceInput` is `true` by default; `false` sets `WEBCHAT_VOICE_ENABLED=false` on the pool; no console flag is rendered.                     |
 

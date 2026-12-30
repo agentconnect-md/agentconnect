@@ -742,7 +742,8 @@ and operator control of deployment secrets.
   message on that webchat connection may call it, a token minted for an API key included. A daemon serves it
   unless its operator turned it off with `WEBCHAT_VOICE_ENABLED`, in which case it neither advertises
   `webchat-voice-v1` nor admits the op; an organization turns it off for itself with a budget of zero in its
-  settings, which the Control Plane enforces where it serves the credential. The spend is bounded by one call
+  settings, which the Control Plane enforces where it serves the credential to a daemon that names voice
+  input on its request; a daemon older than that keeps its own budget and is not held to the setting. The spend is bounded by one call
   in flight for a user, by the daemon's budget of billed seconds for a user over a rolling hour, and by the
   organization's budget for the same hour, which the Control Plane holds and checks on each clip's credential
   request; both answer `limited` beyond it. A token that names no user is counted by its conversation, so only

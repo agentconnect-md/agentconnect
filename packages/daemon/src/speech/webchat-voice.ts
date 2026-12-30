@@ -30,7 +30,7 @@ export interface WebchatVoiceConfig {
   orgSecondsPerHourSet?: boolean
 }
 
-/** The operator's switch and budgets, read once at start. On unless `WEBCHAT_VOICE_ENABLED` turns it off (§5); a budget of 0 answers every call `limited`. */
+/** The operator's switch and budgets, read once at start. On unless `WEBCHAT_VOICE_ENABLED` is set to anything that does not plainly say on, so a misspelt off still turns it off (§5); a budget of 0 answers every call `limited`. */
 export function webchatVoiceConfig(env: NodeJS.ProcessEnv = process.env): WebchatVoiceConfig {
   const seconds = (value: string | undefined, fallback: number): number => {
     const n = Number(value?.trim())
@@ -38,7 +38,7 @@ export function webchatVoiceConfig(env: NodeJS.ProcessEnv = process.env): Webcha
   }
   const org = seconds(env.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR, Number.NaN)
   return {
-    enabled: !['0', 'false', 'no', 'off'].includes(env.WEBCHAT_VOICE_ENABLED?.trim().toLowerCase() ?? ''),
+    enabled: ['', '1', 'true', 'yes', 'on'].includes(env.WEBCHAT_VOICE_ENABLED?.trim().toLowerCase() ?? ''),
     userSecondsPerHour: seconds(env.WEBCHAT_VOICE_USER_SECONDS_PER_HOUR, VOICE_USER_SECONDS_PER_HOUR),
     orgSecondsPerHour: Number.isNaN(org) ? VOICE_ORG_SECONDS_PER_HOUR : org,
     ...(Number.isNaN(org) ? {} : { orgSecondsPerHourSet: true })
