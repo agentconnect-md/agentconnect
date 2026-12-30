@@ -103,7 +103,7 @@ afterEach(() => {
 })
 
 describe('sending from a composer with a recording open', () => {
-  it('refuses Send and Enter while recording and finishing, and allows them once the queue empties', async () => {
+  it('ends the recording on Enter and sends once its last phrase has arrived', async () => {
     let answer!: (outcome: VoiceOutcome) => void
     mocks.transcribe.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await enter()
@@ -114,13 +114,11 @@ describe('sending from a composer with a recording open', () => {
     await settle()
     expect(mic().getAttribute('aria-pressed')).toBe('true')
     expect(host.querySelector('[data-voice-wave]')).not.toBeNull()
-    expect(sendButton().disabled).toBe(true)
-    expect(sendButton().title).toContain('Esc')
+    expect(sendButton().disabled).toBe(false)
+    expect(sendButton().title).toBe('')
     await enter()
-    expect(onSend).toHaveBeenCalledTimes(1)
-
-    await click(mic())
     await settle()
+    expect(onSend).toHaveBeenCalledTimes(1)
     expect(mic().getAttribute('data-voice-input')).toBe('finishing')
     expect(mocks.transcribe).toHaveBeenCalledWith(
       's1',
@@ -128,6 +126,7 @@ describe('sending from a composer with a recording open', () => {
       expect.any(AbortSignal)
     )
     expect(sendButton().disabled).toBe(true)
+    expect(sendButton().title).toContain('Esc')
     await enter()
     await click(sendButton())
     expect(onSend).toHaveBeenCalledTimes(1)
@@ -135,24 +134,42 @@ describe('sending from a composer with a recording open', () => {
     await act(async () => answer({ ok: true, text: 'on Friday' }))
     await settle()
     expect(mocks.draft).toBe('ship it on Friday')
+    expect(onSend).toHaveBeenCalledTimes(2)
     expect(sendButton().disabled).toBe(false)
     expect(sendButton().title).toBe('')
-    await enter()
-    expect(onSend).toHaveBeenCalledTimes(2)
     expect(track.stop).toHaveBeenCalled()
   })
 
-  it('allows them again at once after Escape', async () => {
-    mocks.transcribe.mockReturnValue(new Promise(() => undefined))
+  it('forgets the waiting send on Escape, and Enter then sends what is visible', async () => {
+    let answer!: (outcome: VoiceOutcome) => void
+    mocks.transcribe.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await click(mic())
     await settle()
     await enter()
+    await settle()
     expect(onSend).not.toHaveBeenCalled()
     await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    await settle()
+    expect(onSend).not.toHaveBeenCalled()
     expect(sendButton().disabled).toBe(false)
     await enter()
     expect(onSend).toHaveBeenCalledTimes(1)
-    expect(mocks.transcribe).not.toHaveBeenCalled()
+    // The clip already on the wire keeps its turn until it is answered; the answer comes too late to send anything.
+    await act(async () => answer({ ok: true, text: 'late' }))
+    await settle()
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(mocks.draft).toBe('ship it')
+  })
+
+  it('does not send when the last phrase fails, and keeps the draft for Retry', async () => {
+    mocks.transcribe.mockResolvedValue({ ok: false, reason: 'failed' })
+    await click(mic())
+    await settle()
+    await enter()
+    await settle()
+    expect(onSend).not.toHaveBeenCalled()
+    expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Retry')).toBe(true)
+    expect(mocks.draft).toBe('ship it')
   })
 
   it('allows them again after a failure, and sending withdraws its Retry', async () => {

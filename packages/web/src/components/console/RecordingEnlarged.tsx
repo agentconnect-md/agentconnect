@@ -43,7 +43,7 @@ export function useEnlargedRecording({
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   // Remembered for as long as the page is open.
   const [reading, setReading] = useState(true)
-  const file = transcript && !transcript.paged && !transcript.live ? transcript.file.data : undefined
+  const file = transcript && !transcript.live ? transcript.file.data : undefined
   const { segments, clock } = useMemo(
     () => ({
       segments: file ? (transcriptFilePage(file).segments ?? []) : [],

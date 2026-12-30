@@ -557,7 +557,6 @@ export function buildHttpApp(
     computerRepo,
     new PgGithubAppRepo(prisma),
     agentMcpToolPolicyRepo,
-    configOverrides?.MEETINGS_ENABLED === true,
     // As the container binds it: the agent's integration gates the spec only where a meeting service is configured.
     depsOverrides?.agentMeetingIntegration
       ? { has: async (agentId: string) => (await depsOverrides.agentMeetingIntegration!.get(agentId)) !== null }

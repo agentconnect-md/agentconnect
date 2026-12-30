@@ -50,10 +50,10 @@ const remove = (app: HttpApp, agentId: string) => app.app.inject({ method: 'DELE
 const revision = async (id: string) =>
   (await prisma.agent.findUniqueOrThrow({ where: { id }, select: { configRevision: true } })).configRevision
 
-async function agent(name: string, runtimeOverrides?: Record<string, unknown>): Promise<string> {
+async function agent(name: string): Promise<string> {
   if (!(await prisma.daemon.findUnique({ where: { id: DAEMON } }))) await seedDaemon(prisma, DAEMON)
   const agentId = randomUUID()
-  await seedAgent(prisma, agentId, { daemonId: DAEMON, name, ...(runtimeOverrides ? { runtimeOverrides } : {}) })
+  await seedAgent(prisma, agentId, { daemonId: DAEMON, name })
   return agentId
 }
 
@@ -114,9 +114,8 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     expect(await prisma.agentMeetingIntegration.count()).toBe(0)
   })
 
-  it("ships the agent's meetings only while it has the integration, ignoring the first build's setting", async () => {
+  it("ships the agent's meetings only while it has the integration", async () => {
     const agentId = await agent('meet-on')
-    const firstBuild = await agent('meet-old', { meetings: { enabled: true, location: null, notes: true } })
     const { app, spy } = appWith({ service: true })
     const start = await revision(agentId)
 
@@ -134,11 +133,6 @@ describe("an agent's Google Meeting integration (google-meeting-service.md §14)
     await remove(app, agentId)
     expect(spy.specOf(agentId)?.meetings).toBeNull()
     expect(spy.specOf(agentId)?.configRevision).toBe(String(start + 2n))
-
-    // The first build's switch alone does not make an agent a notetaker where a meeting service runs.
-    expect(spy.specOf(firstBuild)).toBeUndefined()
-    await prisma.agent.update({ where: { id: firstBuild }, data: { displayName: 'Old' } })
-    expect(await prisma.agentMeetingIntegration.findUnique({ where: { agentId: firstBuild } })).toBeNull()
   })
 
   it('is refused while the plan leaves meetings out, keeps its row and revision, and can still be removed', async () => {

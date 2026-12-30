@@ -2,7 +2,7 @@
   "private": true,
   "name": "@agentconnect.md/meeting",
   "version": "2.0.0-dev",
-  "description": "AgentConnect Google Meet join module — launches a headful Chrome on its own display and joins a meeting as a guest or a signed-in bot over the DevTools protocol, bundled into the daemon and the Computer desktop daemon, and the meeting service's runner",
+  "description": "AgentConnect Google Meet join module — launches a headful Chrome on its own display and joins a meeting as a guest or a signed-in bot over the DevTools protocol, and the meeting service's runner",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

@@ -265,7 +265,7 @@ spec:
             {{- if hasKey $.Values.controlPlane.extraEnv "MEETINGS_ENABLED" }}
             {{- fail "controlPlane.extraEnv.MEETINGS_ENABLED collides with the features block: flip features.meetings instead" }}
             {{- end }}
-            # The meeting notetaker (meeting-notetaker.md §8.1); off unless features.meetings turns it on with the console flag.
+            # Google Meeting (google-meeting-service.md §4.5); off unless features.meetings turns it on with the console flag.
             - name: MEETINGS_ENABLED
               value: {{ ternary "true" "false" (eq .Values.features.meetings true) | quote }}
             {{- if $meetingService }}

@@ -656,14 +656,9 @@ and operator control of deployment secrets.
   admission (`handlePermissionChoice`); anything else is refused and changes nothing. A tap on a
   settled or unknown card only replaces the card, without asking core.
 
-- **Meeting content rests only in the meeting service, once its milestones land**
-  (`google-meeting-service.md` §3.3, §10, §20). Built today (milestone 2): the meeting pods, the runner
-  endpoint and uploads, the IdP and the scheduler; the only join is the operator's `meetings join`. The
-  Control Plane's join check and event relay, the signed tool token, the owner-session read rule and
-  download URLs arrive with milestone 3, and the retention purge with milestone 4. Until milestone 5
-  the first build (`meeting-notetaker.md`) still runs under the same `features.meetings` flag: daemons
-  join meetings themselves or through a Computer, and the Control Plane accepts a meeting's notes with
-  its recording as an artifact. The target: the CP keeps no meeting table and carries no meeting
+- **Meeting content rests only in the meeting service**
+  (`google-meeting-service.md` §3.3, §10). No daemon and no Computer joins a meeting, and the Control Plane
+  accepts no recording as an artifact. The CP keeps no meeting table and carries no meeting
   content, only the owner session reads a meeting, and the service's copies expire
   `MEETING_RETENTION_DAYS` (7 by default) after the meeting ends, apart from what an agent publishes as
   an artifact. The operator's CLI (`meetings get`, `meetings download`) reads every organization's
@@ -765,8 +760,9 @@ and operator control of deployment secrets.
   conversation, a user or any other field. The Control Plane adds it only when that agent is placed on the
   daemon that sent it, under the same mutation lease and placement check as `usage/report`, writes the row for
   the organization of its own record of the agent, and adds a report id once. A daemon can therefore overstate
-  only the count of an organization whose agents it serves; that is stated, not a finding, and the figure is a
-  view of use and bills nothing. In scope: a report counted for an agent placed on another daemon or belonging
+  only the count of an organization whose agents it serves; that is stated, not a finding. The figure bills
+  nothing. That organization's voice input budget for the hour is summed from it (`webchat-voice-input.md`
+  §5.2), so overstating it can use up that one organization's hour and no other's. In scope: a report counted for an agent placed on another daemon or belonging
   to another organization, an organization taken from the frame or the envelope instead of the agent's record,
   a report id added twice, a report carrying audio, text, a user or a conversation, and the route serving
   another organization's count or serving it to someone who is not a member.

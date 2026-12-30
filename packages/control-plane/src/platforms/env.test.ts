@@ -32,6 +32,7 @@ import { createMattermostCpProvider } from './mattermost/provider.js'
 /** Every supported deployment key. */
 const EXPECTED_KEYS = [
   'ACK_TIMEOUT_MS',
+  'WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR',
   'AGENTCONNECT_INTERNAL_ALLOWED_HOSTS',
   'AHP_MODE',
   'AHP_PUBLIC_ACCESS',
@@ -200,6 +201,13 @@ const MINIMAL_ENV = {
 describe('composed AppConfigSchema', () => {
   it('accepts exactly the supported deployment keys', () => {
     expect(Object.keys(AppConfigSchema.shape).sort()).toEqual([...EXPECTED_KEYS].sort())
+  })
+
+  it("reads an empty voice input budget as unset, so a blank variable does not turn every organization's voice input off", () => {
+    const budget = (value?: string) =>
+      loadConfig({ ...MINIMAL_ENV, ...(value === undefined ? {} : { WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: value }) })
+        .WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
+    expect([budget(), budget(''), budget('0'), budget('600')]).toEqual([14_400, 14_400, 0, 600])
   })
 
   it('blocks every native integration in the connector catalog by default', () => {

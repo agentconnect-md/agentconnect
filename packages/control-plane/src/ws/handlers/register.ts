@@ -34,7 +34,6 @@ import {
   ARTIFACT_LINKS_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
   ARTIFACT_ORGANIZATION_READ_FEATURE,
-  ARTIFACT_RECORDINGS_FEATURE,
   MEMORY_TRANSACTION_V1_FEATURE,
   PROVIDER_CREDENTIALS_V1_FEATURE,
   REPO_CANDIDATES_V1_FEATURE,
@@ -73,6 +72,7 @@ import {
   HANDBOOK_SESSION_EVIDENCE_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   WEBCHAT_VOICE_USAGE_V1_FEATURE,
+  WEBCHAT_VOICE_BUDGET_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
   GITCRED_PROVIDER_V2_FEATURE,
   GITEA_V1_FEATURE,
@@ -99,12 +99,6 @@ import {
   MEETING_SERVICE_NOTES_FEATURE
 } from '@agentconnect.md/protocol'
 import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-browser'
-import {
-  MEETINGS_FEATURE,
-  NOTES_MEETING_ATTENDEES_FEATURE,
-  NOTES_MEETING_FEATURE,
-  NOTES_MEETING_RECORDING_FEATURE
-} from '@agentconnect.md/protocol/meetings'
 import { AgentId, DaemonId } from '../../domain/ids.js'
 import type { Handler } from './index.js'
 import { clearAwaitingApprovals } from '../approval-waits.js'
@@ -240,9 +234,7 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
             ARTIFACT_FORK_FEATURE,
             ARTIFACT_SHARING_FEATURE,
             ARTIFACT_ORGANIZATION_READ_FEATURE,
-            ...(deps.artifacts.foldersServed() ? [ARTIFACT_FOLDERS_FEATURE] : []),
-            // google-meeting-service.md §7.3: recordings beside an artifact's document, where a meeting service is configured.
-            ...(deps.artifacts.recordingsServed() ? [ARTIFACT_RECORDINGS_FEATURE] : [])
+            ...(deps.artifacts.foldersServed() ? [ARTIFACT_FOLDERS_FEATURE] : [])
           ]
         : []),
       // webchat-preset-agentconnect-mcp.md §5.3: this CP slides an active remote MCP grant's expiry in place.
@@ -273,6 +265,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.agentSkillSourceStatus ? [AGENT_SKILL_STATUS_V1_FEATURE] : []),
       // webchat-voice-input.md §5.2: this CP adds `usage/webchat-voice`; a daemon sends none without it.
       ...(deps.webchatVoiceUsage ? [WEBCHAT_VOICE_USAGE_V1_FEATURE] : []),
+      // …and §5.2: this CP holds the organization's budget; a daemon keeps its own without it.
+      ...(deps.webchatVoiceUsage ? [WEBCHAT_VOICE_BUDGET_V1_FEATURE] : []),
       AGENT_EXISTS_FEATURE,
       // k8s-daemon-pool.md §4: …and says WHERE a surviving agent is placed, so the pool's
       // reconciler can tell one that is gone from one that moved off the set.
@@ -318,18 +312,12 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       SESSION_EXECUTORS_V1_FEATURE,
       // assistant-mode.md §5.14: this CP takes follow-up watches and sends their wakes.
       ...(deps.followUpWatch ? [FOLLOW_UP_WATCH_FEATURE] : []),
-      // meeting-notetaker.md §8.1: this CP ships agents' Meetings and grants meeting tokens; a daemon offers no meeting tool without it.
-      ...(deps.meetingsEnabled === true ? [MEETINGS_FEATURE] : []),
       // google-meeting-service.md §9.1: this CP signs meeting service tokens and relays the service's events.
       ...(deps.meetingGrants ? [MEETING_SERVICE_FEATURE] : []),
       ...(deps.meetingGrants && deps.meetingScreenRecording ? [MEETING_SCREENS_FEATURE] : []),
       // …and files the owner session's notes of a meeting in Meeting Notes, its recording and transcript beside them (§8.4), which needs the artifact store.
       ...(deps.meetingGrants && deps.artifacts?.meetingNotesServed()
         ? [MEETING_SERVICE_NOTES_FEATURE, MEETING_NOTES_PANEL_FEATURE]
-        : []),
-      // …and files meeting notes in Notes (§6), with the call's recording, which need the artifact store.
-      ...(deps.meetingsEnabled === true && deps.artifacts
-        ? [NOTES_MEETING_FEATURE, NOTES_MEETING_ATTENDEES_FEATURE, NOTES_MEETING_RECORDING_FEATURE]
         : []),
       // capability-requests.md: this CP takes `capability/*` and sends `session/capability-settled`.
       ...(deps.capabilityRequests ? [CAPABILITY_REQUESTS_FEATURE] : []),

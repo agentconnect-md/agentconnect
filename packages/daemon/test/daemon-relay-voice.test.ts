@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WireError } from '@agentconnect.md/connection'
 import {
   RD_WEBCHAT_VOICE_V1,
+  WEBCHAT_VOICE_BUDGET_V1_FEATURE,
   WEBCHAT_VOICE_FEATURE,
   buildRelayDaemonFrame,
   decodeRelayDaemonFrame,
@@ -169,7 +171,7 @@ describe('the transcribe op at the daemon', () => {
     })
   })
 
-  it('reports the count of a served call to the Control Plane when the daemon stops, as an agent, a day and two numbers', async () => {
+  it('reports the count of a served call to the Control Plane as it is counted, as an agent, a day and two numbers', async () => {
     process.env.WEBCHAT_VOICE_ENABLED = '1'
     const { internal, op, chat } = await start()
     const emitWebchatVoiceUsage = vi.fn(() => 'sent' as const)
@@ -181,9 +183,7 @@ describe('the transcribe op at the daemon', () => {
     vi.stubGlobal('fetch', async () => Response.json({ text: 'hello', usage: { type: 'duration', seconds: 2 } }))
     expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({ accepted: true })
     await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
-    // Nothing leaves before the minute is up; the stop sends what is held while the link is still there.
-    expect(emitWebchatVoiceUsage).not.toHaveBeenCalled()
-    await daemons.splice(0)[0]!.stop()
+    // It waits for no timer: the Control Plane's budget reads what has arrived before the next clip asks.
     expect(emitWebchatVoiceUsage.mock.calls).toEqual([
       [
         {
@@ -195,6 +195,37 @@ describe('the transcribe op at the daemon', () => {
         }
       ]
     ])
+    await daemons.splice(0)[0]!.stop()
+    expect(emitWebchatVoiceUsage).toHaveBeenCalledTimes(1)
+  })
+
+  it('names voice input on the credential request only toward a Control Plane that holds the budget, and answers limited where it refuses', async () => {
+    process.env.WEBCHAT_VOICE_ENABLED = '1'
+    const { internal, op, chat, relayed } = await start()
+    const key = { credentials: { apiKey: 'sk-test', endpoint: null, headers: {} } }
+    const requestProviderCredentials = vi.fn(async (_request: unknown, _signal?: AbortSignal) => key)
+    let held = false
+    internal.cpClient = {
+      requestProviderCredentials,
+      supportsServerFeature: (feature: string) => held && feature === WEBCHAT_VOICE_BUDGET_V1_FEATURE,
+      stop: async () => undefined
+    }
+    vi.stubGlobal('fetch', async () => Response.json({ text: 'hello', usage: { type: 'duration', seconds: 2 } }))
+    expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({ accepted: true })
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(1))
+    expect(requestProviderCredentials).toHaveBeenLastCalledWith({ agentId, provider: 'openai' }, expect.anything())
+
+    held = true
+    requestProviderCredentials.mockRejectedValueOnce(new WireError('RATE_LIMITED', 'the budget is used', false))
+    expect(await op({ op: 'transcribe', callId, audio, userId: 'user-1' })).toMatchObject({ accepted: true })
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(2))
+    expect(requestProviderCredentials).toHaveBeenLastCalledWith(
+      { agentId, provider: 'openai', purpose: 'webchat-voice' },
+      expect.anything()
+    )
+    expect(relayed()[1]).toMatchObject({
+      frame: { payload: { event: { output: { event: { outcome: { ok: false, reason: 'limited' } } } } } }
+    })
   })
 
   it('answers a frame sent again from its ack memory: one accepted ack and one provider call', async () => {

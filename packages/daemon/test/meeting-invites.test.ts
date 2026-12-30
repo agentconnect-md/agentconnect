@@ -13,7 +13,6 @@ import {
   type InviteServicePort,
   type MeetingInvitesDeps
 } from '../src/meetings/invites.js'
-import { Meetings, type MeetingJoinRequest, type MeetingJoinResult } from '../src/meetings/service.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { MEETING_INVITE_SCHEMA, type MeetingInviteRow } from '../src/store/meeting-invites.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
@@ -91,11 +90,13 @@ async function newStore(): Promise<LocalStore> {
   return opened
 }
 
+type ServiceJoin = Parameters<InviteServicePort['join']>[0]
+
 interface Harness {
   scheduler: MeetingInviteScheduler
   store: LocalStore
   clock: { now: number }
-  joins: MeetingJoinRequest[]
+  joins: ServiceJoin[]
   notices: { invite: MeetingInviteRow; text: string }[]
   timers: { fn: () => void; ms: number }[]
   setSpec(spec: AgentMeetingsSpec | undefined): void
@@ -106,7 +107,7 @@ async function harness(
   opts: {
     store?: LocalStore
     now?: number
-    join?: (req: MeetingJoinRequest) => Promise<MeetingJoinResult>
+    join?: (req: ServiceJoin) => Promise<InviteServiceJoin>
     served?: boolean
     mayRun?: boolean
     service?: InviteServicePort
@@ -116,38 +117,31 @@ async function harness(
 ): Promise<Harness> {
   const s = opts.store ?? (await newStore())
   const clock = { now: opts.now ?? START - 2 * 60 * 60_000 }
-  const joins: MeetingJoinRequest[] = []
+  const joins: ServiceJoin[] = []
   const notices: Harness['notices'] = []
   const timers: Harness['timers'] = []
   let spec: AgentMeetingsSpec | undefined = SPEC
   const deps: MeetingInvitesDeps = {
     invites: () => s.meetingInvites,
     series: () => s.meetingSeries,
-    join:
-      opts.join ??
-      (async (req) => {
+    service: opts.service ?? {
+      served: () => opts.served ?? true,
+      join: async (req) => {
         joins.push(req)
-        return {
-          meetingId: `00000000-0000-4000-8000-00000000000${joins.length}`,
-          code: req.code,
-          link: `https://meet.google.com/${req.code}`,
-          state: 'joining',
-          attempts: 0,
-          startedAt: new Date(clock.now).toISOString(),
-          existing: false,
-          message: 'joining'
-        }
-      }),
-    served: () => opts.served ?? true,
-    ...(opts.service ? { service: opts.service } : {}),
+        return (
+          (await opts.join?.(req)) ?? {
+            kind: 'joined',
+            meetingId: `00000000-0000-4000-8000-00000000000${joins.length}`
+          }
+        )
+      }
+    },
     spec: () => spec,
     agents: () => [{ id: AGENT }],
     mayRun: () => opts.mayRun ?? true,
-    orgFor: () => 'org-1',
     isMember: async (_agentId, requester) => (await opts.isMember?.(requester)) ?? true,
     isMemberAddress: opts.isMemberAddress ?? (async () => false),
     zoneOf: async () => undefined,
-    sessionId: async () => 'session-1',
     notify: async (invite, text) => {
       notices.push({ invite, text })
       return true
@@ -321,7 +315,7 @@ describe('receiving an invite', () => {
 })
 
 describe('the invite sweep', () => {
-  it('joins a minute before the start, as the sender, titled and with the attendees', async () => {
+  it('joins a minute before the start, as the sender, with a key of its own', async () => {
     const h = await harness()
     await h.scheduler.receive(mail(ics()))
     h.clock.now = START - INVITE_JOIN_LEAD_MS - 1
@@ -332,13 +326,11 @@ describe('the invite sweep', () => {
     expect(h.joins).toEqual([
       {
         agentId: AGENT,
-        orgId: 'org-1',
-        code: 'abc-defg-hij',
+        asker: { ...mail('').conversation, key: KEY },
+        hosted: 'other',
         requester: ALICE,
-        requesterName: 'Alice',
-        session: { key: KEY, id: 'session-1' },
-        title: 'Release planning',
-        attendees: ['alice@corp.example.test', 'helper@mail.example.test', 'bob@corp.example.test']
+        url: 'https://meet.google.com/abc-defg-hij',
+        idempotencyKey: inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START })
       }
     ])
     expect(await h.row()).toMatchObject({ state: 'joined', meetingId: '00000000-0000-4000-8000-000000000001' })
@@ -376,17 +368,17 @@ describe('the invite sweep', () => {
   })
 
   it('leaves a replacement written while a join runs for its own time', async () => {
-    let release: ((result: MeetingJoinResult) => void) | undefined
+    let release: ((result: InviteServiceJoin) => void) | undefined
     const h = await harness({
       now: START - 30_000,
-      join: () => new Promise<MeetingJoinResult>((resolve) => (release = resolve))
+      join: () => new Promise<InviteServiceJoin>((resolve) => (release = resolve))
     })
     await h.scheduler.receive(mail(ics()))
     const sweep = h.scheduler.sweep()
     await expect.poll(() => release).toBeDefined()
     const later = START + 2 * 60 * 60_000
     await h.scheduler.receive(mail(ics({ sequence: 1, start: later, end: later + 3_600_000 })))
-    release!({ state: 'failed', reason: 'unsupported', message: 'cannot join' })
+    release!({ kind: 'refused', message: 'cannot join' })
     await sweep
     expect(await h.row()).toMatchObject({ state: 'scheduled', startAt: later, sequence: 1 })
     expect(h.notices).toEqual([])
@@ -398,7 +390,7 @@ describe('the invite sweep', () => {
     first.scheduler.stop()
     const next = await harness({ store: first.store, now: START - 10_000 })
     await next.scheduler.sweep()
-    expect(next.joins.map((j) => j.code)).toEqual(['abc-defg-hij'])
+    expect(next.joins.map((j) => j.url)).toEqual(['https://meet.google.com/abc-defg-hij'])
     expect((await next.row())?.state).toBe('joined')
   })
 
@@ -450,17 +442,17 @@ describe('the invite sweep', () => {
   it('tells the conversation when the join is refused', async () => {
     const h = await harness({
       now: START,
-      join: async () => ({ state: 'failed', reason: 'no_credential', message: 'Meetings need an OpenAI key.' })
+      join: async () => ({ kind: 'refused', message: 'the organization is out of credits.' })
     })
     await h.scheduler.receive(mail(ics()))
     await h.scheduler.sweep()
     expect((await h.row())?.state).toBe('failed')
     expect(h.notices).toHaveLength(1)
     expect(h.notices[0]!.text).toContain('"Release planning" (Google Meet abc-defg-hij)')
-    expect(h.notices[0]!.text).toContain('Meetings need an OpenAI key.')
+    expect(h.notices[0]!.text).toContain('the organization is out of credits.')
   })
 
-  it('joins only for a member: an outsider or someone who left is refused, an unanswered question waits', async () => {
+  it('joins only for a member: an outsider or someone who left is refused, an unanswered question is the service’s to ask', async () => {
     const left = await harness({ isMember: async () => false })
     await left.scheduler.receive(mail(ics()))
     const outside = await harness()
@@ -472,33 +464,12 @@ describe('the invite sweep', () => {
       expect((await h.row())?.state).toBe('failed')
       expect(h.notices.map((n) => n.text)).toEqual([expect.stringContaining('someone outside the organization')])
     }
-    const asked: unknown[] = []
-    const service: InviteServicePort = {
-      served: () => true,
-      join: async (req) => {
-        asked.push(req)
-        return { kind: 'joined', meetingId: '00000000-0000-4000-8000-000000000001' }
-      }
-    }
-    const gone = await harness({ service, isMember: async () => false })
-    await gone.scheduler.receive(mail(ics()))
-    gone.clock.now = START
-    await gone.scheduler.sweep()
-    expect([asked.length, (await gone.row())?.state]).toEqual([0, 'failed'])
-    let away = true
-    const waits = await harness({
-      isMember: async () => {
-        if (away) throw new Error('the Control Plane is away')
-        return true
-      }
-    })
-    await waits.scheduler.receive(mail(ics()))
-    waits.clock.now = START
-    await waits.scheduler.sweep()
-    expect([(await waits.row())?.state, waits.joins.length]).toEqual(['scheduled', 0])
-    away = false
-    await waits.scheduler.sweep()
-    expect([(await waits.row())?.state, waits.joins.length]).toEqual(['joined', 1])
+    // While nobody can say, the service is asked: its grant checks the member again.
+    const unknown = await harness({ isMember: async () => await Promise.reject(new Error('away')) })
+    await unknown.scheduler.receive(mail(ics()))
+    unknown.clock.now = START
+    await unknown.scheduler.sweep()
+    expect([(await unknown.row())?.state, unknown.joins.length]).toEqual(['joined', 1])
   })
 
   it('drops invites a day after their event ended', async () => {
@@ -513,106 +484,11 @@ describe('the invite sweep', () => {
   })
 })
 
-describe('an invite and a manual join of the same meeting', () => {
-  it('collapse into one meeting, which keeps the first requester', async () => {
-    const s = await newStore()
-    const clock = { now: START - 30_000 }
-    const meetings = new Meetings({
-      records: () => s.meetings,
-      ownerId: () => undefined,
-      served: () => true,
-      spec: () => SPEC,
-      agentName: () => 'Ada',
-      hasCredential: async () => true,
-      computer: {
-        wake: async () => undefined,
-        connect: async () => ({
-          call: async (_name, args) => ({
-            content: [
-              { type: 'text', text: JSON.stringify({ meetingId: args.meetingId, state: 'waiting', attempts: 1 }) }
-            ]
-          }),
-          close: async () => undefined
-        })
-      },
-      notify: async () => true,
-      now: () => clock.now,
-      sleep: () => new Promise((resolve) => setTimeout(resolve, 5)),
-      log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
-    })
-    try {
-      const bob: ReadAsker = { kind: 'member', platform: 'slack', integrationId: 'int-1', userId: 'U0BOB' }
-      const manual = await meetings.join({
-        agentId: AGENT,
-        orgId: 'org-1',
-        code: 'abc-defg-hij',
-        requester: bob,
-        session: { key: 'slack:C1:1.1:agent-a', id: 'session-2' }
-      })
-      if (!('meetingId' in manual)) throw new Error(manual.message)
-      const h = await harness({ store: s, now: clock.now, join: (req) => meetings.join(req) })
-      await h.scheduler.receive(mail(ics()))
-      await h.scheduler.sweep()
-      const row = await h.row()
-      expect(row).toMatchObject({ state: 'joined', meetingId: manual.meetingId })
-      const record = await s.meetings.get(AGENT, manual.meetingId)
-      expect(record).toMatchObject({ requester: bob, title: null, attendees: null })
-      expect(await s.meetings.live({ agentIds: [AGENT] })).toHaveLength(1)
-    } finally {
-      await meetings.stop()
-    }
-  })
-
-  it('records the title and attendees on a meeting the invite started', async () => {
-    const s = await newStore()
-    const clock = { now: START - 30_000 }
-    const meetings = new Meetings({
-      records: () => s.meetings,
-      ownerId: () => undefined,
-      served: () => true,
-      spec: () => SPEC,
-      agentName: () => 'Ada',
-      hasCredential: async () => true,
-      computer: {
-        wake: async () => undefined,
-        connect: async () => ({
-          call: async (_name, args) => ({
-            content: [
-              { type: 'text', text: JSON.stringify({ meetingId: args.meetingId, state: 'waiting', attempts: 1 }) }
-            ]
-          }),
-          close: async () => undefined
-        })
-      },
-      notify: async () => true,
-      now: () => clock.now,
-      sleep: () => new Promise((resolve) => setTimeout(resolve, 5)),
-      log: { info: () => undefined, warn: () => undefined, debug: () => undefined }
-    })
-    try {
-      const h = await harness({ store: s, now: clock.now, join: (req) => meetings.join(req) })
-      await h.scheduler.receive(mail(ics()))
-      await h.scheduler.sweep()
-      const row = await h.row()
-      const record = await s.meetings.get(AGENT, row!.meetingId!)
-      expect(record).toMatchObject({
-        requester: ALICE,
-        title: 'Release planning',
-        attendees: ['alice@corp.example.test', 'helper@mail.example.test', 'bob@corp.example.test'],
-        sessionKey: KEY
-      })
-    } finally {
-      await meetings.stop()
-    }
-  })
-})
-
 describe('an invite through the meeting service (google-meeting-service.md §13)', () => {
-  type ServiceJoin = Parameters<InviteServicePort['join']>[0]
-  const service = (answer: (req: ServiceJoin) => InviteServiceJoin, served = true) => {
+  const service = (answer: (req: ServiceJoin) => InviteServiceJoin) => {
     const calls: ServiceJoin[] = []
     const port: InviteServicePort = {
-      served: () => served,
+      served: () => true,
       join: async (req) => {
         calls.push(req)
         return answer(req)
@@ -631,26 +507,6 @@ describe('an invite through the meeting service (google-meeting-service.md §13)
     )
     expect(inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'xyz-abcd-efg', startAt: START })).not.toBe(key)
     expect(inviteIdempotencyKey({ uid: 'event-2@example.test', code: 'abc-defg-hij', startAt: START })).not.toBe(key)
-  })
-
-  it('calls the service instead of the first build, as the sender, with the key', async () => {
-    const { port, calls } = service(() => ({ kind: 'joined', meetingId: MEETING }))
-    const h = await harness({ service: port, served: false })
-    expect(await h.scheduler.receive(mail(ics()))).toBe('consumed')
-    h.clock.now = START - INVITE_JOIN_LEAD_MS
-    await h.scheduler.sweep()
-    expect(h.joins).toEqual([])
-    expect(calls).toEqual([
-      {
-        agentId: AGENT,
-        asker: { ...mail('').conversation, key: KEY },
-        hosted: 'other',
-        requester: ALICE,
-        url: 'https://meet.google.com/abc-defg-hij',
-        idempotencyKey: inviteIdempotencyKey({ uid: 'event-1@example.test', code: 'abc-defg-hij', startAt: START })
-      }
-    ])
-    expect(await h.row()).toMatchObject({ state: 'joined', meetingId: MEETING })
   })
 
   it.each([

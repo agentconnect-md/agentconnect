@@ -75,7 +75,6 @@ export function MeetingRecordingBody({
   const name = meetingName(recording, useTranslations('Integrations.googleMeeting.quickJoin')('recent.unnamed'))
   // Whoever may view the notes may read the transcript; it is asked for only where a player can go along with it.
   const transcript = useNotesTranscript(
-    recording.notesArtifactId ?? '',
     recording.notesArtifactId && recording.files.length > 0 ? recording.meetingId : undefined
   )
   const players = useRef(new Map<number, RecordingHandle>())

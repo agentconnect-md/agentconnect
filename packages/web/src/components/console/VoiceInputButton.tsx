@@ -25,6 +25,7 @@ import {
   insertPhrase,
   markVoiceUnavailable,
   voiceInputAvailable,
+  voiceInputOff,
   voiceMarkedUnavailable,
   WEBCHAT_VOICE_FEATURE
 } from '@/lib/webchat-voice'
@@ -37,6 +38,7 @@ const ERROR_KEY = {
   failed: 'errorFailed',
   limited: 'errorLimited'
 } as const satisfies Record<VoiceError, string>
+const PRESUMED_RELAY = [WEBCHAT_VOICE_FEATURE] as const
 const NOTE_KEY = {
   limit: 'noteLimit',
   behind: 'noteBehind',
@@ -165,6 +167,7 @@ export function VoiceWaveform({
 export function VoiceInputButton({
   voice,
   sessionId,
+  openSession,
   daemonFeatures,
   scope,
   textareaRef,
@@ -173,8 +176,10 @@ export function VoiceInputButton({
   unreachable = false
 }: {
   voice: VoiceInput
-  /** The session whose open webchat socket carries the clips. */
-  sessionId: string
+  /** The session whose open webchat socket carries the clips; none yet in a composer that opens its conversation on send. */
+  sessionId: string | undefined
+  /** Such a composer's way to open that conversation early: asked for when the first clip is cut, and again for each clip until it yields an id. */
+  openSession?: () => Promise<string | undefined>
   /** What the daemon that owns the page's agent registered, or undefined before it is known. */
   daemonFeatures: readonly string[] | undefined
   /** The draft dictated into; when it changes, a recording and anything held for Retry go with the old one. */
@@ -192,13 +197,15 @@ export function VoiceInputButton({
   // The relay is asked only where the deployment offers voice input and the daemon already serves it.
   const offered = featureFlagEnabled('voice-input')
   const served = offered && daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
-  const relayFeatures = served ? getPgRelayFeatures(sessionId) : undefined
+  // Before its conversation is open such a composer cannot ask the relay, which then answers the first clip itself.
+  const known = served && sessionId ? getPgRelayFeatures(sessionId) : undefined
+  const relayFeatures = known ?? (served && openSession ? PRESUMED_RELAY : undefined)
   // Read after mount: the server render has no microphone to ask about.
   const [canRecord, setCanRecord] = useState(false)
   useEffect(() => setCanRecord(browserCanRecord(globalThis)), [])
   const [refused, setRefused] = useState<string | null>(null)
   const capable = canRecord && served && relayFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
-  // The read the agent's Meetings card makes, asked only where the daemon and the relay already serve voice input.
+  // Whether the organization has an OpenAI key, asked only where the daemon and the relay already serve voice input.
   const { data: providerKeys } = useSWR(capable ? consoleKeys.providerKeys(activeOrg?.id) : null, ([, id]) =>
     fetchProviderKeys(id)
   )
@@ -209,14 +216,18 @@ export function VoiceInputButton({
       relayFeatures,
       canRecord,
       providerKeys,
-      markedUnavailable: refused === sessionId || voiceMarkedUnavailable(sessionId)
+      organizationOff: voiceInputOff(activeOrg),
+      markedUnavailable: sessionId !== undefined && (refused === sessionId || voiceMarkedUnavailable(sessionId))
     })
 
   // The last insert until the page has put the caret after it: a background page runs no animation frame, and the next phrase must still follow this one.
   const placing = useRef<{ before: string; value: string; caret: number } | null>(null)
   useEffect(() => {
     voice.bind({
-      transcribe: (clip, signal) => pgTranscribe(sessionId, clip, signal),
+      transcribe: async (clip, signal) => {
+        const id = sessionId ?? (await openSession?.())
+        return id ? pgTranscribe(id, clip, signal) : { ok: false, reason: 'failed' }
+      },
       insert: (text) => {
         const box = textareaRef.current
         const shown = box?.value ?? ''
@@ -238,6 +249,7 @@ export function VoiceInputButton({
         })
       },
       onUnavailable: () => {
+        if (!sessionId) return
         markVoiceUnavailable(sessionId)
         setRefused(sessionId)
       }
@@ -360,7 +372,8 @@ export function VoiceInputMessage({
       {text && !open ? (
         <div
           data-voice-capsule=""
-          className="pointer-events-auto flex min-h-7 w-max max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] border border-(--border-default) bg-(--surface-card) px-3 py-[5px] font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm)"
+          // The notice is a sentence too long for one line, so it is a card with its buttons on a row of their own; the rest is a capsule.
+          className={`pointer-events-auto flex max-w-full border border-(--border-default) bg-(--surface-card) px-3 font-sans text-[12px] font-normal leading-normal shadow-(--shadow-sm) ${snapshot.confirming ? 'w-[360px] flex-col gap-2 rounded-lg py-[10px]' : 'min-h-7 w-max flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-[14px] py-[5px]'}`}
         >
           {snapshot.confirming ? null : (
             <span
@@ -371,14 +384,14 @@ export function VoiceInputMessage({
             {text}
           </span>
           {snapshot.confirming ? (
-            <>
-              <Button size="xs" onClick={answer(() => voice.confirm())}>
-                {t('noticeStart')}
-              </Button>
+            <span className="flex justify-end gap-1">
               <Button size="xs" variant="ghost" onClick={answer(() => voice.dismiss())}>
                 {t('noticeCancel')}
               </Button>
-            </>
+              <Button size="xs" onClick={answer(() => voice.confirm())}>
+                {t('noticeStart')}
+              </Button>
+            </span>
           ) : snapshot.retry ? (
             <Button size="xs" variant="secondary" onClick={answer(() => voice.retry())}>
               {t('retry')}

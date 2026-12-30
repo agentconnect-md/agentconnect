@@ -2,6 +2,9 @@
 
 import { Segmented } from '@/components/ui/Segmented'
 import { SendButton } from '@/components/console/SendButton'
+import { VoiceFloat, VoiceInputButton } from '@/components/console/VoiceInputButton'
+import { useSendAfterVoice, useVoiceInput, useVoiceOpen } from '@/lib/use-voice-input'
+import { protocolFor } from '@/components/console/playground/selector'
 import { RuntimeModelSelect } from '@/components/console/RuntimeModelSelect'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { useDecisionsPrototype } from '@/lib/decisions/provider'
@@ -134,17 +137,32 @@ function useAvailableHeight(
   return height
 }
 
+interface Dictation {
+  id: Promise<string | undefined>
+  minted?: string
+}
+
 export default function HomeView() {
   const router = useRouter()
   const t = useTranslations('Home')
   const permissionT = useTranslations('Common.permissionModes')
+  const voiceT = useTranslations('Sessions.voice')
   const locale = useLocale()
   const clock = useScheduleTimeZone()
   const { user } = useProfile()
   const firstName = user.name.trim().split(/\s+/)[0] ?? ''
   const { orgPath, activeOrg } = useOrgs()
   const { agents, daemons, crons, allSessions, usage24h, getAgent, loading, memberSets, orgSetIds } = useConsoleData()
-  const { openPlayground, pgSend, pgSetModel, pgSetEffort, pgSetPermissionPreset, pgStageRuntime } = usePlayground()
+  const {
+    openPlayground,
+    pgAttach,
+    pgDiscard,
+    pgSend,
+    pgSetModel,
+    pgSetEffort,
+    pgSetPermissionPreset,
+    pgStageRuntime
+  } = usePlayground()
   const formatAgo = (iso: string | null): string => {
     if (!iso) return t('time.never')
     const timestamp = Date.parse(iso)
@@ -454,6 +472,63 @@ export default function HomeView() {
     setImageError(null)
   }
 
+  // Dictation needs a conversation's socket before the first message, so the one Send would open is opened when the first clip is cut (webchat-voice-input.md §8.4).
+  const voice = useVoiceInput()
+  const voiceOpen = useVoiceOpen(voice)
+  // Held for the selection it was opened for. `minted` is a playground session this page made for it: Send reuses it, and one never sent is discarded.
+  const dictation = useRef<Dictation | undefined>(undefined)
+  const [dictationId, setDictationId] = useState<string | undefined>(undefined)
+  const playgroundOptions = !multi && gitWorkspace ? { worktree } : undefined
+  const selectionKey = [coordinated, agent?.id, ...members.map((m) => m.id), playgroundOptions?.worktree].join('|')
+  const openDictation = (): Promise<string | undefined> => {
+    if (dictation.current) return dictation.current.id
+    if (!agent) return Promise.resolve(undefined)
+    const target = agent
+    const entry: Dictation = { id: Promise.resolve(undefined) }
+    dictation.current = entry
+    const mint = (options?: Parameters<typeof openPlayground>[2]): string =>
+      (entry.minted = openPlayground(target, options?.coordinator ? undefined : members, options))
+    entry.id =
+      coordinated && activeOrg
+        ? openCoordinatorConversation(activeOrg.id, target.id).then(
+            (opened) => {
+              // The page was left or the selection changed while the coordinator opened: nothing is opened for a composer that no longer asks.
+              if (dictation.current !== entry) return undefined
+              if (!opened.sessionId) return mint({ conversationId: opened.conversationId, coordinator: true })
+              pgAttach(opened.sessionId, target.id, opened.conversationId)
+              return opened.sessionId
+            },
+            () => undefined
+          )
+        : Promise.resolve(mint(playgroundOptions))
+    void entry.id.then((id) => {
+      if (dictation.current !== entry) return
+      // A coordinator that did not open is asked for again by the next clip.
+      if (id) setDictationId(id)
+      else dictation.current = undefined
+    })
+    return entry.id
+  }
+  /** The dictation's session where Send can use it. */
+  const takeDictation = (): string | undefined => {
+    const held = dictation.current
+    dictation.current = undefined
+    setDictationId(undefined)
+    return held?.minted
+  }
+  const discardDictation = useRef(pgDiscard)
+  discardDictation.current = pgDiscard
+  // A session opened for one selection carries no clip for another, on another daemon it may be: it goes when the selection changes and when the page is left, and the next clip opens the new selection's.
+  useEffect(
+    () => () => {
+      const held = dictation.current
+      dictation.current = undefined
+      setDictationId(undefined)
+      if (held?.minted) discardDictation.current(held.minted)
+    },
+    [selectionKey]
+  )
+
   // Send only after the coordinator opens; a refusal leaves the draft available for retry.
   const sendToCoordinator = async (
     target: Agent,
@@ -463,13 +538,18 @@ export default function HomeView() {
     uploaded: typeof readyFiles
   ): Promise<void> => {
     const entry = await openCoordinatorConversation(orgId, target.id)
+    const dictated = takeDictation()
     const id =
-      entry?.sessionId ?? openPlayground(target, undefined, { conversationId: entry.conversationId, coordinator: true })
+      entry?.sessionId ??
+      dictated ??
+      openPlayground(target, undefined, { conversationId: entry.conversationId, coordinator: true })
     pgSend(id, target.id, text, entry?.conversationId, undefined, attached, undefined, uploaded)
     router.push(orgPath(`/sessions/${id}`))
   }
 
   const send = () => {
+    // A message does not leave while its last dictated phrase is still on its way: Send ends the recording and waits for it (webchat-voice-input.md §6.2).
+    if (voice.isOpen()) return voice.sendAfter()
     const text = input.trim()
     if ((!text && !image && !readyFiles.length) || imagePreparing || filesUploading || mention.joining) return
     if (coordinatorPending.current || !agent || !canSend) return // offline / unsigned-in agents can't take a session
@@ -487,7 +567,7 @@ export default function HomeView() {
         })
       return
     }
-    const id = openPlayground(agent, members, !multi && gitWorkspace ? { worktree } : undefined)
+    const id = takeDictation() ?? openPlayground(agent, members, playgroundOptions)
     stagePendingShare(
       id,
       people.map((m) => m.userId)
@@ -515,6 +595,8 @@ export default function HomeView() {
     clearComposer()
     router.push(orgPath(`/sessions/${id}`))
   }
+
+  const sendWaiting = useSendAfterVoice(voice, send)
 
   const sessionsByAgent = useMemo(
     () => new Map((usage24h?.agents ?? []).map((u) => [u.agentId, u.sessions])),
@@ -626,10 +708,11 @@ export default function HomeView() {
   return (
     <div
       {...(agent ? fileDrop.handlers : {})}
-      className="wrap relative max-w-[1000px] max-desktop:px-4 max-desktop:pt-4 max-desktop:pb-6"
+      className="group/home wrap relative max-w-[1000px] max-desktop:px-4 max-desktop:pt-4 max-desktop:pb-6"
     >
       {agent && fileDrop.over ? <FileDropOverlay /> : null}
-      <div className="mb-[18px] flex items-center justify-center gap-3 desktop:mb-[22px]">
+      {/* Where the microphone is offered the greeting keeps the height of the capsule that floats over the composer clear. */}
+      <div className="mb-[18px] flex items-center justify-center gap-3 group-has-[[data-voice-input]]/home:mb-8 desktop:mb-[22px] desktop:group-has-[[data-voice-input]]/home:mb-8 pointer-coarse:group-has-[[data-voice-input]]/home:mb-10">
         <span className="shrink-0">
           <LogoMark size={27} />
         </span>
@@ -645,11 +728,12 @@ export default function HomeView() {
 
       <div
         ref={composerRef}
-        className="card mb-[18px] rounded-[14px] border-(--border-default) shadow-none transition-colors focus-within:border-(--brand)"
+        className="card relative mb-[18px] rounded-[14px] border-(--border-default) shadow-none transition-colors focus-within:border-(--brand)"
         onKeyDown={(event) => {
           if (event.key === 'Escape') setMenu(null)
         }}
       >
+        <VoiceFloat voice={voice} textareaRef={textareaRef} className="inset-x-0 bottom-full mb-[2px]" />
         <input
           ref={imageInputRef}
           type="file"
@@ -849,10 +933,23 @@ export default function HomeView() {
               </span>
             )}
           </div>
+          {agent && protocolFor(roster) === 'legacy' ? (
+            <VoiceInputButton
+              voice={voice}
+              sessionId={dictationId}
+              openSession={openDictation}
+              daemonFeatures={agentCapabilitySource(agent, daemons, memberSets)?.caps?.features}
+              scope="home"
+              textareaRef={textareaRef}
+              setDraft={setInput}
+              disabled={!canSend || coordinatorOpening}
+            />
+          ) : null}
           <SendButton
             label={t('composer.send')}
             disabled={
-              (!input.trim() && !image && !readyFiles.length) ||
+              (!voiceOpen && !input.trim() && !image && !readyFiles.length) ||
+              sendWaiting ||
               coordinatorOpening ||
               !canSend ||
               imagePreparing ||
@@ -861,19 +958,21 @@ export default function HomeView() {
             }
             onClick={send}
             title={
-              blocked === 'offline'
-                ? t('composer.offlineSend', { agent: agentLabel(agent!) })
-                : blocked === 'image'
-                  ? t('composer.imageBinaryMissing')
-                  : blocked === 'auth'
-                    ? t('composer.authSend', { placement: placementName || t('composer.theDaemon') })
-                    : notReadyMember
-                      ? !isOnline(notReadyMember)
-                        ? t('composer.offlineSend', { agent: agentLabel(notReadyMember) })
-                        : imageBinaryMissingFor(notReadyMember)
-                          ? t('composer.imageBinaryMissing')
-                          : t('composer.authMemberSend', { agent: agentLabel(notReadyMember) })
-                      : cantUseText || t('composer.send')
+              sendWaiting
+                ? voiceT('sendWaiting')
+                : blocked === 'offline'
+                  ? t('composer.offlineSend', { agent: agentLabel(agent!) })
+                  : blocked === 'image'
+                    ? t('composer.imageBinaryMissing')
+                    : blocked === 'auth'
+                      ? t('composer.authSend', { placement: placementName || t('composer.theDaemon') })
+                      : notReadyMember
+                        ? !isOnline(notReadyMember)
+                          ? t('composer.offlineSend', { agent: agentLabel(notReadyMember) })
+                          : imageBinaryMissingFor(notReadyMember)
+                            ? t('composer.imageBinaryMissing')
+                            : t('composer.authMemberSend', { agent: agentLabel(notReadyMember) })
+                        : cantUseText || t('composer.send')
             }
           />
         </div>

@@ -240,7 +240,7 @@ afterEach(() => {
 })
 
 describe('the conversation composer with a recording open', () => {
-  it('holds Send and Enter while recording and finishing, and sends once the last phrase has arrived', async () => {
+  it('ends the recording on Enter and sends once the last phrase has arrived', async () => {
     let answer!: (outcome: { ok: true; text: string }) => void
     live.pgTranscribe.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await render()
@@ -251,14 +251,14 @@ describe('the conversation composer with a recording open', () => {
     await act(async () => mic()!.click())
     await settle()
     expect(mic()?.getAttribute('aria-pressed')).toBe('true')
+    expect(sendButton().disabled).toBe(false)
+    expect(sendButton().title).toBe('')
+    await enter()
+    await settle()
+    expect(live.pgSend).not.toHaveBeenCalled()
+    expect(mic()?.getAttribute('data-voice-input')).toBe('finishing')
     expect(sendButton().disabled).toBe(true)
     expect(sendButton().title).toContain('Esc')
-    await enter()
-    expect(live.pgSend).not.toHaveBeenCalled()
-
-    await act(async () => mic()!.click())
-    await settle()
-    expect(mic()?.getAttribute('data-voice-input')).toBe('finishing')
     expect(live.pgTranscribe).toHaveBeenCalledWith(
       'session-1',
       { mimeType: 'audio/webm', data: btoa('\u0007') },
@@ -269,23 +269,29 @@ describe('the conversation composer with a recording open', () => {
 
     await act(async () => answer({ ok: true, text: 'on Friday' }))
     await settle()
-    expect(sendButton().disabled).toBe(false)
-    await enter()
     expect(live.pgSend).toHaveBeenCalledTimes(1)
+    expect(sendButton().title).toBe('')
     expect(track.stop).toHaveBeenCalled()
   })
 
-  it('sends at once after Escape discards what was not text yet', async () => {
-    live.pgTranscribe.mockReturnValue(new Promise(() => undefined))
+  it('forgets the waiting send on Escape, and Enter then sends what is visible', async () => {
+    let answer!: (outcome: { ok: true; text: string }) => void
+    live.pgTranscribe.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await render()
     await settle()
     await act(async () => mic()!.click())
     await settle()
     await enter()
+    await settle()
     expect(live.pgSend).not.toHaveBeenCalled()
     await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    await settle()
+    expect(live.pgSend).not.toHaveBeenCalled()
     await enter()
     expect(live.pgSend).toHaveBeenCalledTimes(1)
-    expect(live.pgTranscribe).not.toHaveBeenCalled()
+    // The clip already on the wire keeps its turn until it is answered; the answer comes too late to send anything.
+    await act(async () => answer({ ok: true, text: 'late' }))
+    await settle()
+    expect(live.pgSend).toHaveBeenCalledTimes(1)
   })
 })

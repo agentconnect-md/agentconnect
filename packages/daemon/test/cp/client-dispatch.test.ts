@@ -354,6 +354,33 @@ describe('CpClient dispatch', () => {
     await client.stop()
   })
 
+  it('asks the Control Plane every time for a request that names its purpose, and keeps its answer out of the cache', async () => {
+    const orgId = 'example-org'
+    const { client, t } = await readyClient({ orgForAgent: () => orgId }, [PROVIDER_CREDENTIALS_V1_FEATURE], 'frame')
+    const plain = { agentId: CRON_AGENT_ID, provider: 'openai' as const }
+    const voice = { ...plain, purpose: 'webchat-voice' as const }
+    const credentials = { apiKey: 'example-provider-key', endpoint: null, headers: {} }
+    const cachedRead = client.requestProviderCredentials(plain)
+    t.pushInbound(frame('provider-credentials/reply', { credentials }, { corr: t.lastSent().id, orgId }))
+    await expect(cachedRead).resolves.toEqual({ credentials })
+    // The cached credential does not answer for voice input: the budget is the Control Plane's to check on each clip.
+    const off = client.requestProviderCredentials(voice)
+    expect(t.lastSent()).toMatchObject({ type: 'provider-credentials/request', payload: voice })
+    t.pushInbound(frame('provider-credentials/reply', { credentials: null }, { corr: t.lastSent().id, orgId }))
+    await expect(off).resolves.toEqual({ credentials: null })
+    // An organization with voice input off is answered as one with no credential, which must not become what another read gets.
+    const sent = t.sent.length
+    await expect(client.requestProviderCredentials(plain)).resolves.toEqual({ credentials })
+    expect(t.sent).toHaveLength(sent)
+    const limited = client.requestProviderCredentials(voice)
+    expect(t.sent).toHaveLength(sent + 1)
+    t.pushInbound(
+      frame('error', { code: 'RATE_LIMITED', message: 'used', retryable: false }, { corr: t.lastSent().id, orgId })
+    )
+    await expect(limited).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+    await client.stop()
+  })
+
   it('negotiates Decision reads and sends only agent-scoped configuration identifiers', async () => {
     const unsupported = await readyClient()
     await expect(unsupported.client.decisionList({ requesterAgentId: CRON_AGENT_ID, limit: 10 })).rejects.toThrow(

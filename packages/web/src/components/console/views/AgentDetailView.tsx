@@ -82,8 +82,6 @@ import { AgentToolsCard } from '@/components/console/AgentToolsCard'
 import { AgentSkillsCard } from '@/components/console/AgentSkillsCard'
 import { AgentDecisionsCard } from '@/components/console/AgentDecisionsCard'
 import { AgentComputersCard } from '@/components/console/AgentComputersCard'
-import { AgentMeetingsCard } from '@/components/console/AgentMeetingsCard'
-import { SendMeetingLinkCard } from '@/components/console/SendMeetingLinkCard'
 import { DecisionModelLabel } from '@/components/console/decisions/DecisionModelLabel'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { useCodeHostRowRouting } from '@/components/console/decisions/routing/useCodeHostRowRouting'
@@ -204,6 +202,7 @@ import { BuiltinBadge } from '@/components/console/BuiltinBadge'
 import { NotFound } from '@/components/console/NotFound'
 import { TrustedUsersField, type TrustedUsersFlush } from '@/components/console/TrustedUsersField'
 import { Button, Icon } from '@/components/ui'
+import { ReplyShowsField, canReplyInAnchor } from '@/components/console/ReplyShowsField'
 import { agentFilterPlacement, coordinatorFilterLabel, useCoordinatorFilterProviders } from '@/lib/coordinator-filter'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
@@ -2079,9 +2078,6 @@ function AgentDetail() {
               <AgentCapabilityRequestsCard agentId={da.id} className="" />
             </div>
           )}
-          <div className="empty:hidden desktop:col-span-2">
-            <SendMeetingLinkCard agent={da} />
-          </div>
           <div className="card overflow-hidden max-desktop:rounded-lg">
             <div className="flex min-h-[53px] items-center justify-between border-b border-(--border-subtle) px-4 py-3 desktop:min-h-[55px] desktop:py-[13px]">
               <span className="font-sans text-[14px] font-semibold leading-normal">{t('integrations.title')}</span>
@@ -3595,13 +3591,6 @@ function AgentDetail() {
             canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
             canEditAgent={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
           />
-          {/* Renders only with the deployment's meetings flag on (meeting-notetaker.md §8.1). */}
-          <AgentMeetingsCard
-            agentId={da.id}
-            canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
-            daemonFeatures={capabilitySource?.caps.features}
-            pool={isPoolPlacementKind(da.placementKind, da.setId, orgSetIds)}
-          />
           <div className="card overflow-hidden max-desktop:rounded-lg desktop:max-w-[760px]">
             <div className="border-b border-(--border-subtle) px-4 py-3 font-sans text-[14px] font-semibold leading-normal desktop:py-[13px]">
               {t('tools.loadedFromWorkspace')}
@@ -3961,6 +3950,8 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
   const [draft, setDraft] = useState(hook.instructions ?? '')
   const [target, setTarget] = useState<Target>(storedTarget(hook))
   const targetOptions = useTargetOptions(hook.agentId ?? '')
+  const [replyInAnchor, setReplyInAnchor] = useState(hook.replyInAnchor ?? false)
+  const offerReplyInAnchor = canReplyInAnchor(target, targetOptions)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
@@ -3968,7 +3959,13 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
     setSaving(true)
     setErr(null)
     try {
-      onDone(await updateWebhook(hook, { instructions: draft, ...targetInput(target, targetOptions) }))
+      onDone(
+        await updateWebhook(hook, {
+          instructions: draft,
+          ...targetInput(target, targetOptions),
+          replyInAnchor: offerReplyInAnchor && replyInAnchor
+        })
+      )
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setSaving(false)
@@ -3993,6 +3990,7 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
         hint={t('webhookTargetHint')}
         className="mt-3"
       />
+      {offerReplyInAnchor && <ReplyShowsField value={replyInAnchor} onChange={setReplyInAnchor} className="mt-3" />}
       {err && <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       <div className="mt-2 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => onDone()}>

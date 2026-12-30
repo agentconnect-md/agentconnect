@@ -21,32 +21,14 @@ export const NotesArchiveSource = z.object({
 })
 export type NotesArchiveSource = z.infer<typeof NotesArchiveSource>
 
-/** The person who started a meeting's join (meeting-notetaker.md §5): a console user, or a chat member on one of the agent's bots. */
-export const NotesMeetingRequester = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('console'), userId: z.string().min(1).max(256) }),
-  z.object({
-    kind: z.literal('member'),
-    platform: z.string().min(1).max(64),
-    integrationId: z.string().uuid(),
-    userId: z.string().min(1).max(256)
-  })
-])
-export type NotesMeetingRequester = z.infer<typeof NotesMeetingRequester>
-
-/** The most invite addresses one meeting source carries. */
-export const NOTES_MEETING_ATTENDEES_MAX = 200
-
-// A meeting a notes run writes for (meeting-notetaker.md §6); sent only to a CP advertising `notes-meeting-v1`.
+// A notes run the first notetaker made: no daemon starts one now, and one that kept such a session still reports it.
 export const NotesMeetingSource = z.object({
   kind: z.literal('meeting'),
-  meetingId: z.uuid(),
-  requester: NotesMeetingRequester.optional(),
-  // The invite's organizer and attendee addresses, lower-cased; sent only to a CP advertising `notes-meeting-attendees-v1`.
-  attendees: z.array(z.string().min(1).max(320)).max(NOTES_MEETING_ATTENDEES_MAX).optional()
+  meetingId: z.uuid()
 })
 export type NotesMeetingSource = z.infer<typeof NotesMeetingSource>
 
-/** The source a notes run writes for: an archived conversation or a meeting. */
+/** The source a notes run writes for: an archived conversation, or a meeting of the first notetaker. */
 export const NotesSource = z.discriminatedUnion('kind', [NotesArchiveSource, NotesMeetingSource])
 export type NotesSource = z.infer<typeof NotesSource>
 

@@ -20,6 +20,7 @@ export class ShimSession {
   private readonly attachListeners = new Set<() => void>()
   private readonly dataListeners = new Set<(frame: Buffer) => void>()
   private closed = false
+  private shimInstance?: string
 
   constructor(
     /** The launch's subject: the agent id, or `<agentId>/<session leaf>` for a confined session's own pod. */
@@ -49,6 +50,7 @@ export class ShimSession {
     }
     this.channel?.abort('shim channel renewed')
     this.connection = connection
+    this.shimInstance = connection.shimInstance ?? this.shimInstance
     const channel = new ShimChannel(connection, connection.issuedCredential, this.timers)
     this.channel = channel
     connection.onFrame((text) => {
@@ -64,6 +66,15 @@ export class ShimSession {
     // just abandoned learns here that its delivery is no longer accounted for — the abort above
     // says a reply was lost, not whether the request itself ever landed.
     for (const listener of this.attachListeners) listener()
+  }
+
+  /** Whether another shim process answers than the one this session's streams live in; false when either is unnamed. */
+  isOtherShimProcess(connection: ShimConnection): boolean {
+    return (
+      this.shimInstance !== undefined &&
+      connection.shimInstance !== undefined &&
+      this.shimInstance !== connection.shimInstance
+    )
   }
 
   /** Report that this launch's channel is gone for good. */

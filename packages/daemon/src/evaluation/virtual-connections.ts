@@ -370,6 +370,12 @@ export class VirtualSlackConnection implements PlatformConnection {
     await this.record('chrome', channel, text)
   }
 
+  /** A trigger's anchor edit, recorded as chrome like `updateMessage`: it replaces a post, never adds a reply. */
+  async editPost(channel: string, _ts: string, text: string): Promise<boolean> {
+    await this.record('chrome', channel, text)
+    return true
+  }
+
   async postBlocks(
     channel: string,
     _blocks: unknown[],
@@ -386,6 +392,11 @@ export class VirtualSlackConnection implements PlatformConnection {
   }
 
   async deleteMessage(_channel: string, _ts: string): Promise<boolean> {
+    return true
+  }
+
+  /** The gateway's `deletePost`, accepted like `deleteMessage`. */
+  async deletePost(_channel: string, _ts: string): Promise<boolean> {
     return true
   }
 

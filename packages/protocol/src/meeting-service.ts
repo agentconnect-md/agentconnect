@@ -961,8 +961,7 @@ export type RunnerVideoPart = z.infer<typeof RunnerVideoPart>
 
 // ---------------------------------------------------------------- events (§8.3, §9.3)
 
-/** `mentioned` is sent no more; it is still read, since a service of an older release may send it during a rollout (§20). */
-export const MEETING_EVENT_KINDS = ['admitted', 'failed', 'ended', 'ready', 'mentioned', 'speech'] as const
+export const MEETING_EVENT_KINDS = ['admitted', 'failed', 'ended', 'ready', 'speech'] as const
 export const MeetingEventKind = z.enum(MEETING_EVENT_KINDS)
 export type MeetingEventKind = z.infer<typeof MeetingEventKind>
 

@@ -207,7 +207,6 @@ import {
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
   ARTIFACT_ORGANIZATION_READ_FEATURE,
-  ARTIFACT_RECORDINGS_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
   type ArtifactFolderCreateOk,
@@ -551,7 +550,6 @@ export class CpClient {
       meetingApprovalDecision: deps.meetingApprovalDecision && ((req) => deps.meetingApprovalDecision!(req)),
       sharedImageResolve: deps.sharedImageResolve && ((req, orgId) => deps.sharedImageResolve!(req, orgId)),
       connectionForIntegration: deps.connectionForIntegration,
-      meetingTranscriptSource: deps.meetingTranscriptSource,
       workspaceRead: deps.workspaceRead,
       workspaceGit: deps.workspaceGit,
       // Every transfer URL is signed by the control plane, over this socket.
@@ -1382,11 +1380,6 @@ export class CpClient {
     return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FOLDERS_FEATURE)
   }
 
-  /** Whether the connected CP takes `recording` files beside an artifact's document; publishArtifact offers `recordings` only then. */
-  supportsArtifactRecordings(): boolean {
-    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_RECORDINGS_FEATURE)
-  }
-
   /** Whether the connected CP reads artifacts as the organization; an older one drops `as` and would read as a person. */
   supportsArtifactOrganizationRead(): boolean {
     return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_ORGANIZATION_READ_FEATURE)
@@ -1897,9 +1890,11 @@ export class CpClient {
     const orgId = this.deps.orgForAgent?.(payload.agentId)
     const cacheKey = JSON.stringify([orgId, payload.agentId, payload.provider])
     const now = this.providerCredentialNow()
-    const cached = this.providerCredentials.get(cacheKey)
-    if (orgId && cached && cached.expiresAt > now && !this.terminallyClosed()) return structuredClone(cached.reply)
-    this.providerCredentials.delete(cacheKey)
+    // A request that names its purpose is one the Control Plane decides each time, so it neither reads the cache nor fills it: its answer may be a budget's and not the credential's.
+    const cacheable = Boolean(orgId) && payload.purpose === undefined
+    const cached = cacheable ? this.providerCredentials.get(cacheKey) : undefined
+    if (cached && cached.expiresAt > now && !this.terminallyClosed()) return structuredClone(cached.reply)
+    if (cacheable) this.providerCredentials.delete(cacheKey)
     if (!this.connected()) await this.waitConnected(CP_HANDOFF_WAIT_MS)
     signal?.throwIfAborted()
     this.requireReady('provider credentials')
@@ -1916,7 +1911,7 @@ export class CpClient {
       if (epoch !== this.providerCredentialEpoch || orgId !== this.deps.orgForAgent?.(payload.agentId))
         throw new WireError('SCOPE_DENIED', 'provider credential read was invalidated', true)
       const reply = rep.payload as ProviderCredentialsReply
-      if (orgId && now + 60_000 > this.providerCredentialNow()) {
+      if (cacheable && now + 60_000 > this.providerCredentialNow()) {
         if (this.providerCredentials.size >= 256)
           this.providerCredentials.delete(this.providerCredentials.keys().next().value!)
         this.providerCredentials.set(cacheKey, { reply: structuredClone(reply), expiresAt: now + 60_000 })

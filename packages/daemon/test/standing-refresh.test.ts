@@ -21,7 +21,7 @@ const MEMORY_SECTION = '\n\n# Persistent memory'
 const MEMORY_CATALOG = '\n\nMemory catalog observed'
 const KEY = sessionKey('slack', 'C1', '100.1', 'bot-a')
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
-/** The recorded digest hashes the rules and the memory index apart, and leaves out the session's own id, which the opening turn does not have yet. */
+/** The recorded digest hashes the rules and the memory index apart, and leaves out the session's own id. */
 const digestOf = (text: string): string => {
   const at = text.indexOf(MEMORY_SECTION)
   const rules = at < 0 ? text : text.slice(0, at)
@@ -173,7 +173,8 @@ describe('standing context on a resumed session', () => {
     // The digest covers the standing context, not the memory catalog appended beside it.
     const instructions = opener.newSession.mock.calls[0][3] as string
     expect(instructions).toContain(MEMORY_CATALOG)
-    expect(instructions).not.toContain('- Session:')
+    const outward = (await store.getSession(KEY))?.sessionId
+    expect(instructions).toContain(`- Session: ${outward}\n`)
     expect((await store.getSession(KEY))?.standingDigest).toBe(digestOf(instructions.split(MEMORY_CATALOG)[0]!))
 
     // Nothing changed: a load re-sends the instructions natively and the prompt adds nothing.
@@ -186,8 +187,7 @@ describe('standing context on a resumed session', () => {
     })
     const second = await delivered(same, '100.2', 'second')
     expect(unchanged.loadSession).toHaveBeenCalledOnce()
-    // The resumed copy names the session, which the opening could not; that alone is no change.
-    const outward = (await store.getSession(KEY))?.sessionId
+    // The resumed copy names the session as the opening did.
     expect(unchanged.loadSession.mock.calls[0][4]).toContain(`- Session: ${outward}`)
     expect(refreshes(second.blocks)).toEqual([])
 

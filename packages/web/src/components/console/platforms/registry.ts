@@ -249,6 +249,11 @@ export function platformMessageIdentity(platformId: string, row: SessionMessageD
   return platformRegistry.get(platformId)?.messageIdentity?.(row) ?? null
 }
 
+/** Whether a trigger targeting this platform may show its run's reply in its post. See {@link WebPlatformModule.replacesTriggerPost}. */
+export function platformReplacesTriggerPost(platformId?: string): boolean {
+  return platformId ? platformRegistry.get(platformId)?.replacesTriggerPost === true : false
+}
+
 /** This platform's thread shape, or undefined where it declares none. See {@link WebPlatformModule.threadShape}. */
 export function platformThreadShape(platformId?: string): WebThreadShape | undefined {
   return platformId ? platformRegistry.get(platformId)?.threadShape : undefined

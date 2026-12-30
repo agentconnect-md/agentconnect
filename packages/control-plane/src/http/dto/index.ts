@@ -33,7 +33,6 @@ import {
   AssistantModePolicy,
   AgentComputerUse,
   AgentComputerSetting,
-  AgentMeetingsSetting,
   COMPUTER_APPROVAL_RESULTS,
   AgentModelSelection,
   CoordinatorModel,
@@ -97,12 +96,9 @@ import {
   NotesSourceMessagesReq,
   NOTES_SOURCE_PAGE_DEFAULT,
   NOTES_SOURCE_PAGE_MAX,
-  NOTES_SOURCE_MEETING_PAGE_MAX,
-  MeetingState,
-  MeetingTranscriptSegment,
-  NotesSourceMeetingReq,
   PersonRemarkName,
-  HandbookTopicDescription
+  HandbookTopicDescription,
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR_MAX
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -916,9 +912,6 @@ export const UpdateAgentBody = z
     knowledgeEntryIds: z.array(z.string().uuid()).max(AGENT_KNOWLEDGE_ENTRIES_MAX).optional(),
     newConversationMode: NewConversationMode.nullable().optional(), // what new rooms start at; null restores the platform default
     computerUse: AgentComputerSetting.nullable().optional(), // the managed computer mode (computer-use.md §4.1); null clears
-    // meeting-notetaker.md §8: replaced wholesale, null clears; `acknowledged` is the Control Plane's and ignored here.
-    meetings: AgentMeetingsSetting.nullable().optional(),
-    acknowledge: z.boolean().optional(), // confirms the one-time Meetings notice when this write first turns Meetings on
     execution: ExecutorStrategyName.optional(), // the strategy sessions run in, checked against the placement's table
     // Same-repository capability widening only. Workspace identity/conversion
     // stays on the dedicated cold action, and downgrades are deliberately not
@@ -1104,7 +1097,6 @@ export const AgentDto = z.object({
   newConversationMode: NewConversationMode.nullable(),
   githubAppId: z.string().nullable(), // the agent's dedicated GitHub App; null ⇒ the deployment App
   computerUse: AgentComputerUse.nullable(), // derived (computer-use.md §4.1): the Computers granting it and its managed mode; null ⇒ none
-  meetings: AgentMeetingsSetting.nullable().optional(), // meeting-notetaker.md §8: null ⇒ never set; absent while the deployment's switch is off
   // The strategy sessions run in (session-executors.md §5).
   execution: ExecutorStrategyName,
   // What the placement offers `execution`: its daemon's table, or for a group what one ready member offers; only `host` for an unplaced agent.
@@ -3552,6 +3544,10 @@ export const OrgDto = z.object({
   defaultDaemonAutoUpgrade: z.boolean(),
   /** Mobile push notifications leave the conversation title out. */
   pushHideTitles: z.boolean(),
+  /** Voice input budget in billed seconds an hour: null takes the deployment's, 0 turns voice input off. */
+  voiceInputSecondsPerHour: z.number().int().nullable(),
+  /** The deployment's voice input budget, which a null above takes. */
+  voiceInputDefaultSecondsPerHour: z.number().int(),
   /** Console onboarding wizard done (finish OR skip) — an owner of a false org lands in the wizard. */
   onboardingCompleted: z.boolean(),
   /** Getting-started tutorial position: checklist steps passed (completed or skipped via Next). */
@@ -3600,6 +3596,8 @@ export const UpdateOrgBody = z
     defaultDaemonAutoUpgrade: z.boolean().optional(),
     // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
     pushHideTitles: z.boolean().optional(),
+    // Voice input budget in billed seconds an hour (webchat-voice-input.md §5.2): null takes the deployment's, 0 turns voice input off.
+    voiceInputSecondsPerHour: z.number().int().min(0).max(WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR_MAX).nullable().optional(),
     // One-way: the onboarding wizard marks the org onboarded on finish or skip.
     onboardingCompleted: z.literal(true).optional(),
     // Getting-started tutorial position — the console's drawer advances it as steps
@@ -3617,6 +3615,7 @@ export const UpdateOrgBody = z
       b.defaultAgentVisibility !== undefined ||
       b.defaultDaemonAutoUpgrade !== undefined ||
       b.pushHideTitles !== undefined ||
+      b.voiceInputSecondsPerHour !== undefined ||
       b.onboardingCompleted !== undefined ||
       b.gettingStartedStep !== undefined ||
       b.daemonOfferShown !== undefined,
@@ -3697,6 +3696,8 @@ export const UpsertCronBody = z.object({
   enabled: z.boolean().default(true),
   // The schedule's end: its last run is the last one at or before this, after which it stays, ended. Null clears it; omitted keeps the one it has.
   until: z.string().datetime({ offset: true }).nullable().optional(),
+  // Show each targeted run's final reply in its channel anchor; omitted keeps the current setting.
+  replyInAnchor: z.boolean().optional(),
   // Initial visibility — honored only on CREATE (a fresh cron id); on an EDIT it is
   // ignored (sharing changes go through PUT /crons/:id/sharing). `sharedWith` is
   // intersected with current org members in the route.
@@ -3717,6 +3718,7 @@ export const CronDto = z.object({
   trigger: z.string(),
   enabled: z.boolean(),
   until: z.string().nullable(), // its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end
+  replyInAnchor: z.boolean(), // a targeted fire's anchor is edited to show the run's final reply
   lastRunAt: z.string().nullable(),
   createdBy: z.string().nullable(), // creator's userId (web resolves to a name / "You"); null for CLI/legacy
   createdAt: z.string(),
@@ -3788,6 +3790,12 @@ export const CreateWebhookHookBody = HookBodyBase.extend({
     .optional()
     .describe(
       'What the agent should do with each delivery. When set, the request body is passed after it as data rather than read as the instruction; empty or null clears it, and omitting it on update keeps the stored value.'
+    ),
+  replyInAnchor: z
+    .boolean()
+    .optional()
+    .describe(
+      "With a target, edit each delivery's anchor post to show the run's final reply instead of only replying in its thread. Defaults to false; omitting it on update keeps the stored value."
     ),
   // Mint a per-hook HMAC signing secret (X-AC-Signature); echoed EXACTLY ONCE in
   // the create response, never retrievable after.
@@ -3964,6 +3972,7 @@ export const HookDto = z.object({
   sessionMode: HookSessionModeEnum,
   enabled: z.boolean(),
   instructions: z.string().nullable(), // webhook kind only; null ⇒ the payload is the instruction
+  replyInAnchor: z.boolean(), // webhook kind only; a targeted delivery's anchor shows the run's final reply
   // The full ingress URL (PUBLIC_RELAY_URL-based). A capability URL — surfaced
   // only to callers with edit rights (configuring senders needs it); null otherwise.
   // The full ingress URL (PUBLIC_RELAY_URL-based) — a capability URL, surfaced to
@@ -5714,7 +5723,7 @@ export const ArtifactManifestFileDto = z.object({
   sha256: z.string(),
   bytes: z.number().int(),
   mediaType: z.string(),
-  /** `recording` for a meeting's call audio in its notes (meeting-notetaker.md §6). */
+  /** `recording` for a meeting's call audio, in a revision an earlier release made. */
   role: z.enum(['recording']).optional()
 })
 export const ArtifactRevisionSummaryDto = z.object({
@@ -5935,22 +5944,6 @@ export const NotesSourceMediaParams = ArtifactParams.extend({ messageId: z.strin
 export const NotesSourceQuery = z.object({
   limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
   cursor: NotesSourceMessagesReq.shape.cursor
-})
-export const NotesTranscriptQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_MEETING_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
-  cursor: NotesSourceMeetingReq.shape.cursor
-})
-export const NotesTranscriptPageDto = z.object({
-  /** Newest first: each transcribed span with its caption speaker when one overlapped it. */
-  segments: z.array(MeetingTranscriptSegment),
-  /** Pass back as `cursor` for earlier segments; absent on the last page. */
-  nextCursor: z.string().optional(),
-  /** Spans of the meeting that were not transcribed, as ISO times. */
-  gaps: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
-  /** The meeting's state as its daemon holds it. */
-  state: MeetingState,
-  /** The meeting's title, when the daemon has one. */
-  title: z.string().optional()
 })
 export const NotesSourceMessageDto = NotesSourceMessage.extend({
   /** The organization's remark for a human sender, shown in place of `senderName`, which stays the platform's. */

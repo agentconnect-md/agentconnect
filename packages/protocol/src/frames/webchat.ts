@@ -171,6 +171,11 @@ export const WEBCHAT_VOICE_MAX_BASE64_CHARS = Math.ceil(WEBCHAT_VOICE_MAX_BYTES 
 /** Bound on one clip's text; the daemon refuses a longer answer rather than fail the relay's decode. */
 export const WEBCHAT_VOICE_TEXT_MAX = 16_000
 
+/** One organization's billed seconds in a rolling hour where neither its own setting nor the deployment's says otherwise (§5.2). */
+export const WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR = 14_400
+/** The most an organization may set as its budget: a hundred hours of audio in an hour. */
+export const WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR_MAX = 360_000
+
 /** The reasons a failed `transcribe_result` defines; `reason` is an open string and a receiver reads any other as `failed`. */
 export const WEBCHAT_VOICE_REASONS = ['unavailable', 'refused', 'failed', 'limited'] as const
 export type WebchatVoiceReason = (typeof WEBCHAT_VOICE_REASONS)[number]

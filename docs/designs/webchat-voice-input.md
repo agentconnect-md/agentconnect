@@ -45,9 +45,9 @@ What the user sees:
 4. Clicking Stop ends the recording, lets the phrases still on their way arrive, and gives
    the composer focus; the capsule turns gray until they have (§6.4). `Esc` ends it and
    discards what has not become text yet; phrases already inserted stay (§6.2). Send and
-   Enter do nothing while a recording is open or its last phrases are still arriving, so a
-   message cannot leave without its ending. **Voice input never sends a message by
-   itself.**
+   Enter over an open recording end it as Stop does, and the message leaves once its last
+   phrases are text, so a message cannot leave without its ending. **Voice input never
+   sends a message by itself**: a message leaves only on the user's own Send or Enter.
 5. A recording that reaches the length limit (§6.2, five minutes) stops by itself as if Stop
    had been clicked, and the composer says that it stopped at the limit. The user can record
    again.
@@ -113,9 +113,9 @@ sequenceDiagram
     B->>B: insert the text at the caret
 ```
 
-The Control Plane takes no part beyond what it already does: it mints the webchat token,
-answers the daemon's `provider-credentials/request`, and passes the daemon's registered
-features through to the console unread. Audio and text stay on the data plane, as
+The Control Plane sees no clip and no text. It mints the webchat token, answers the
+daemon's `provider-credentials/request`, where it also checks the organization's budget
+(§5.2), and passes the daemon's registered features through to the console unread. Audio and text stay on the data plane, as
 [architecture.md](architecture.md) requires of message content. The relay forwards the frame
 and stores nothing; the daemon holds the clip in memory for one request and writes neither
 the audio nor the text anywhere. The text reaches the transcript only if the user sends it,
@@ -309,6 +309,12 @@ as the thread features are:
   drops it, which is why the relay must not forward one.
 - **The console** shows the button only when both halves are present (§6.1).
 
+`webchat-voice-budget-v1` (`WEBCHAT_VOICE_BUDGET_V1_FEATURE`) is the Control Plane's own, in
+its answer to a daemon's register: it holds an organization's budget and checks it on the
+credential request (§5.2). A daemon names voice input on that request only toward a
+Control Plane that advertises it, and keeps the organization's budget itself toward one
+that does not.
+
 A daemon may advertise at most 32 relay capabilities, and a hello with more is refused
 whole. A daemon sends up to 29 today, so this one fits.
 
@@ -337,16 +343,18 @@ console's `FEATURE_FLAGS` itself. The switch is off by default (§8.3).
 Who runs a daemon decides who can use it. An organization that runs its own daemons gets
 voice input only by setting the variable on them, so for it the feature is opt-in. On a
 managed pool the deployment sets it for every organization at once, so an organization
-there has no switch of its own (§9, D2).
+there cannot set the variable. What every organization has, on a pool or on its own
+daemons, is the budget in its settings, which also turns voice input off (§5.2, §9 D2).
 
 The two halves of the switch do not arrive at the same moment. A daemon with the variable
 behind a console without the flag admits the op while no console offers the button or
 shows the notice; only a custom client reaches it then, and such a client shows its own
 notice (§7).
 
-An organization switch, should one be added later (§9, D2), is read by the daemon at
-admission and answered `unavailable` while it is off; the console's read of the same
-setting would only hide the button.
+The organization's own switch is not the daemon's to read. A budget of zero in its
+settings turns voice input off, and the Control Plane enforces that where it serves the
+credential (step 3), so it holds on every daemon that asks; the console's read of the same
+setting only hides the button.
 
 1. **Admit, then acknowledge.** The frame is acknowledged as accepted once it has passed the
    in-flight guard of step 2. The transcription runs after the ack and reports only through
@@ -358,12 +366,19 @@ setting would only hide the button.
 2. **One call in flight per user.** A second `transcribe` from the same stamped `userId`
    while one is running is refused in the ack, which the relay turns into `failed` (§4.2).
    An op with no `userId` is counted against its conversation. The slot is released on
-   every way out of step 5. Once admitted, a call from a user or an organization that has
-   used its budget is answered `limited` and goes no further (§5.2).
-3. **Resolve the transcription credential** exactly as a meeting does
-   ([meeting-notetaker.md](meeting-notetaker.md) D3): today that is the organization's
-   `openai` connection, read with the existing `provider-credentials/request`. None
-   configured answers `unavailable`. A request that fails for another reason — the Control
+   every way out of step 5. Once admitted, a call from a user who has used their budget is
+   answered `limited` and goes no further; the organization's budget is checked with the
+   credential in step 3 (§5.2).
+3. **Resolve the transcription credential** by the rule of
+   [decisions.md](decisions.md): today that is the organization's
+   `openai` connection, read with the existing `provider-credentials/request`. Toward a
+   Control Plane that advertises `webchat-voice-budget-v1` the request names its purpose,
+   `webchat-voice`, and is not answered from the daemon's 60-second credential cache, nor
+   does its answer fill that cache: the Control Plane checks the organization's budget on
+   each one and answers `RATE_LIMITED` where the hour is used, which is `limited` here
+   (§5.2). None configured answers `unavailable`, and so does an organization whose budget
+   is zero, which the Control Plane answers as no credential. A request that fails for
+   another reason — the Control
    Plane unreachable, a refused scope — answers `failed`, because it says nothing about
    whether a credential exists. The Control Plane serves `openai` to the daemon of any
    agent only because it is a Decision provider (`agentProviderKeys`); dictation depends on
@@ -393,14 +408,16 @@ setting would only hide the button.
 Logs name the conversation, the clip's size and type, the outcome and the duration of the
 call. They never contain the audio or the text.
 
-The model is the one meetings use: `gpt-transcribe`, or the daemon's
+The model is `gpt-transcribe`, or the daemon's
 `MEETING_TRANSCRIPTION_MODEL` environment variable when set. A dictation-specific override
 is not added until one is needed.
 
 With a second caller, the one-file call no longer belongs to meetings. Phase 1 moves
 `transcribeChunk` from `daemon/src/meetings/` to a speech module of its own,
-`daemon/src/speech/`, which both callers import; the environment variable keeps its name so
-a deployment that sets it is unaffected.
+`daemon/src/speech/`; the environment variable keeps its name so
+a deployment that sets it is unaffected. The first caller has since been removed with the
+first meeting design ([google-meeting-service.md](google-meeting-service.md) §19), so dictation
+is the only one.
 
 ### 5.1 A glossary from the conversation — not built
 
@@ -498,7 +515,7 @@ The op spends an organization's key, and nothing in §4 bounds how much. The fiv
 recording is the console's limit, not the contract's. A client of its own can send clips
 back to back; 160 KiB of Opus at 6 kbit/s is about three and a half minutes of audio, and
 one call in flight for each user bounds how many run at once, not how many run in an hour.
-So the daemon keeps a budget, and it counts what was used where an owner can see it. Both
+So there is a budget, and what was used is counted where an owner can see it. Both
 are conditions of a deployment turning voice input on (§8.3, §9 Q4 and Q5).
 
 **The unit is the second the provider bills.** A transcription answer reports them
@@ -514,44 +531,82 @@ it would spend the user's hour on calls nobody was billed for.
 
 **Two budgets, each over a rolling hour.**
 
-| Budget                 | Constant                      | Default                    |
-| ---------------------- | ----------------------------- | -------------------------- |
-| One user               | `VOICE_USER_SECONDS_PER_HOUR` | 1 800 seconds, 30 minutes  |
-| The whole organization | `VOICE_ORG_SECONDS_PER_HOUR`  | 14 400 seconds, four hours |
+| Budget                 | Default                    | Who holds it                                                               |
+| ---------------------- | -------------------------- | -------------------------------------------------------------------------- |
+| One user               | 1 800 seconds, 30 minutes  | The daemon, in memory (`VOICE_USER_SECONDS_PER_HOUR`).                     |
+| The whole organization | 14 400 seconds, four hours | The Control Plane, in its database (`WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`). |
 
 The user's is six of the console's longest recordings in an hour. At the provider's listed
 price for `gpt-transcribe` it is about 14 cents an hour, and the organization's about a
-dollar. An operator sets either with `WEBCHAT_VOICE_USER_SECONDS_PER_HOUR` and
-`WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`. The user is the op's stamped `userId`, or its
-conversation where there is none, as in step 2 of §5. The organization is the one the
-op's agent belongs to, which the daemon already knows for every agent it serves. That is
-the organization whose key is spent; the webchat message itself names an agent and no
-organization. An agent whose organization the daemon cannot name shares one bucket with
-every other such agent, so the organization budget always binds. A budget of zero answers
-every call `limited`.
+dollar. An operator sets the user's with `WEBCHAT_VOICE_USER_SECONDS_PER_HOUR` on the
+daemon. The user is the op's stamped `userId`, or its conversation where there is none, as
+in step 2 of §5. A call with no `userId` has no user to bound it, so each conversation it
+opens gets a user's budget of its own. What bounds such a caller is the organization's
+budget alone.
 
-A call with no `userId` has no user to bound it, so each conversation it opens gets a
-user's budget of its own. What bounds such a caller is the organization budget alone.
+**The organization's budget is the Control Plane's.** The first release kept it in each
+daemon's memory, where a restart emptied it and every member of a pool counted for itself.
+Decided by the product owner on 2026-12-30: one ledger, at the Control Plane, which an
+organization can set for itself.
 
-**Where it is checked.** After the ack and before the credential request. A call from a
-user or an organization that has used its budget is answered `limited` (§4.2) and reaches
-no provider. The seconds of a call are added when its answer comes, so a budget can be
-passed by what is in flight: one clip for a user, and one for each user at work for an
-organization. One clip bills at most what 160 KiB holds, a cent or two.
+- **What it is set to.** An organization's own setting, `voiceInputSecondsPerHour`, where
+  it has one; otherwise the deployment's `WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`, 14 400
+  where that is unset. Zero is off (§5). The setting is on the organization's row and is
+  written by an owner through the existing `PATCH /orgs/:id`, bounded at 360 000 seconds;
+  every member reads it with the organization. The deployment's value is a default and not
+  a ceiling: an organization spends its own key and may set more. A ceiling belongs with
+  D1 (d), where the spend becomes the deployment's.
+- **Where it is checked.** On the `provider-credentials/request` a daemon sends with
+  `purpose: 'webchat-voice'` (§5, step 3), after the scope check every such request passes
+  and before any secret is read. The organization is the one the Control Plane's own
+  record gives the agent. A budget of zero answers `credentials: null`, the answer for an
+  organization with no key, so the daemon says `unavailable` and the composer drops its
+  button rather than promise that a limit will lift. An hour that has used the budget
+  answers the error `RATE_LIMITED`. A request with no purpose is checked against nothing:
+  a Decision reads the same key as before.
+- **What it sums.** The reports of the count of use, below. Each one the Control Plane adds is kept
+  for a day under its id, to add it once; that row now also holds the organization and the
+  seconds, and the hour's use is their sum over the rows that arrived in the last hour, by
+  the Control Plane's clock. So every daemon that serves the organization counts toward
+  one figure, and none of it is in a daemon's memory.
+- **A daemon reports each call as it is counted**, not once a minute, so the sum is
+  current when the next clip asks. The frame is unchanged.
 
-**What it does not bound.** The counts live in the daemon's memory.
+**What it does not bound.**
 
-- A restart empties them.
-- On a managed pool each member counts for itself, so an organization's ceiling there is
-  the budget times the members that serve its agents. One ledger for a pool, in the
-  database its members already share, is the step after this and is not planned here.
-- The relay's browser entry still has no rate limit of its own. A call over budget costs
-  the daemon a lookup and no more.
+- A budget can be passed by what is in flight: the seconds of a call are known when its
+  answer comes, so one clip for each user at work may run past the line. One clip bills at
+  most what 160 KiB holds, a cent or two.
+- A report that did not arrive is not counted: a daemon that dies between the provider's
+  answer and the report loses that clip, and a report a closed link dropped is not sent
+  again. A report held while the link was down counts in the hour it arrives.
+- The Control Plane takes a daemon's word for the seconds and for the purpose. A daemon an
+  organization runs itself can leave the purpose out or report less, and spends only its
+  own organization's key by doing so. It can also report more than it served, up to the
+  frame's bound, and so use up its own organization's hour: whoever may run a daemon for
+  an organization's agents can stop its voice input that way, which an owner otherwise
+  does in Settings. Such a daemon already holds the organization's key. The report is
+  still accepted only for an agent placed on the daemon that sent it, so no other
+  organization's hour is touched.
+- A daemon whose operator set its own `WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR` still applies
+  that figure to what it serves, beside the Control Plane's budget, so a figure set before
+  this phase is not dropped by an upgrade. Unset, the Control Plane's budget is the only
+  one. The deployment's default is the Control Plane's variable of the same name.
+- A user's budget still lives in a daemon's memory: a restart empties it, and on a managed
+  pool each member counts a user for itself. The organization's budget is over it.
+- A daemon older than the purpose keeps the organization's budget in its own memory, from
+  its `WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`, and is not held to the organization's setting.
+  Its reports are summed with the rest. A daemon also keeps that budget itself toward a
+  Control Plane without `webchat-voice-budget-v1`.
+- The relay's browser entry still has no rate limit of its own. A call over a user's
+  budget costs the daemon a lookup and no more; one over the organization's costs a
+  request to the Control Plane.
 
 **The count of use.** A call writes no row and keeps none of its content, so without a
 count an owner has no view of what dictation ran. The daemon adds up, for each agent and
-UTC day, the calls it served and the seconds billed, and reports the additions to the
-Control Plane about once a minute and when it stops.
+UTC day, the calls it served and the seconds billed, and reports each addition to the
+Control Plane as it is counted. What the link did not take it sends again a minute later
+and when it stops.
 
 A report names one agent, and never an organization. The Control Plane accepts it only
 when that agent is placed on the daemon that sent it, which is the check it makes of every
@@ -595,8 +650,11 @@ The button renders only when all of these hold:
   connection's relay features — the same two reads that gate threads;
 - the page is a secure context and has `navigator.mediaDevices.getUserMedia` and
   `MediaRecorder`;
-- the organization's provider-key list shows `openai` configured — the read the agent's
-  Meetings card already makes, open to every member role;
+- the organization's provider-key list shows `openai` configured, a read open to
+  every member role;
+- the organization's budget is not zero (§5.2): its own setting, or the deployment's where
+  it set none, both of which the console already has with the organization. An older
+  Control Plane says neither, which reads as on;
 - no earlier call on this conversation answered `unavailable`.
 
 The relay features exist only once the connection is ready, so the button appears with the
@@ -779,18 +837,31 @@ become text yet.
   which the user may have edited since, and removing them would destroy those edits. `Esc`
   stops the listening; it does not undo. The composer's own undo removes inserted text.
 
-**Sending while a recording is open.** The composer does not submit in `recording` or
-`finishing`. Send is disabled and says why, and Enter inserts nothing and sends nothing;
-the rule covers every way the composer submits, not only the button. Otherwise a user who
-presses Enter right after Stop would send a message that looks complete while its last
-phrase is still on its way, and that phrase would land in the next draft. Typing and
-editing stay possible throughout. The wait is short, the segments still queued, and it has
-two ways out: the queue empties and Send returns, or `Esc` discards the pending audio and
-Send returns at once with the text that is visible. A failed segment also leaves
-`finishing`, so a stuck call cannot hold the composer: the relay's answer ends the wait
-within 30 seconds of the daemon taking the segment, and the console's own 90-second limit
-(§6.3) is the longest Send can stay disabled for one. Sending after a failure
-withdraws its Retry (below).
+**Sending while a recording is open.** No message leaves in `recording` or `finishing`:
+a user who presses Enter right after speaking would otherwise send a message that looks
+complete while its last phrase is still on its way, and that phrase would land in the
+next draft. Send and Enter are not refused for that, since a person who has finished
+speaking should not have to press Stop, wait, and press Send. Either one ends the
+recording as Stop does and the recorder remembers that a send waits (`sendAfter`); when
+the queue has emptied and its last phrase is in the draft, the composer sends what the
+draft then holds. Send is enabled while a recording is open, with or without text in the
+draft, and disabled with a title that says why while the send waits. A composer that
+would show Stop for the running turn shows Send while a recording is open. Typing and
+editing stay possible throughout, and the send takes the draft as it is when it leaves.
+
+The price is that the last phrase is sent without having been read. The waiting send is
+forgotten, and nothing is sent, when `Esc` discards the pending audio, when a segment
+fails or is refused (the draft stays, with Retry where the audio is held), when a segment
+is dropped for its size, so the user reads that a part is missing before a draft without
+it is sent, and when the conversation or the thread changes; after `Esc` the next Send or Enter sends the text
+that is visible at once. Sending immediately and discarding the audio not yet text was
+not chosen: Enter straight after the last word is the common case, and that word's
+segment has not been cut yet. A send that carries its own text and not the draft, a
+suggestion chip or a panel's action, is refused while a recording is open, as before.
+The wait is short, the segments still queued, and it is bounded: the relay's answer ends
+it within 30 seconds of the daemon taking a segment, and the console's own 90-second
+limit (§6.3) is the longest a send can wait for one. Sending after a failure withdraws
+its Retry (below).
 
 **A segment that fails.** `failed` stops the recording and keeps that segment and the queue
 in memory for Retry, which resumes sending from it. `refused` stops the recording and
@@ -920,7 +991,11 @@ level stays in the page.
 holds no line for it. Between recordings the capsule is `VoiceInputMessage`: the notice
 before a first recording with its two buttons, a failure in the error color with Retry
 where the audio is held, or one sentence on why a recording ended by itself. It grows as
-wide as its text up to the composer's width and wraps beyond that. A failure and the
+wide as its text up to the composer's width and wraps beyond that. The notice is the
+exception: its sentence is too long for one line, and in a capsule that wrapped freely
+its second button fell to a row by itself. It is a card 360 px wide, or the composer's
+width where that is narrower, with the sentence above and the two buttons together on
+the right below it, **Cancel** before **Start recording**. A failure and the
 notice stay until they are answered or a recording starts, and a failure also has a
 button that closes it, since one with no Retry could not otherwise be answered; closing
 one that offers Retry lets go of the audio it held. A sentence on why a recording
@@ -954,10 +1029,10 @@ not replace the one on why the recording ended.
   clip's bytes, not its length: at 16 kbit/s 160 KiB is an estimated 80 seconds, and a
   client that encodes at a lower bitrate fits more audio, minutes of it at the lowest Opus
   rates, in the same bytes. One call per user is in flight at a time on a daemon. The
-  spend lands where the organization's meeting transcription already lands: on the
+  spend lands on the
   provider account behind its `openai` connection. What bounds it is the
-  daemon's budget for a user and for an organization over an hour, 30 minutes and four
-  hours of billed audio by default, and what shows it is a count of calls and billed
+  budget for a user and for an organization over an hour, 30 minutes and four
+  hours of billed audio by default, the second of which an owner can set, and what shows it is a count of calls and billed
   seconds for each organization and day (§5.2). One clip bills at most what 160 KiB holds.
 - **Where the audio goes.** Browser, relay, daemon, then the provider the organization
   configured. AgentConnect writes it to no disk, object store, transcript or log at any
@@ -968,12 +1043,12 @@ not replace the one on why the recording ended.
   through dictation. A glossary taken from the conversation was designed, measured and
   set aside (§9, Q6).
 - **Who sees the text.** Only the person who dictated it, until they send it (§4.2).
-- **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
-  on. Dictation has no switch (§9, D2): an organization that configured an `openai`
-  connection for models or Decisions gets voice input with it. What stands in for the
-  switch is the composer's notice before a person's first recording, which says the audio
-  is sent to the organization's transcription provider and that AgentConnect does not keep
-  it.
+- **Disclosure.** Google Meeting is added to an agent with a notice.
+  Dictation is on unless an owner turns it off (§9, D2): an organization that
+  configured an `openai` connection for models or Decisions gets voice input with it, and
+  its Settings hold the switch and the hourly limit (§5.2). The composer's notice before a
+  person's first recording says the audio is sent to the organization's transcription
+  provider and that AgentConnect does not keep it.
   The notice is the console's. A custom webchat client that sends the op shows whatever
   its own operator chose to show.
 - **No dictation marker.** A sent message does not record that it was dictated. The
@@ -1133,9 +1208,9 @@ recording limit, Stop draining the queue, `Esc` dropping the queue and ignoring 
 answer, a failed segment with Retry, Retry withdrawn and its audio released on submit, on
 a change of conversation or thread and on a new recording, a segment over the byte budget
 dropped alone with the queue behind it kept, the recording going on behind another tab
-and after a pause, Send and Enter refused while recording and finishing and allowed again
-after the queue empties, after `Esc` and after a failure, and every exit releasing the
-tracks. The webchat
+and after a pause, Send and Enter over a recording ending it and sending once the queue
+empties, the waiting send forgotten by `Esc` and by a failure, and every exit releasing
+the tracks. The webchat
 adapter's method: resolve, timeout, socket close, unknown `callId`, and an answer that
 arrives with no stream cursor. The availability rule. A `limited` answer stopping the
 recording with no Retry. For the count: a report added once though it is sent twice, two
@@ -1153,9 +1228,9 @@ builds, and for the count of use, steps 11 and 12, which may land as a pull requ
 their own ahead of the console's. D2 (§9) is answered with the notice alone, so the phase
 adds no organization setting. The notes of the release in which a managed deployment turns
 it on say that an organization with an `openai` connection gets voice input, where the
-audio goes, and that on a managed pool each member counts the budgets of §5.2
-for itself, so the ceiling there is above the stated one; [decisions.md](decisions.md)
-asks that of a change to how the transcription credential is used.
+audio goes, and how an owner sets the hourly limit or turns it off (§5.2, since phase 4);
+[decisions.md](decisions.md) asks that of a change to how the transcription credential is
+used.
 
 Done when a dictated message of several phrases appears phrase by phrase, and can be
 corrected and sent, in Chrome, Firefox and Safari on the test environment, on desktop and at
@@ -1172,11 +1247,64 @@ neither has the measurement on Safari on iOS.
 
 ### 8.4 Phase 3 — Home composer
 
-Needs a connection before the first message: either the composer opens the socket it would
-open on send when the microphone is first pressed, or the Home page keeps voice input for
-after the first message. Decided when phase 2 has been used.
+Built. The Home composer has no conversation until Send, so a dictation opens the one Send
+would open, and opens it when the first clip is cut: an ordinary agent's playground session
+with the roster and the worktree choice as picked, or the member's coordinator
+conversation, whose session is attached where it already has one. Pressing the microphone,
+the notice, and a recording that holds only silence open nothing.
 
-### 8.5 Not planned
+Before that socket exists the relay cannot be asked for `webchat-voice-v1`. The button is
+then offered on the rest of §6.1's rule, the deployment's flag, the daemon's feature, the
+browser and the organization's key, and the relay's answer is read as in a conversation
+once the socket is ready. A conversation that does not open reads as a failed clip, kept
+for Retry, and the next clip asks again. An agent reached over AHP has no button.
+
+A session is held for the selection it was opened for. When the agent, the roster or the
+worktree choice changes it is let go at once, a session the page opened being discarded,
+and the next clip opens the new selection's: a clip must not travel on a socket to the
+agent chosen before, whose daemon may be another one. The text stays in the box, and a
+clip that was on that socket fails and is kept for Retry. Send reuses the session a
+dictation opened. A session the page opened and never sent is discarded when the page is
+left, so no empty entry stays in the session list; the coordinator's own session is never
+discarded. A coordinator that answers after the page was left or the selection changed
+opens nothing. Send and Enter over a recording behave as in
+a conversation (§6.2).
+
+The capsule floats over the composer's top edge as it does in a conversation (§6.4). The
+greeting sits where the transcript would be, so where the microphone is offered the
+greeting keeps the capsule's height clear above the composer and the capsule covers none
+of it; a page with no microphone keeps its spacing.
+
+What a dictation that is never sent leaves behind: the Control Plane's conversation row,
+as opening a new session and sending nothing does, and on a pool the member's claim of
+the agent's duty where no member held it. A claim starts no pod and no runtime.
+
+### 8.5 Phase 4 — the organization's budget at the Control Plane
+
+Built. §5.2 is the design.
+
+| Step | Where                                                                                   | Change                                                                                                                                                                                            |
+| ---- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `packages/protocol`                                                                     | `purpose` on `provider-credentials/request`, `webchat-voice-budget-v1`, and the built-in budget and its bound.                                                                                    |
+| 2    | `packages/control-plane`: the schema, the usage repository, the credential handler      | The organization's setting; the organization and the seconds on each kept report, with an index for the hour's sum; the check on a request of that purpose; the capability at register.           |
+| 3    | `packages/control-plane`: `config/env.ts`, the organization DTO and `PATCH /orgs/:id`   | The deployment's `WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR`; the setting read with the organization and written by an owner.                                                                            |
+| 4    | `packages/daemon`: `speech/webchat-voice.ts`, `speech/webchat-voice-usage.ts`, `cp/`    | The purpose on the request and no cache for it; `RATE_LIMITED` as `limited`; its own organization budget only toward a Control Plane without the capability; each call reported as it is counted. |
+| 5    | `packages/web`: `VoiceInputCard.tsx`, Settings › General, the availability rule of §6.1 | The switch and the hourly limit, in minutes, for an owner to set and every member to read; no button where the budget is zero.                                                                    |
+
+Tests: the handler serving, refusing and answering as no credential across an
+organization's own budget, the deployment's and neither, and checking nothing for a
+request with no purpose; the sum over the last hour across two daemons, by arrival, with
+another organization's use apart and a repeated report counted once; the setting set,
+cleared and bounded; the daemon leaving the organization's budget to a
+Control Plane that holds it and keeping its own toward one that does not, a purposed
+request never read from or written to the credential cache, and a report leaving as its
+call is counted; the card's states and the button's rule.
+
+Turning voice input on by default on every daemon is the step after this one and is not
+part of it: §5's switch still stands, and the card in Settings is shown only where the
+console carries the `voice-input` flag.
+
+### 8.6 Not planned
 
 A glossary in the transcription prompt, whether the daemon builds it, a person or an
 organization keeps it, or the console sends it (§9, Q6), voice input for a console
@@ -1194,7 +1322,7 @@ choices:
 
 | Option                                          | What it takes                                                                                       | Trade-off                                                                                                                          |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| (a) The `openai` connection, as meetings do     | Nothing new.                                                                                        | Another OpenAI-compatible service works only by repointing a connection that agent models and Decisions also use.                  |
+| (a) The `openai` connection                     | Nothing new.                                                                                        | Another OpenAI-compatible service works only by repointing a connection that agent models and Decisions also use.                  |
 | (b) A dedicated speech connection               | A sixth provider profile (endpoint, key, headers) plus a model field; `openai` stays the fallback.  | One settings surface and one credential path to add; still only OpenAI-compatible services.                                        |
 | (c) Vendor adapters                             | One adapter per API shape (audio as model input, vendor-specific REST, asynchronous jobs).          | Reaches vendors with stronger results for a given language; each adapter is its own code, tests and failure mapping.               |
 | (d) The deployment's gateway, billed as credits | The managed pool's daemon gets a gateway credential for transcription, as the meeting service does. | A Cloud organization needs no key of its own; moves spend to credits, which [decisions.md](decisions.md) says ships with a notice. |
@@ -1202,13 +1330,16 @@ choices:
 The first release uses **(a)**. (b) is the next step when an organization asks for a
 provider other than the one behind its `openai` connection. (c) is taken up per vendor, on a
 real request, as an implementer of the drafted seam. (d) is a billing decision independent
-of the rest. Whichever is chosen serves meetings and dictation alike, because both resolve
-the credential the same way (§5).
+of the rest.
 
-**D2. An organization switch — decided: none, the notice alone.** Decided by the product
-owner on 2026-12-24. The console has the composer's notice before a person's first
+**D2. An organization switch — decided: none, the notice alone; revised 2026-12-30 to a
+budget in the organization's settings, zero for off.** The first decision, by the product
+owner on 2026-12-24, and what it cost follow as they were written. The revision is at the
+end.
+
+First decided on 2026-12-24. The console has the composer's notice before a person's first
 recording and no switch (§7). The alternative was a setting an administrator turns on, off
-by default, as Meetings has per agent. It would cost a Control Plane setting, its delivery
+by default. It would cost a Control Plane setting, its delivery
 to the daemon that enforces it (§5) and a member-readable projection of it, in exchange for
 making voice input something an organization chooses rather than something that arrives
 with an `openai` key.
@@ -1228,7 +1359,16 @@ has turned it on (§5):
 "The notice alone" was decided for the speaker's own audio, and audio is all a recording
 sends: Q6 ended with no glossary, so no word of a conversation goes with it.
 
-The question of a switch returns when D1 moves to (b). The speech design expects
+**Revised on 2026-12-30.** The cost the first decision weighed was a Control Plane setting
+and its delivery to the daemon that enforces it. Moving the organization's budget to the
+Control Plane (§5.2) removed the second: the Control Plane reads its own setting where it
+serves the credential. So an owner now sets the hourly limit in Settings, and zero turns
+voice input off, on a managed pool as on the organization's own daemons. It is on unless
+turned off, so the composer's notice still stands for the organization's choice until an
+owner makes one. Of the three costs above, the second is gone for a daemon that names the
+purpose; the first and the third stand.
+
+The question of an opt-in returns when D1 moves to (b). The speech design expects
 speech-to-text to run only where a provider was configured for it, and a dedicated speech
 connection is that choice: configuring it would be the organization's opt-in, with no
 separate switch.
@@ -1334,12 +1474,12 @@ alone ignores the bitrate asked of it (§10.5). Chrome on Android is as Chrome o
 desktop. Safari on iOS is still to be run.
 
 **Q2. The managed pool.** A pool daemon's provider egress is the deployment's gateway, and
-no configuration tells a managed daemon that its gateway serves transcription, so meeting
-transcription there uses the organization's own `openai` connection
-([decisions.md](decisions.md)). Voice input inherits that; (d) changes it for both.
+no configuration tells a managed daemon that its gateway serves transcription, so voice
+input there uses the organization's own `openai` connection
+([decisions.md](decisions.md)); (d) changes it.
 
 **Q3. Knowing availability before the first click — answered.** The provider-key list
-reports `configured` per provider and the Meetings card already reads it (§6.1). The list
+reports `configured` per provider (§6.1). The list
 route has no role guard; only its writes are owner-only, so every member role can read it.
 
 **Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before a
@@ -1347,8 +1487,9 @@ deployment turns voice input on.** Decided by the product owner on 2026-12-28, a
 review put the exposure plainly: a client of its own is not held to the console's five
 minutes, and one call in flight bounds concurrency, not volume. §5.2 is the design. The
 daemon holds a budget of billed seconds for each user and each organization over a rolling
-hour and answers `limited` beyond it. It counts in memory and for itself, which §5.2 states
-as the ceiling it is; one ledger for a managed pool is not planned. A bound on one call, by
+hour and answers `limited` beyond it. It counted both in memory and for itself at first.
+Revised on 2026-12-30: the organization's budget is one ledger at the Control Plane, which
+an owner can set, and the user's stays in the daemon (§5.2). A bound on one call, by
 reading a clip's length from its container before the provider is called, is still left
 out: one clip bills a cent or two at most, and the budget catches what adds up.
 

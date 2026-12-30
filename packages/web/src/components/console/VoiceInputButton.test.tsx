@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   relayFeatures: undefined as string[] | undefined,
   keys: undefined as unknown,
   swrKeys: [] as unknown[],
+  org: { id: 'o1' } as Record<string, unknown>,
   transcribe: vi.fn()
 }))
 
@@ -21,7 +22,7 @@ vi.mock('swr', () => ({
     return { data: key ? mocks.keys : undefined }
   }
 }))
-vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'o1' } }) }))
+vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: mocks.org }) }))
 vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ getPgRelayFeatures: () => mocks.relayFeatures, pgTranscribe: mocks.transcribe })
 }))
@@ -120,6 +121,7 @@ beforeEach(() => {
   mocks.relayFeatures = [VOICE]
   mocks.keys = OPENAI
   mocks.swrKeys = []
+  mocks.org = { id: 'o1' }
   noticeSeen.value = true
   session = `s${Number(session.slice(1)) + 1}`
   Object.assign(globalThis, browser)
@@ -153,6 +155,7 @@ describe('where the microphone shows', () => {
     ['the relay does not offer it', () => (mocks.relayFeatures = [])],
     ['the conversation has no ready webchat socket', () => (mocks.relayFeatures = undefined)],
     ['the organization has no openai key', () => (mocks.keys = [{ provider: 'openai', configured: false }])],
+    ['the organization turned voice input off', () => (mocks.org = { id: 'o1', voiceInputSecondsPerHour: 0 })],
     ['the page is not a secure context', () => Object.assign(globalThis, { isSecureContext: false })]
   ])('is absent when %s', async (_name, change) => {
     change()
@@ -516,4 +519,63 @@ it('keeps two phrases at the insertion point before the next animation frame', a
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+describe('a composer whose conversation opens on send', () => {
+  const renderHome = (open: () => Promise<string | undefined>) =>
+    act(async () =>
+      root.render(
+        <>
+          <VoiceInputMessage voice={voice} textareaRef={boxRef} />
+          <VoiceInputButton
+            voice={voice}
+            sessionId={undefined}
+            openSession={open}
+            daemonFeatures={mocks.daemonFeatures}
+            scope="home"
+            textareaRef={boxRef}
+            setDraft={setDraft}
+          />
+        </>
+      )
+    )
+
+  it('offers the button before the relay can be asked, and opens the conversation for the first clip', async () => {
+    mocks.relayFeatures = undefined
+    mocks.transcribe.mockResolvedValue({ ok: true, text: 'on Friday' })
+    const open = vi.fn(async () => 's-late')
+    await renderHome(open)
+    await settle()
+    expect(button()).not.toBeNull()
+    await act(async () => button()!.click())
+    await settle()
+    expect(button()?.getAttribute('aria-pressed')).toBe('true')
+    expect(open).not.toHaveBeenCalled()
+    await act(async () => button()!.click())
+    await settle()
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(mocks.transcribe).toHaveBeenCalledWith('s-late', expect.anything(), expect.any(AbortSignal))
+    expect(setDraft).toHaveBeenCalledWith('on Friday')
+  })
+
+  it('keeps the clip for Retry when the conversation did not open', async () => {
+    mocks.relayFeatures = undefined
+    const open = vi.fn(async (): Promise<string | undefined> => undefined)
+    await renderHome(open)
+    await settle()
+    await act(async () => button()!.click())
+    await settle()
+    await act(async () => button()!.click())
+    await settle()
+    expect(mocks.transcribe).not.toHaveBeenCalled()
+    expect(byText('Retry')).toBeDefined()
+  })
+
+  it('is absent where the daemon does not serve voice input', async () => {
+    mocks.relayFeatures = undefined
+    mocks.daemonFeatures = []
+    await renderHome(async () => 's-late')
+    await settle()
+    expect(button()).toBeNull()
+  })
 })

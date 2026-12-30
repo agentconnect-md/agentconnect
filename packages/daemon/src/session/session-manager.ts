@@ -838,7 +838,7 @@ export class SessionManager {
           ...(webchatTask?.page ? { pageTask: true } : {}),
           ...(this.deps.taskPagesTakeMessages?.() ? { taskPageMessages: true } : {}),
           ...(this.deps.tasksCoordinatorOnly?.() ? { tasksCoordinatorOnly: true } : {}),
-          sessionId: rec?.sessionId,
+          sessionId: rec?.sessionId ?? (await this.deps.store.ensureOutwardSessionId(key, agentId)),
           originSessionId: creatorSessionId,
           envSecretNames: secretNames.filter((n) => !fileSecretNames.has(n)),
           fileSecrets: fileSecrets.map((m) => ({ sourceVar: m.sourceVar, pointerVar: m.convention.pointerVar })),

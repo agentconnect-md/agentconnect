@@ -189,20 +189,17 @@ A daemon is a **self-contained message-processing + agent-execution unit**:
 
 An optional service the install runs once for every organization
 ([google-meeting-service.md](google-meeting-service.md)). It has two processes from one image:
-`meeting-api` (the runner endpoint and uploads, and from milestone 3 the agents' tools; the replica
+`meeting-api` (the runner endpoint and uploads, and the agents' tools; the replica
 holding the Lease also runs the scheduler: the meeting pod pool, lost-pod handling, the final
 transcript, the event outbox and retention) and `meeting-idp` (the SAML IdP its bots sign in
-through, the only process that can read the signing key). Milestone 2 built these; the agents' tools,
-the Control Plane's join check and its event relay arrive with milestone 3, and until milestone 5
-the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under the same
-`features.meetings` flag, with daemons that join meetings themselves.
+through, the only process that can read the signing key). No daemon and no Computer joins a meeting.
 
 - **Where meeting content rests.** Recordings sit under the service's prefix in the install's
   object store and transcripts in the service's own database, for `MEETING_RETENTION_DAYS` (7 by
   default). This is an exception to the daemon-local residency of §3.1, decided by the owner
   (design §3.3): an organization that runs its own daemons still has its recordings and transcripts
   in the deployment's store, and its audio goes to the transcription provider. The Control Plane
-  keeps no meeting table: from milestone 3 it checks once at a join that the agent exists, has
+  keeps no meeting table: it checks once at a join that the agent exists, has
   the Google Meeting integration (an integration of each agent) and the
   organization is not suspended, and afterwards it only relays a
   body-free event to the session that started the meeting.
@@ -211,8 +208,8 @@ the first build ([meeting-notetaker.md](meeting-notetaker.md)) still runs under 
   default-deny policy where the chart renders a separate namespace. A pod reaches the service, the
   IdP and the public internet for Meet, and holds no signing key, transcription key or object-store
   credential.
-- **Not on the message path.** No platform message or ACP stream passes through it; from milestone
-  3 an agent reaches it through tool calls its daemon forwards with a token the Control Plane
+- **Not on the message path.** No platform message or ACP stream passes through it;
+  an agent reaches it through tool calls its daemon forwards with a token the Control Plane
   signed.
 - **One session for each meeting.** An ordinary session of the agent hears the whole call, answers in the meeting's
   chat and keeps the notes from the start of the call to their last version

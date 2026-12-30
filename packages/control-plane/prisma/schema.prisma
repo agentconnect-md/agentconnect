@@ -91,6 +91,8 @@ model Org {
   daemonOfferShown                Boolean         @default(false)
   // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
   pushHideTitles                  Boolean         @default(false)
+  // Voice input budget in billed seconds an hour (webchat-voice-input.md §5.2): null takes the deployment's, 0 turns voice input off.
+  voiceInputSecondsPerHour        Int?
   // Handbook learning (organization-handbook.md §6.4): off stops every automatic change; the migration left each organization that existed then off.
   handbookLearning                Boolean         @default(true)
   handbookLearningChangedAt       DateTime?       @db.Timestamptz(6)
@@ -2627,6 +2629,7 @@ model CronDef {
   targetIntegrationId  String?            @db.Uuid // CronUpsert.target.integrationId — the agent integration posting the anchor; null (legacy / uninstalled) ⇒ daemon falls back to the agent's first integration
   trigger              String             @db.Text // synthetic trigger text (control metadata)
   enabled              Boolean            @default(true)
+  replyInAnchor        Boolean            @default(false) // a targeted fire's anchor is edited to show the run's final reply
   until                DateTime?          @db.Timestamptz(6) // its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end (capability-requests.md §4.13)
   lastRunAt            DateTime?          @db.Timestamptz(6) // advisory (cron/report EVT, latest-wins); daemon authoritative
   createdByUserId      String? // WebUI user who created the cron (immutable audit; stamped on create only)
@@ -2739,6 +2742,7 @@ model HookDef {
   // ── kind=webhook ──
   urlToken                           String?           @unique // ≥128-bit random ingress routing key (capability URL; canEdit-visible)
   instructions                       String?           @db.Text // owner-authored; when set, the delivery payload is fenced data, not the instruction
+  replyInAnchor                      Boolean           @default(false) // a targeted delivery's anchor is edited to show the run's final reply
   // hmacSecret lives in HookSecret — never on this row (accidental-serialization guard)
   // ── kind=github (P2) ──
   repoId                             BigInt? // GitHub numeric repo id — the match key (rename-proof); null on an installation row
@@ -6193,12 +6197,16 @@ model WebchatVoiceUsage {
   @@map("webchat_voice_usage")
 }
 
-// The daemon reports already added to `webchat_voice_usage`, so one sent twice is added once; a row goes after a day.
+// The daemon reports already added to `webchat_voice_usage`, so one sent twice is added once, and what an organization's budget sums over the last hour; a row goes after a day.
 model WebchatVoiceUsageReport {
-  id         String   @id @db.Uuid
-  receivedAt DateTime @db.Timestamptz(3)
+  id            String   @id @db.Uuid
+  receivedAt    DateTime @db.Timestamptz(3)
+  // Null on a row written before the budget read this table.
+  orgId         String?
+  billedSeconds Float    @default(0) @db.DoublePrecision
 
   @@index([receivedAt])
+  @@index([orgId, receivedAt])
   @@map("webchat_voice_usage_report")
 }
 
@@ -6362,8 +6370,6 @@ model MeetingSchedule {
   record       String
   joinMode     String
   hosted       String?
-  // Unused; ignored for one release, so that an older Control Plane beside this one keeps its column, then dropped.
-  allowLookups Boolean  @default(false) @ignore
   timezone     String
   // The wall-clock start, `10:00`; with the next date it is all the rule needs.
   startTime    String
@@ -6396,8 +6402,6 @@ model MeetingScheduleRun {
   record       String
   joinMode     String
   hosted       String?
-  // Unused; ignored for one release, so that an older Control Plane beside this one keeps its column, then dropped.
-  allowLookups Boolean  @default(false) @ignore
   startsAt     DateTime @db.Timestamptz(6)
   // sending | refused | missed
   state        String   @default("sending")

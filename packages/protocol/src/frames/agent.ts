@@ -519,7 +519,7 @@ export const AgentSpec = z.object({
   assistantOnboarding: AssistantOnboarding.optional(),
   // Computer use (computer-use.md §4.1); a current CP ships value or null, null clears and absent leaves it unchanged.
   computerUse: AgentComputerUse.nullable().optional(),
-  // Meetings (meeting-notetaker.md §8.1); a current CP ships value or null, null clears and absent leaves it unchanged.
+  // Meetings (google-meeting-service.md §8.1); a current CP ships value or null, null clears and absent leaves it unchanged.
   meetings: AgentMeetingsSpec.nullable().optional(),
   // Names of daemon-configured MCP servers (daemon config `mcpServers`, reported
   // via `facts/daemon-runtimes`) to attach at `session/new`. Empty/absent ⇒ none.

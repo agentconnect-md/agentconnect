@@ -1,6 +1,7 @@
 import type { SpawnRequest, SpawnedRuntime } from '../acp/spawn-driver.js'
 import type { ClusterMetrics } from '../metrics/cluster-metrics.js'
 import { ShimChannelLostError, ShimRequestTimeoutError } from '../shim/channels.js'
+import { UNKNOWN_ACP_STREAM } from '../shim/protocol.js'
 import type { ShimSession } from '../shim/session.js'
 
 /** How long a re-sent write waits for the replacement channel a renewal is already binding. */
@@ -130,6 +131,12 @@ export function createRemoteRuntime(opts: {
     try {
       await opts.session.request('acp', frame)
     } catch (err) {
+      if ((err as Error).message === UNKNOWN_ACP_STREAM) {
+        // The child went with the shim process that owned it, so there is no close left to ask for.
+        stopped = true
+        await failRuntime('the sandbox no longer has this runtime')
+        throw err
+      }
       if (!(err instanceof ShimChannelLostError)) throw err
       // A renewal lost the reply, not necessarily the bytes, so only a shim that dedupes by seq is asked again; otherwise the runtime ends.
       if (!resumableWrites) {

@@ -42,8 +42,6 @@ import type {
   AgentIcon,
   AgentMemoryBinding,
   AgentComputerSetting,
-  AgentMeetingsSetting,
-  MeetingAcknowledgement,
   AssistantModePolicy,
   AssistantOnboarding,
   AssistantOnboardingHints,
@@ -1077,7 +1075,7 @@ export interface ArtifactManifestFile {
   sha256: string
   bytes: number
   mediaType: string
-  /** A meeting's call recording in its notes, outside the revision's byte limit (§10.2). */
+  /** A meeting's call recording, in a revision an earlier release made (§10.2). */
   role?: 'recording'
 }
 
@@ -2209,8 +2207,6 @@ export interface UpdateAgentInput {
   knowledgeEntryIds?: string[] // ids of this organization's entries; [] under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
-  meetings?: AgentMeetingsSetting | null // meeting-notetaker.md §8: replaced wholesale, its acknowledgement kept; null clears the rest
-  meetingsAcknowledgement?: MeetingAcknowledgement // the one-time notice confirmed by this write, recorded only on a first switch-on
   execution?: string // the strategy slug, resolved by the route against the placement's table
   /** Widen an existing App-backed GitHub workspace from read to write. */
   gitAccess?: 'write'
@@ -2322,7 +2318,6 @@ export interface AgentRecord {
   knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
-  meetings?: AgentMeetingsSetting // from runtimeOverrides.meetings (meeting-notetaker.md §8); shown and projected only while the switch is on
   execution: string // the strategy slug sessions run in (session-executors.md §5)
   lastModifiedAt: Date // last human edit (create/PATCH); defaults to createdAt
   lastModifiedBy: AgentCreator | null // WebUI user who last edited it; null ⇒ never edited by a human
@@ -2677,7 +2672,7 @@ export interface EventSessionInput {
    *  already resolved). Absent ⇒ the row is classified `org` with no owner —
    *  the pre-visibility behavior, kept for internal callers and fixtures. */
   classification?: SessionClassification
-  /** A notes run's validated source (notes.md §5, meeting-notetaker.md §6); recorded when the row is first inserted, never after. */
+  /** A notes run's validated source (notes.md §5); recorded when the row is first inserted, never after. */
   notesSource?: SessionNotesSource
   /** Opened for a Google Meeting (google-meeting-service.md §14). */
   meeting?: true
@@ -2850,7 +2845,7 @@ export interface SessionMetaRecord {
   classifiedPolicyRev: bigint | null
   /** The schedule a `schedule` row takes its audience from (§4.6); null once it is gone, and on every other tier. */
   cronId: string | null
-  /** The source of a notes run (notes.md §5, meeting-notetaker.md §6); null or absent for every other session. */
+  /** The source of a notes run (notes.md §5); null or absent for every other session. */
   notesSource?: SessionNotesSource | null
   /** Opened for a Google Meeting, by a console join or a calendar invite (google-meeting-service.md §14). */
   meeting?: boolean
@@ -2888,6 +2883,8 @@ export interface SessionFilterQuery extends SessionQuery {
   triggeredBy?: readonly string[]
   /** Also the rows shared with this member by name (session-visibility.md §3), beside `triggeredBy`'s. */
   orSharedWith?: string
+  /** Leaves out the sessions of a meeting, however it was started (google-meeting-service.md §14). */
+  withoutMeetings?: true
   /** Live wait state (slack-approval-dm.md §7) — the console bell asks for `awaiting_permission`. */
   activityState?: ActivityState
   /** Only rows of these kinds; unset lists every kind. */
@@ -4319,6 +4316,8 @@ export interface UpsertCronInput {
   enabled?: boolean
   /** Its last run is the last one at or before this; absent ⇒ no end, on an edit too. */
   until?: Date
+  /** Show each targeted run's final reply in its anchor; omitted keeps the stored value. */
+  replyInAnchor?: boolean
   /** Creator (WebUI user) — stamped on CREATE only; an edit through the same
    *  upsert never reassigns it. */
   createdByUserId?: string
@@ -4347,6 +4346,8 @@ export interface CronRecord {
   enabled: boolean
   /** Its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end. */
   until: Date | null
+  /** A targeted fire's anchor is edited to show the run's final reply. */
+  replyInAnchor: boolean
   lastRunAt: Date | null
   /** Creator, joined for the console (audit); null for CLI/legacy rows. */
   createdBy: { userId: string; displayName: string | null; email: string } | null
@@ -4493,6 +4494,8 @@ export interface UpsertHookInput {
   enabled?: boolean
   /** Webhook kind: owner-authored instructions; null clears, absent preserves the stored value. */
   instructions?: string | null
+  /** Webhook kind: show each targeted run's final reply in its anchor; omitted keeps the stored value. */
+  replyInAnchor?: boolean
   /** REQUIRED for kind=gitlab and kind=gitea: the instance `repoId` names, joining
    *  the host's axis fence inside the insert transaction. Omitting it on such a hook
    *  is refused, because a disabled hook takes no binding lease of any kind. */
@@ -4540,6 +4543,7 @@ export interface HookRecord {
   sessionMode: HookSessionMode
   urlToken: string | null // webhook kind only; capability URL — surfaced to canEdit only
   instructions?: string | null // webhook kind only; put ahead of each fenced delivery payload
+  replyInAnchor?: boolean // webhook kind only; a targeted delivery's anchor is edited to the run's final reply
   /** Whether a signing secret exists (the secret itself NEVER rides a record). */
   hmacConfigured: boolean
   // ── kind=github (P2) ──
@@ -8765,6 +8769,8 @@ export interface OrgRecord {
   defaultDaemonAutoUpgrade: boolean
   /** Mobile push notifications leave the conversation title out (mobile-push.md §5.3). */
   pushHideTitles: boolean
+  /** Voice input budget in billed seconds an hour: null takes the deployment's, 0 turns voice input off (webchat-voice-input.md §5.2). */
+  voiceInputSecondsPerHour: number | null
   /** Console onboarding wizard done (finish OR skip) — owners of a false org get the wizard. */
   onboardingCompleted: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
@@ -8996,6 +9002,7 @@ export interface OrgRepo {
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
       pushHideTitles?: boolean
+      voiceInputSecondsPerHour?: number | null
       onboardingCompleted?: boolean
       gettingStartedStep?: number
       daemonOfferShown?: boolean
@@ -9646,12 +9653,20 @@ export interface WebchatVoiceUsageTotals {
   billedSeconds: number
 }
 
+/** What an organization's voice input budget is checked with: its own setting, null where it takes the deployment's, and what it has used. */
+export interface WebchatVoiceBudget {
+  secondsPerHour: number | null
+  usedSeconds: number
+}
+
 /** Webchat voice input per organization and UTC day (webchat-voice-input.md §5.2); callers authorize the report. */
 export interface WebchatVoiceUsageRepo {
   /** Add one report to its organization's day; false when that report id was added before. */
   add(addition: WebchatVoiceUsageAddition, at: Date): Promise<boolean>
   /** Sums the UTC days from the day of `from` up to `to`. */
   totals(orgId: string, window: { from: Date; to: Date }): Promise<WebchatVoiceUsageTotals>
+  /** The organization's own budget and the seconds its reports added after `since`. */
+  budget(orgId: string, since: Date): Promise<WebchatVoiceBudget>
 }
 
 /** Daemon-reported skill Source failures, keyed by agent and Source name; callers fence the agent's org. */

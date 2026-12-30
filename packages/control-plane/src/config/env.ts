@@ -6,7 +6,11 @@
  * (`API_KEY_PEPPER`, `HEARTBEAT_SEC`).
  */
 import { z } from 'zod'
-import { SESSION_POLICY_WRITER_SA_NAME, USAGE_COLLECTOR_SA_NAME } from '@agentconnect.md/protocol'
+import {
+  SESSION_POLICY_WRITER_SA_NAME,
+  USAGE_COLLECTOR_SA_NAME,
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR
+} from '@agentconnect.md/protocol'
 import { composeCpPlatformEnv } from '../platforms/env.js'
 import { effectiveOrgKeyPrefix, orgKeyPrefixConflict } from '../secrets/scope.js'
 import { contentDomainConflicts, contentDomainProblem, type KnownOrigin } from '../artifacts/content-domain.js'
@@ -89,6 +93,11 @@ const CoreConfigShape = {
   MISSED_BEATS: z.coerce.number().int().default(3), // freeze after 3×heartbeat
   REASSIGN_GRACE_SEC: z.coerce.number().int().default(60),
   ACK_TIMEOUT_MS: z.coerce.number().int().default(5000),
+  // Billed seconds of voice input an organization may use in an hour where it set none of its own; 0 leaves voice input off until it does, and an empty value is unset (webchat-voice-input.md §5.2).
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().min(0).default(WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR)
+  ),
   // Schedule-run reconciliation (§3.14). A `cron_run` row opens `running` on the
   // fire report and closes on the completion report; a lost completion (daemon
   // offline / drained at turn end) would otherwise leave it `running` forever.
@@ -159,7 +168,7 @@ const CoreConfigShape = {
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
-  // The meeting notetaker (meeting-notetaker.md §8.1): 'true' serves the agent Meetings setting and meeting grants; the console flag `meetings` shows it.
+  // Google Meeting (google-meeting-service.md §4.5): 'true' serves it where the meeting service below is configured; the console flag `meetings` shows it.
   MEETINGS_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

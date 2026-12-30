@@ -465,7 +465,7 @@ describe('a session start', () => {
     isDm: false
   }
 
-  /** The standing context a new session's runtime is handed, with the given Handbook seam. */
+  /** The standing context a new session's runtime is handed, with the given Handbook seam and without the session's own id. */
   async function sessionContext(handbookStandingFor?: () => Promise<{ core: string[]; map: string } | undefined>) {
     const store = await LocalStore.open(join(mkdtempSync(join(tmpdir(), 'ac-handbook-sm-')), 'db.sqlite'))
     const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any
@@ -479,7 +479,8 @@ describe('a session start', () => {
     const { blocks } = await sm.handle('bot-a', msg)
     const digest = (await store.getSession(sessionKey('slack', 'C1', '100.1', 'bot-a')))?.standingDigest
     await store.close()
-    return { meta: host.newSession.mock.calls[0][3] as string, blocks, digest }
+    const meta = (host.newSession.mock.calls[0][3] as string).replace(/^- Session: .+\n/m, '')
+    return { meta, blocks, digest }
   }
 
   it('is handed the same context and prompt as today when the Handbook adds nothing or its read fails', async () => {

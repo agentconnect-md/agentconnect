@@ -1297,4 +1297,12 @@ describe('cronToUpsert asker (assistant-mode.md §5.5)', () => {
     expect(cronToUpsert(cron({ name: 'weekly-deploy-report' }))?.name).toBe('weekly-deploy-report')
     expect(cronToUpsert(cron({}))).not.toHaveProperty('name')
   })
+
+  it('tells the daemon to show the reply in the anchor only when the schedule says so', () => {
+    const on = cronToUpsert(cron({ replyInAnchor: true }))
+    const off = cronToUpsert(cron({ replyInAnchor: false }))
+
+    expect(on?.replyInAnchor).toBe(true)
+    expect(off).not.toHaveProperty('replyInAnchor')
+  })
 })

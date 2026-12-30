@@ -3,6 +3,7 @@ import { Prisma } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import { UNREAD_ACTIVITY_SQL } from '../unread.js'
 import type { OrgMemberRole } from '../ports.js'
+import { withoutMeetingsSql } from './session.repo.js'
 import {
   pushEvents,
   type NoticeKind,
@@ -429,7 +430,7 @@ export class PgPushRepo {
 
   // ── badge (§2.4) ─────────────────────────────────────────────────────────
 
-  /** The member's own unread webchat conversations, the same rule as `SessionRepo.unreadAmong`. */
+  /** The member's own unread web chats, by the rule of `SessionRepo.unreadAmong` and, as in My chats, without meetings. */
   async unreadMyChats(orgId: string, userId: string): Promise<number> {
     const rows = await this.db.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
       SELECT count(*) AS "count"
@@ -440,6 +441,7 @@ export class PgPushRepo {
         AND s."platform" = 'webchat'
         AND s."ownerIdentity" = ${`user:${userId}`}
         AND s."taskParentSessionId" IS NULL
+        AND ${withoutMeetingsSql()}
         AND ${UNREAD_ACTIVITY_SQL} > r."readAt"`)
     return Number(rows[0]?.count ?? 0n)
   }

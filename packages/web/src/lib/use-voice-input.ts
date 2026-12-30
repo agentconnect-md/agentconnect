@@ -2,7 +2,7 @@
 
 // Voice input's recorder: capture, the cut at pauses, the ordered queue and what a failed segment leaves (webchat-voice-input.md §6.2).
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   WEBCHAT_VOICE_MAX_BYTES,
   voiceRecorderType,
@@ -50,10 +50,12 @@ export interface VoiceSnapshot {
   confirming: boolean
   /** Segments cut and not text yet. */
   pending: number
+  /** Send was pressed over the open recording and leaves once its last phrases are text. */
+  sendAfter: boolean
   startedAt?: number
 }
 
-const IDLE: VoiceSnapshot = { state: 'idle', retry: false, confirming: false, pending: 0 }
+const IDLE: VoiceSnapshot = { state: 'idle', retry: false, confirming: false, pending: 0, sendAfter: false }
 const FAILED: VoiceOutcome = { ok: false, reason: 'failed' }
 
 export interface VoiceStream {
@@ -221,7 +223,7 @@ export class VoiceInput {
     return () => this.listeners.delete(listener)
   }
   readonly getSnapshot = (): VoiceSnapshot => this.snapshot
-  /** The composer does not submit while this is true. */
+  /** A message does not leave while this is true; Send then ends the recording and waits (`sendAfter`). */
   readonly isOpen = (): boolean => this.snapshot.state === 'recording' || this.snapshot.state === 'finishing'
 
   bind(binding: VoiceBinding | undefined): void {
@@ -255,7 +257,19 @@ export class VoiceInput {
     if (this.snapshot.state !== 'requesting' && !this.isOpen()) return
     this.attempt++
     this.discard()
-    this.set({ state: 'idle', startedAt: undefined, pending: 0 })
+    this.set({ state: 'idle', startedAt: undefined, pending: 0, sendAfter: false })
+  }
+
+  /** Send over an open recording: end it as Stop does, and say that a send waits for what is still on its way. */
+  sendAfter(): void {
+    if (!this.isOpen()) return
+    this.set({ sendAfter: true })
+    this.end()
+  }
+
+  /** The send that waited has left. */
+  sent(): void {
+    if (this.snapshot.sendAfter) this.set({ sendAfter: false })
   }
 
   retry(): void {
@@ -518,8 +532,8 @@ export class VoiceInput {
         // A page the browser suspended can hand over one chunk far past its timeslice; the relay would refuse it.
         if (blob.size > WEBCHAT_VOICE_MAX_BYTES) {
           this.shift()
-          // Why the recording ended is kept: this one only says that a part is missing.
-          this.set({ note: this.snapshot.note ?? 'too-long' })
+          // Why the recording ended is kept: this one only says that a part is missing, and a send that waited is forgotten with it.
+          this.set({ note: this.snapshot.note ?? 'too-long', sendAfter: false })
           continue
         }
         const clip = await clipOf(blob)
@@ -544,11 +558,11 @@ export class VoiceInput {
       // The failed segment and the queue stay for Retry, and the segment in progress joins them.
       this.closeSegment(true)
       this.release()
-      return this.set({ state: 'error', error: 'failed', retry: true, startedAt: undefined })
+      return this.set({ state: 'error', error: 'failed', retry: true, startedAt: undefined, sendAfter: false })
     }
     this.discard()
     if (reason === 'unavailable') this.binding?.onUnavailable?.()
-    this.set({ state: 'error', error: reason, retry: false, startedAt: undefined, pending: 0 })
+    this.set({ state: 'error', error: reason, retry: false, startedAt: undefined, pending: 0, sendAfter: false })
   }
 }
 
@@ -561,7 +575,21 @@ export function useVoiceSnapshot(voice: VoiceInput): VoiceSnapshot {
   return useSyncExternalStore(voice.subscribe, voice.getSnapshot, () => IDLE)
 }
 
-/** Whether Send and Enter are held: a recording is open or its last phrases are still arriving. */
+/** Whether a recording is open or its last phrases are still arriving. */
 export function useVoiceOpen(voice: VoiceInput): boolean {
   return useSyncExternalStore(voice.subscribe, voice.isOpen, () => false)
+}
+
+/** Runs `send` once a send pressed over a recording has its last phrases in the draft; true while that send waits. */
+export function useSendAfterVoice(voice: VoiceInput, send: () => void): boolean {
+  const { sendAfter, state } = useVoiceSnapshot(voice)
+  const latest = useRef(send)
+  latest.current = send
+  // An effect and not a callback from the recorder: the last phrase has rendered into the draft by the time it runs.
+  useEffect(() => {
+    if (!sendAfter || state !== 'idle') return
+    voice.sent()
+    latest.current()
+  }, [sendAfter, state, voice])
+  return sendAfter
 }

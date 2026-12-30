@@ -205,4 +205,27 @@ describe('ACP writes across a shim channel renewal', () => {
     await runtime.stop(1_000)
     expect(order).toEqual(['close:s1', 'exit'])
   })
+
+  it('ends the runtime when the sandbox does not know its stream, asking for no close', async () => {
+    const sent: unknown[] = []
+    let exits = 0
+    const session = {
+      agentId: 'agent-a',
+      request: async (_capability: string, payload: Record<string, unknown>) => {
+        sent.push(payload.op)
+        if (payload.op === 'open') return { streamId: 's1', resumableWrites: true }
+        throw new Error('unknown acp stream')
+      },
+      onEvent: () => {},
+      offEvent: () => {},
+      onLost: () => {},
+      waitForAttach: async () => undefined
+    } as unknown as ShimSession
+
+    const runtime = createRemoteRuntime({ session, request: { command: 'claude', args: [], env: {} }, log: silent })
+    runtime.onExit(() => exits++)
+    await expect(runtime.toAgent.getWriter().write(Buffer.from('a'))).rejects.toThrow('unknown acp stream')
+    expect(exits).toBe(1)
+    expect(sent).toEqual(['open', 'chunk'])
+  })
 })

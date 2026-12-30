@@ -73,7 +73,6 @@ import type {
   MeetingLiveRead
 } from '@agentconnect.md/protocol'
 import type { CodeHostProvider } from '@agentconnect.md/protocol/code-host'
-import type { AgentMeetingsSetting, MeetingState } from '@agentconnect.md/protocol/meetings'
 import type { MeetingRepeat } from '@agentconnect.md/protocol/meeting-schedule'
 import { isCallCoordinate, isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import { isCoordinatorCoordinate } from '@agentconnect.md/protocol/append-coordinate'
@@ -413,7 +412,6 @@ export interface AgentDto {
   chatActions: ChatActions // what people can do in chat
   pause: boolean | null // operational message-processing toggle; true ⇒ agent skips all messages; null ⇒ not paused
   computerUse?: AgentComputerUse | null // computer use (computer-use.md §4.1); null or absent ⇒ off
-  meetings?: AgentMeetingsSetting | null // meeting-notetaker.md §8; null ⇒ never set, absent ⇒ the deployment serves no meetings
   env: Record<string, string> // the agent's OWN variables
   secretKeys: string[] // names of the agent's write-only secret env vars (values never returned)
   liveSecrets?: Array<{ name: string; description: string | null }> // live secrets by name; absent on list reads and an older CP
@@ -941,6 +939,7 @@ export interface CronDto {
   trigger: string
   enabled: boolean
   until: string | null // its last run is the last one at or before this; after it the schedule stays, ended. Null ⇒ no end
+  replyInAnchor?: boolean // show a targeted run's final reply in its anchor
   lastRunAt: string | null
   createdBy: string | null // creator's userId (resolved to a name / "You" in the UI); null for CLI/legacy
   createdAt: string // ISO-8601
@@ -966,6 +965,7 @@ export interface UpsertCronInput {
   trigger: string
   enabled: boolean
   until?: string | null // the schedule's end; null clears it, omitted keeps the one it has
+  replyInAnchor?: boolean // show a targeted run's final reply in its anchor; omitted keeps the current setting
   visibility?: ResourceVisibility // initial visibility — honored only on create (a fresh id)
   sharedWith?: string[] // initial share set (create only; intersected with members server-side)
 }
@@ -1301,10 +1301,6 @@ export interface UpdateAgentInput {
   newConversationMode?: NewConversationMode | null
   /** The managed computer mode, replaced wholesale; null clears (computer-use.md §4.1). */
   computerUse?: AgentComputerSetting | null
-  /** Where the agent joins Google Meet calls from, replaced wholesale; null clears (meeting-notetaker.md §8). */
-  meetings?: Omit<AgentMeetingsSetting, 'acknowledged'> | null
-  /** Confirms the one-time Meetings notice on the write that first turns Meetings on. */
-  acknowledge?: boolean
   /** The strategy new sessions run in, checked against the placement's table (409 with the reason when it cannot run there). */
   execution?: string
   /** Widen an existing App-backed GitHub workspace from read to write. */
@@ -1672,6 +1668,10 @@ export interface OrgDto {
   defaultDaemonAutoUpgrade?: boolean
   /** Mobile push notifications leave the conversation title out; undefined on older CPs. */
   pushHideTitles?: boolean
+  /** Voice input budget in billed seconds an hour: null takes the deployment's, 0 is off; undefined on older CPs. */
+  voiceInputSecondsPerHour?: number | null
+  /** The deployment's voice input budget, which a null above takes; undefined on older CPs. */
+  voiceInputDefaultSecondsPerHour?: number
   /** Whether the object store is configured — the console shows Upload only when true. */
   iconUploadEnabled: boolean
   /** The signed-in user's role in this org. */
@@ -2342,7 +2342,6 @@ export function agentFromDto(d: AgentDto): Agent {
     // default). Never fall back to the runtime id: that would fabricate a model.
     model: d.model ?? '',
     ...(d.computerUse ? { computerUse: d.computerUse } : {}),
-    ...(d.meetings !== undefined ? { meetings: d.meetings } : {}),
     modelSelection: d.modelSelection ?? null,
     coordinatorModel: d.coordinatorModel ?? null,
     coordinatorDisabled: d.coordinatorDisabled === true,
@@ -3767,30 +3766,6 @@ export interface NotesTranscriptSegmentDto {
   text: string
   /** Posted in the meeting's chat by the agent, not spoken; only in the meeting service's file. */
   chat?: true
-}
-
-export interface NotesTranscriptPageDto {
-  /** Newest first. */
-  segments: NotesTranscriptSegmentDto[]
-  nextCursor?: string
-  /** Spans of the meeting that were not transcribed. */
-  gaps?: { from: string; to: string }[]
-  state: MeetingState
-  title?: string
-}
-
-/** A page of a meeting's transcript, newest first, for whoever can view its notes (404 otherwise); 503 when unreadable now. */
-export function listNotesSourceTranscript(
-  artifactId: string,
-  opts: { cursor?: string; limit?: number; orgId?: string } = {}
-): Promise<NotesTranscriptPageDto> {
-  const q = new URLSearchParams()
-  if (opts.cursor) q.set('cursor', opts.cursor)
-  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
-  const query = q.toString()
-  return apiGet<NotesTranscriptPageDto>(
-    `${orgBase(opts.orgId)}/notes/${encodeURIComponent(artifactId)}/source/transcript${query ? `?${query}` : ''}`
-  )
 }
 
 /** A source message's media bytes, read live like the conversation; the CP proxies and stores nothing. */
@@ -6022,6 +5997,7 @@ export interface HookDto {
   sessionMode: 'perDelivery' | 'perThread' | 'perSubject' | 'shared'
   enabled: boolean
   instructions?: string | null // webhook kind: put ahead of each delivery's payload
+  replyInAnchor?: boolean // webhook kind: show a targeted run's final reply in its anchor
   url: string | null
   hmacConfigured: boolean
   targetPlatform?: string
@@ -6288,10 +6264,16 @@ export async function createHook(input: CreateHookInput): Promise<CreatedHookDto
   return hook
 }
 
-/** Change a generic webhook's instructions and target; the rest of the whole-definition PUT echoes the stored hook. */
+/** Change a generic webhook's instructions, target and where its reply shows; the PUT echoes the rest of the stored hook. */
 export async function updateWebhook(
   hook: HookDto,
-  edit: { instructions: string; targetPlatform: string; targetChannel?: string; targetIntegrationId?: string }
+  edit: {
+    instructions: string
+    targetPlatform: string
+    targetChannel?: string
+    targetIntegrationId?: string
+    replyInAnchor?: boolean
+  }
 ): Promise<HookDto> {
   return apiPut<HookDto>(`${orgBase()}/hooks/${encodeURIComponent(hook.id)}`, {
     kind: 'webhook',
@@ -6302,7 +6284,8 @@ export async function updateWebhook(
     instructions: edit.instructions.trim() || null,
     targetPlatform: edit.targetPlatform,
     ...(edit.targetChannel ? { targetChannel: edit.targetChannel } : {}),
-    ...(edit.targetChannel && edit.targetIntegrationId ? { targetIntegrationId: edit.targetIntegrationId } : {})
+    ...(edit.targetChannel && edit.targetIntegrationId ? { targetIntegrationId: edit.targetIntegrationId } : {}),
+    ...(edit.targetChannel && edit.replyInAnchor !== undefined ? { replyInAnchor: edit.replyInAnchor } : {})
   })
 }
 
@@ -7497,6 +7480,8 @@ export async function updateOrg(
     defaultAgentVisibility?: AgentCallPolicy
     defaultDaemonAutoUpgrade?: boolean
     pushHideTitles?: boolean
+    /** Billed seconds an hour; null takes the deployment's budget, 0 turns voice input off. */
+    voiceInputSecondsPerHour?: number | null
     /** One-way — the onboarding wizard sets it on finish or skip. */
     onboardingCompleted?: true
     /** Getting-started tutorial position — advanced by the console drawer. */

@@ -332,9 +332,6 @@ importers:
       '@agentconnect.md/connection':
         specifier: workspace:*
         version: link:../connection
-      '@agentconnect.md/meeting':
-        specifier: workspace:*
-        version: link:../meeting
       '@agentconnect.md/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -557,9 +554,6 @@ importers:
       '@agentconnect.md/k8s-client':
         specifier: workspace:*
         version: link:../k8s-client
-      '@agentconnect.md/meeting':
-        specifier: workspace:*
-        version: link:../meeting
       '@agentconnect.md/message':
         specifier: workspace:*
         version: link:../message

@@ -200,7 +200,7 @@ import { TaskBrief } from '@/components/console/TaskBrief'
 import { SessionKindIcon, sessionKindName } from '@/components/console/SessionKindTag'
 import { SendButton } from '@/components/console/SendButton'
 import { VoiceFloat, VoiceInputButton } from '@/components/console/VoiceInputButton'
-import { useVoiceInput, useVoiceOpen, type VoiceInput } from '@/lib/use-voice-input'
+import { useSendAfterVoice, useVoiceInput, useVoiceOpen, type VoiceInput } from '@/lib/use-voice-input'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import { useMarkSessionsRead } from '@/lib/use-mark-sessions-read'
@@ -570,15 +570,17 @@ function ComposerSendButton({
   const tv = useTranslations('Sessions.voice')
   const hasText = usePgDraftHasText(sessionId)
   const held = useVoiceOpen(voice)
-  // Stop only while the composer is empty; a drafted follow-up still sends (queued or steered) mid-turn.
-  const stop = busy && !hasText && !hasImage
+  // Send over a recording ends it and leaves once the last phrases are text (webchat-voice-input.md §6.2).
+  const waiting = useSendAfterVoice(voice, onSend)
+  // Stop only while the composer is empty and nothing is being dictated; a drafted follow-up still sends (queued or steered) mid-turn.
+  const stop = busy && !hasText && !hasImage && !held
   return (
     <SendButton
       stop={stop}
       label={stop ? t('stopResponse') : t('sendMessage')}
       onClick={() => (stop ? onStop() : onSend())}
-      disabled={!stop && (held || imagePreparing || mentionJoining || (!hasText && !hasImage))}
-      {...(held && !stop ? { title: tv('sendHeld') } : {})}
+      disabled={!stop && (waiting || imagePreparing || mentionJoining || (!held && !hasText && !hasImage))}
+      {...(waiting ? { title: tv('sendWaiting') } : {})}
     />
   )
 }
@@ -2925,8 +2927,11 @@ export default function SessionDetailView() {
   // Returns ACCEPTANCE: callers that arm follow-up state (the PR panel's Auto-fix wait) must know a
   // synchronous refusal — image preparing, mention joining, nothing to send — from an accepted send.
   const onPgSend = (text?: string): boolean => {
-    // A message does not leave while its last dictated phrase is still on its way (webchat-voice-input.md §6.2).
-    if (voice.isOpen()) return false
+    // A message does not leave while its last dictated phrase is still on its way: the composer's own send ends the recording and waits for it (webchat-voice-input.md §6.2).
+    if (voice.isOpen()) {
+      if (text === undefined) voice.sendAfter()
+      return false
+    }
     if (imagePreparing || filesUploading || mentionJoining || (!attachmentsEnabled && pgImage !== undefined))
       return false
     setImageError(null)

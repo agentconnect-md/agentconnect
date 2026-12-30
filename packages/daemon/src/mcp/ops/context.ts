@@ -65,6 +65,12 @@ export interface SendIdentity {
   }
 }
 
+/** Who a replaced post reads as, and the reply footer it takes over from a message it makes redundant. */
+export interface EditPostOptions {
+  agentAuthorId?: string
+  trailingBlocks?: unknown[]
+}
+
 /** Where inside a conversation a file post lands — see {@link MessageGateway.uploadFile}. */
 export interface UploadAnchor {
   thread?: string
@@ -126,6 +132,10 @@ export interface MessageGateway {
   createThread?(channel: string, messageId: string, name: string): Promise<string | undefined>
   /** The provider thread a just-posted root message landed in, where it is not the message id itself (Google Chat). */
   threadOfPost?(postId: string): string | undefined
+  /** Replace the text of a post this bot made, keeping its author and adding a reply footer's blocks; false when refused. */
+  editPost?(channel: string, postId: string, text: string, options?: EditPostOptions): Promise<boolean>
+  /** Remove a post this bot made; false when the platform refused. */
+  deletePost?(channel: string, postId: string): Promise<boolean>
   /** The one thread a conversation keys on where the platform keys it as one session (a Slack code channel); undefined where a root post threads off itself. */
   roomThread?(channel: string): Promise<string | undefined>
   /** Enter a public conversation the bot is not in; offered only where a bot can join one by itself (Slack). */

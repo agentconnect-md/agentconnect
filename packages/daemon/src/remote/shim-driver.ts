@@ -43,10 +43,13 @@ export class RemoteShimDriver<L extends Launch = Launch> implements SpawnDriver 
   async ensureBoundChannel(
     subject: SandboxSubject,
     timer?: LaunchTimer,
-    grants?: ShimCapability[]
+    grants?: ShimCapability[],
+    /** Told of each launch before its bind, so a caller holding one moves its hold when a retry prepares the next. */
+    onLaunch?: (launch: L) => void
   ): Promise<ShimConnection> {
     for (let attempt = 0; ; attempt += 1) {
       const launch = await this.deps.ensureLaunch(subject, timer)
+      onLaunch?.(launch)
       const bind = () => this.deps.binder.bindChannel(subject, launch, timer, grants ?? this.deps.grantsFor(subject))
       try {
         return this.deps.binder.sessionFor(subject)?.isAttached()
@@ -75,9 +78,11 @@ export class RemoteShimDriver<L extends Launch = Launch> implements SpawnDriver 
     // The subject's own sandbox alone is held, from before bind until runtime exit, and released on every failure path.
     let held: L | undefined
     try {
-      held = await this.deps.ensureLaunch(subject, timer)
-      this.deps.endpoints.retain(held)
-      await this.ensureBoundChannel(subject, timer)
+      await this.ensureBoundChannel(subject, timer, undefined, (launch) => {
+        this.deps.endpoints.retain(launch)
+        if (held) this.deps.endpoints.release(held)
+        held = launch
+      })
       this.deps.metrics.channel('bound')
       const session = this.deps.binder.sessionFor(subject)
       if (!session) throw new Error(`no shim session for ${subject} after binding its channel`)
@@ -113,7 +118,7 @@ export class RemoteShimDriver<L extends Launch = Launch> implements SpawnDriver 
       // Runtime exit releases the hold so the next idle sweep can suspend the sandbox.
       const bound = held
       held = undefined
-      runtime.onExit(() => this.deps.endpoints.release(bound))
+      if (bound) runtime.onExit(() => this.deps.endpoints.release(bound))
       return runtime
     } catch (err) {
       if (held) this.deps.endpoints.release(held)

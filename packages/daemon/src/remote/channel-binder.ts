@@ -6,7 +6,7 @@ import { ShimSession } from '../shim/session.js'
 import { spawnSubject, type SpawnRecord } from '../shim/binding.js'
 import { sandboxSubjectAgentId } from './sandbox-subject.js'
 import type { LaunchRegistry, Launch } from './launch-registry.js'
-import { LaunchTimeoutError, type ShimEndpointProvider } from './shim-endpoint.js'
+import { LaunchRetiredError, LaunchTimeoutError, type ShimEndpointProvider } from './shim-endpoint.js'
 
 export interface ChannelBinderDeps<L extends Launch = Launch> {
   registry: LaunchRegistry<L>
@@ -110,6 +110,10 @@ export class ChannelBinder<L extends Launch = Launch> {
     if (!this.deps.registry.stillServed(subject, releasedAt)) {
       this.deps.revokeChannel?.(subject)
       throw new Error(`sandbox ${subject} left this member while its sandbox channel was being bound`)
+    }
+    // Binding this very connection can retire its launch, which already closed it: a session on it would never answer.
+    if (this.deps.registry.currentLaunch(subject) !== launch) {
+      throw new LaunchRetiredError(`the launch of ${subject} was retired while its sandbox channel was being bound`)
     }
     this.recordWorkspaceRoot(subject, connection)
     // The session is created HERE rather than in `launch`, because a channel bound for workspace

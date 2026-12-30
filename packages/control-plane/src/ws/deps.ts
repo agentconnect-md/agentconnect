@@ -129,6 +129,8 @@ export interface WsConfig {
   DATABASE_POOL_MAX?: number
   /** Daemon auth/register steps run at once; defaults to three quarters of the pool. */
   DAEMON_HANDSHAKE_CONCURRENCY?: number
+  /** An organization's voice input budget where it set none of its own (webchat-voice-input.md §5.2). */
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR?: number
 }
 
 export interface DaemonWsDeps {
@@ -155,8 +157,6 @@ export interface DaemonWsDeps {
   sessionAdmission?: Pick<OrgSessionPolicyRepo, 'admit' | 'sessionMayAct'>
   /** Reads the served orgs' history retention for `register/ok` (org-session-policy.md, History retention); absent ⇒ the field is never sent. */
   orgHistoryRetention?: Pick<OrgSessionPolicyRepo, 'historyRetention'>
-  /** The meeting notetaker switch (meeting-notetaker.md §8.1): `register/ok` advertises `meetings-v1` only when true. */
-  meetingsEnabled?: boolean
   /** The install's reclaim switch, sent beside that snapshot to a daemon that reads it (org-session-policy.md, Reclaim); absent ⇒ off. */
   orgHistoryReclaim?: boolean
   /** Resolves a webchat conversation's owning user for session-visibility ingest
@@ -167,7 +167,7 @@ export interface DaemonWsDeps {
   webchatRemoteMcp?: Pick<WebchatRemoteMcpService, 'issue' | 'accept' | 'renew' | 'revoke'>
   /** Resolves Web API launch provenance for the same classification (§4.4). */
   launch?: LaunchRepo
-  /** Tells a service-account owner apart for the same classification, and resolves a meeting invite's addresses; absent ⇒ every owner reads as a person and no address names anyone. */
+  /** Tells a service-account owner apart for the same classification; absent ⇒ every owner reads as a person. */
   user?: Pick<UserRepo, 'isServiceAccount' | 'verifiedEmailHolders'>
   /** Tells whether a DM's platform can name its people (§4.2); absent ⇒ every DM stays private to its sender. */
   platforms?: CpPlatformRegistry
@@ -290,8 +290,8 @@ export interface DaemonWsDeps {
   agentMemoryHistory?: Pick<AgentMemoryHistoryRepo, 'append' | 'page'>
   /** Stores `agent/skill-status` reports; absent ⇒ the frame is ignored and `agent-skill-status-v1` not advertised. */
   agentSkillSourceStatus?: Pick<AgentSkillSourceStatusRepo, 'replace'>
-  /** Adds `usage/webchat-voice` reports; absent ⇒ the frame is ignored and `webchat-voice-usage-v1` not advertised. */
-  webchatVoiceUsage?: Pick<WebchatVoiceUsageRepo, 'add'>
+  /** Adds `usage/webchat-voice` reports and reads the budget they are summed for; absent ⇒ the frame is ignored, no budget is checked, and neither `webchat-voice-usage-v1` nor `webchat-voice-budget-v1` is advertised. */
+  webchatVoiceUsage?: Pick<WebchatVoiceUsageRepo, 'add' | 'budget'>
   /** github-app workspaces façade; absent ⇒ gitcred/request answers SCOPE_DENIED. */
   github?: GithubService
   /** The selector's installation and GitLab group rosters; absent ⇒ `repo-candidates/request` answers SCOPE_DENIED and is not advertised. */

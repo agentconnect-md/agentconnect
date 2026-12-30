@@ -2012,6 +2012,51 @@ describe('SlackConnection.setTitle', () => {
   })
 })
 
+describe('SlackConnection.editPost', () => {
+  function connWithUpdate(calls: any[]) {
+    return new SlackConnection(
+      { ...deps(), sendIntervalMs: 0 } as any,
+      () =>
+        ({
+          message() {},
+          event() {},
+          action() {},
+          shortcut() {},
+          command() {},
+          view() {},
+          client: { chat: { update: async (payload: any) => void calls.push(payload) } },
+          start: async () => {},
+          stop: async () => {}
+        }) as any
+    )
+  }
+
+  it('replaces a post with markdown and keeps the agent as its author', async () => {
+    const calls: any[] = []
+    const conn = connWithUpdate(calls)
+
+    const edited = await conn.editPost('D1', '123.45', '**Today**', { agentAuthorId: 'agent-a' })
+
+    expect(edited).toBe(true)
+    expect(calls[0]).toMatchObject({
+      channel: 'D1',
+      ts: '123.45',
+      blocks: [{ type: 'markdown', text: '**Today**' }],
+      metadata: { event_type: 'agentconnect_thread_event', event_payload: { author_agent_id: 'agent-a' } }
+    })
+  })
+
+  it('adds a reply footer below the text', async () => {
+    const calls: any[] = []
+    const conn = connWithUpdate(calls)
+    const footer = { type: 'context', elements: [{ type: 'mrkdwn', text: 'Butler · session' }] }
+
+    await conn.editPost('D1', '123.45', 'done', { trailingBlocks: [footer] })
+
+    expect(calls[0].blocks).toEqual([{ type: 'markdown', text: 'done' }, footer])
+  })
+})
+
 describe('SlackConnection.updateBlocks', () => {
   const withUpdate = (update: (payload: any) => Promise<unknown>) => ({
     message() {},

@@ -5,24 +5,10 @@ import { notesCoordinate } from './scope.js'
 import { notesPrompt, readForNotes } from './prompt.js'
 import type { NotesConnection, NotesJob, NotesRunResult } from './watch.js'
 import type { NotesLiveRun } from './history.js'
-import {
-  meetingNoTranscriptPrompt,
-  meetingNotesPrompt,
-  meetingNotesRunMessage,
-  readMeetingForNotes,
-  type MeetingNotesJob,
-  type MeetingTranscriptReader
-} from './meeting.js'
 
 export interface NotesRunDeps {
   /** The platform of the bot the conversation was archived for. */
   platformOf(integrationId: string): string | undefined
-  /** The platform a meeting's run is reported on. */
-  meetingPlatform?(job: MeetingNotesJob): Promise<string>
-  /** Where a meeting's transcript is read from. */
-  meetingTranscript?: MeetingTranscriptReader
-  /** Whether a meeting's notes carry its recording: the Control Plane files it, and this daemon holds one. */
-  meetingRecording?(job: MeetingNotesJob): boolean
   /** Start the turn and await its end; the session's outward id arrives once it exists, null means no turn ran to its end. */
   dispatch(agentId: string, msg: NormalizedMessage, onSessionReady: (sessionId: string) => void): Promise<string | null>
   newId(): string
@@ -66,7 +52,7 @@ export class NotesRuns {
   private readonly gone = new Set<string>()
   // The notes each live run was told to fetch, by its session's outward id.
   private readonly given = new Map<string, string>()
-  // What each live run reads its own conversation or meeting through, by its session's outward id.
+  // What each live run reads its own conversation through, by its session's outward id.
   private readonly live = new Map<string, NotesLiveRun>()
 
   constructor(private readonly deps: NotesRunDeps) {}
@@ -77,21 +63,7 @@ export class NotesRuns {
     const reading = await readForNotes(conn, job)
     const runId = this.deps.newId()
     const msg = notesRunMessage(job, platform, runId, notesPrompt(job, reading), `Notes: ${reading.name}`)
-    return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'archive', job, conn })
-  }
-
-  /** A meeting's run over its stored transcript; with nothing transcribed it files only its recording's line, or covers nothing without one. */
-  async runMeeting(job: MeetingNotesJob): Promise<NotesRunResult> {
-    const read = this.deps.meetingTranscript
-    if (!read || !this.deps.meetingPlatform) return false
-    const reading = await readMeetingForNotes(read, job.meeting.meetingId)
-    const recorded = reading.segments.length === 0 && this.deps.meetingRecording?.(job) === true
-    if (reading.segments.length === 0 && !recorded) return {}
-    const runId = this.deps.newId()
-    const platform = await this.deps.meetingPlatform(job)
-    const prompt = recorded ? meetingNoTranscriptPrompt(job) : meetingNotesPrompt(job, reading)
-    const msg = meetingNotesRunMessage(job, platform, runId, prompt)
-    return await this.dispatched(job.agentId, msg, job.artifactId, { kind: 'meeting', job, read })
+    return await this.dispatched(job.agentId, msg, job.artifactId, { job, conn })
   }
 
   private async dispatched(
@@ -111,7 +83,7 @@ export class NotesRuns {
       if (sessionId && this.refused.has(sessionId)) return 'refused'
       const published = sessionId ? this.published.get(sessionId) : undefined
       if (done === null) return false
-      // A publish whose upload never completed is retried, so what it carried, such as a recording, is kept.
+      // A publish whose upload never completed is retried.
       if (sessionId && [...this.pending.values()].includes(sessionId)) return false
       return published ? { artifactId: published } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
     } finally {
