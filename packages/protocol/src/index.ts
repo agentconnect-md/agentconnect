@@ -281,7 +281,7 @@ export {
 export * from './frames/relay-daemon.js'
 // An agent's computer use setting (computer-use.md §4.1).
 export * from './agent-computer-use.js'
-// The meeting notetaker's switch, setting, spec and Computer contract (meeting-notetaker.md).
+// Meet codes and links, and the spec's meetings (google-meeting-service.md §8.1).
 export * from './meetings.js'
 export * from './meeting-schedule.js'
 // The standalone meeting service's tokens, tools, runner frames and event relay (google-meeting-service.md §9).

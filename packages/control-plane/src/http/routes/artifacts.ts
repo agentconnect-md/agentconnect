@@ -37,13 +37,9 @@ import {
   type SharedObjectRecord
 } from '../../artifacts/sharing.js'
 import { canView, canViewSession, externalScopeIsAllowed } from '../../authorization/policy.js'
-import { AgentId, DaemonId, IntegrationId, SessionId, type OrgId } from '../../domain/ids.js'
+import { AgentId, DaemonId, IntegrationId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
-import {
-  MEETING_TRANSCRIPT_READS_FEATURE,
-  NOTES_SOURCE_MEDIA_FEATURE,
-  NOTES_SOURCE_READS_FEATURE
-} from '@agentconnect.md/protocol'
+import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
 import { artifactEditAction, sessionToReturnTo } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
@@ -90,8 +86,6 @@ import {
   NotesSourcePageDto,
   NotesSourceMediaParams,
   NotesSourceQuery,
-  NotesTranscriptPageDto,
-  NotesTranscriptQuery,
   OrgArtifactPageDto,
   OrgArtifactShareListQuery,
   OrgArtifactSharePageDto,
@@ -314,38 +308,18 @@ export function artifactRoutes(deps: HttpDeps) {
       return canViewArtifact(artifact, viewer) ? { artifact, viewer } : null
     }
 
-    type NotesSourceOf<K extends 'archive' | 'meeting'> = Extract<
-      NonNullable<ArtifactRecord['notesSource']>,
-      { kind: K extends 'meeting' ? 'meeting' : 'group' | 'direct' }
-    >
+    type NotesArchiveSource = Extract<NonNullable<ArtifactRecord['notesSource']>, { kind: 'group' | 'direct' }>
 
-    // Whether the meeting service holds this meeting; an unreachable service leaves the read to the daemon, as before.
-    const serviceHolds = async (orgId: OrgId, meetingId: string): Promise<boolean> =>
-      !!(await deps.meetingRecording?.(orgId, meetingId).catch(() => null))
-
-    /** The notes' own source of `kind` and the daemon serving it, for a viewer of the notes; sharing notes shares their source too (notes.md §7.3). */
-    const notesSourceReach = async <K extends 'archive' | 'meeting'>(
+    /** The conversation the notes record and the daemon serving it, for a viewer of the notes; sharing notes shares their source too (notes.md §7.3). */
+    const notesSourceReach = async (
       req: FastifyRequest,
       artifactId: string,
-      kind: K,
       feature: string
     ): Promise<
-      { source: NotesSourceOf<K>; daemonId: string } | { status: 404 | 503; body: z.infer<typeof ErrorDto> }
+      { source: NotesArchiveSource; daemonId: string } | { status: 404 | 503; body: z.infer<typeof ErrorDto> }
     > => {
-      const found = (await visible(req, artifactId))?.artifact.notesSource
-      // A meeting's transcript is there only while meetings are on (meeting-notetaker.md §8.1).
-      const meeting = found?.kind === 'meeting'
-      if (!found || meeting !== (kind === 'meeting') || (meeting && deps.config.MEETINGS_ENABLED !== true)) {
-        return { status: 404, body: notFound }
-      }
-      const source = found as NotesSourceOf<K>
-      // Notes a session saved for a meeting the meeting service held have no transcript source (google-meeting-service.md §8.4, §19).
-      if (
-        meeting &&
-        deps.meetingRecording &&
-        (await serviceHolds(orgOf(req), (source as NotesSourceOf<'meeting'>).meetingId))
-      )
-        return { status: 404, body: notFound }
+      const source = (await visible(req, artifactId))?.artifact.notesSource
+      if (!source || source.kind === 'meeting') return { status: 404, body: notFound }
       const agent = await deps.repos.agent.get(orgOf(req), AgentId(source.agentId))
       const daemonId = agent ? await deps.placementResolver.servingDaemon(agent) : null
       if (!daemonId) return { status: 503, body: sourceUnavailable('unplaced') }
@@ -1085,7 +1059,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const reach = await notesSourceReach(req, req.params.artifactId, 'archive', NOTES_SOURCE_READS_FEATURE)
+        const reach = await notesSourceReach(req, req.params.artifactId, NOTES_SOURCE_READS_FEATURE)
         if ('status' in reach) return reply.code(reach.status).send(reach.body)
         const { source, daemonId } = reach
         let page
@@ -1124,42 +1098,6 @@ export function artifactRoutes(deps: HttpDeps) {
     )
 
     r.get(
-      '/notes/:artifactId/source/transcript',
-      {
-        schema: {
-          tags: [Tag.Artifacts],
-          summary: 'Read a page of a meeting’s transcript',
-          description:
-            'Returns one page of the transcript of the meeting a meeting’s notes were written from, newest first, for any caller who can view the notes (organization owners and the members the notes list, as `getArtifact` determines), read live through the daemon holding the meeting and stored nowhere. Each segment has its time span, the caption speaker it overlapped most when there was one, and its text; `gaps` are spans that were not transcribed, and `state` is the meeting’s state. Pass `nextCursor` back as `cursor` for earlier segments. Returns 404 for anyone else, for notes that are not a meeting’s, for notes a session saved for a meeting the meeting service held (they link its recording instead), or where meetings are not enabled, and 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the transcript cannot be read right now (`details.reason` says why).',
-          operationId: 'listNotesSourceTranscript',
-          params: ArtifactParams,
-          querystring: NotesTranscriptQuery,
-          response: { 200: NotesTranscriptPageDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
-        }
-      },
-      async (req, reply) => {
-        if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const reach = await notesSourceReach(req, req.params.artifactId, 'meeting', MEETING_TRANSCRIPT_READS_FEATURE)
-        if ('status' in reach) return reply.code(reach.status).send(reach.body)
-        const { source, daemonId } = reach
-        let page
-        try {
-          page = await deps.control.notesSourceMeeting(daemonId, orgOf(req), {
-            agentId: source.agentId,
-            meetingId: source.meetingId,
-            limit: req.query.limit,
-            ...(req.query.cursor ? { cursor: req.query.cursor } : {})
-          })
-        } catch (err) {
-          if (err instanceof NoConnection) return reply.code(503).send(sourceUnavailable('daemon_offline'))
-          throw err
-        }
-        if ('refused' in page) return reply.code(503).send(sourceUnavailable(page.refused))
-        return page
-      }
-    )
-
-    r.get(
       '/notes/:artifactId/source/messages/:messageId/media',
       {
         schema: {
@@ -1174,7 +1112,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const reach = await notesSourceReach(req, req.params.artifactId, 'archive', NOTES_SOURCE_MEDIA_FEATURE)
+        const reach = await notesSourceReach(req, req.params.artifactId, NOTES_SOURCE_MEDIA_FEATURE)
         if ('status' in reach) return reply.code(reach.status).send(reach.body)
         const { source, daemonId } = reach
         try {

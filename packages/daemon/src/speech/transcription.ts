@@ -1,19 +1,14 @@
-// One audio file's transcription, for a meeting chunk (meeting-notetaker.md §4.3) and a dictated clip (webchat-voice-input.md §5): OpenAI's transcription endpoint with the organization's `openai` connection.
-import {
-  PROVIDER_KEY_PROFILES,
-  ProviderEndpoint,
-  type MeetingAudioChunk,
-  type ProviderCredential
-} from '@agentconnect.md/protocol'
+// One dictated clip's transcription (webchat-voice-input.md §5): OpenAI's transcription endpoint with the organization's `openai` connection.
+import { PROVIDER_KEY_PROFILES, ProviderEndpoint, type ProviderCredential } from '@agentconnect.md/protocol'
 
 /** The transcription model; `MEETING_TRANSCRIPTION_MODEL` overrides it. */
 export const MEETING_TRANSCRIPTION_MODEL = 'gpt-transcribe'
-/** The longest one chunk's request may take. */
+/** The longest one clip's request may take. */
 const REQUEST_TIMEOUT_MS = 60_000
-/** The largest answer read; ten seconds of speech is far smaller. */
+/** The largest answer read; a clip's text is far smaller. */
 const MAX_RESPONSE_BYTES = 256 * 1024
 
-/** The model meetings transcribe with: the override when set, else the constant. */
+/** The model a clip is transcribed with: the override when set, else the constant. */
 export function meetingTranscriptionModel(env: NodeJS.ProcessEnv = process.env): string {
   return env.MEETING_TRANSCRIPTION_MODEL?.trim() || MEETING_TRANSCRIPTION_MODEL
 }
@@ -36,11 +31,9 @@ export class TranscriptionError extends Error {
 export interface TranscribeRequest {
   credentials: ProviderCredential
   model: string
-  /** One standalone file: Ogg Opus from a Computer, webm (Opus) from this daemon's own join, any of the three from a browser. */
+  /** One standalone file, in the container the browser recorded. */
   audio: Buffer
-  mime?: MeetingAudioChunk['mime'] | 'audio/mp4'
-  /** A short glossary of names and terms the speech may use. */
-  prompt?: string | undefined
+  mime?: keyof typeof FILE_NAMES
   signal?: AbortSignal | undefined
   fetcher?: typeof fetch
 }
@@ -54,11 +47,6 @@ export interface Transcription {
 /** The upload's name: an OpenAI-compatible endpoint reads the container from it. */
 const FILE_NAMES = { 'audio/webm': 'chunk.webm', 'audio/ogg': 'chunk.ogg', 'audio/mp4': 'chunk.mp4' } as const
 
-/** Transcribe one chunk; its text, empty for silence, or a {@link TranscriptionError}. */
-export async function transcribeChunk(req: TranscribeRequest): Promise<string> {
-  return (await transcribeClip(req)).text
-}
-
 /** Transcribe one file and report what it was billed; a {@link TranscriptionError} when there is no text. */
 export async function transcribeClip(req: TranscribeRequest): Promise<Transcription> {
   const base = ProviderEndpoint.safeParse(req.credentials.endpoint ?? PROVIDER_KEY_PROFILES.openai.defaultEndpoint)
@@ -71,7 +59,6 @@ export async function transcribeClip(req: TranscribeRequest): Promise<Transcript
   form.append('file', new Blob([new Uint8Array(req.audio)], { type: mime }), FILE_NAMES[mime])
   form.append('model', req.model)
   form.append('response_format', 'json')
-  if (req.prompt) form.append('prompt', req.prompt)
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
   let response: Response

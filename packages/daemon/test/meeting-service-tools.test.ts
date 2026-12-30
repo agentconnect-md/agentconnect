@@ -190,10 +190,12 @@ const OURS =
 const UNKNOWN = 'Nobody said that your organization hosts it, so a member approves what you say or change in the call.'
 
 describe('forwarding the tools', () => {
-  it('leaves every call to the first build while the service is not advertised', async () => {
+  it('refuses every call while the service is not advertised, and takes no other tool', async () => {
     store = await openTestStore()
     const h = harness({ served: false })
-    expect(await h.tools.call(ctx(), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })).toBeUndefined()
+    await expect(h.tools.call(ctx(), 'joinMeeting', { url: 'https://meet.google.com/abc-defg-hij' })).rejects.toThrow(
+      /not available/
+    )
     expect(await h.tools.call(ctx(), 'recall', {})).toBeUndefined()
     expect(h.tools.listed({ agentId: AGENT, thread: 't1' }, KEY)).toEqual([])
   })

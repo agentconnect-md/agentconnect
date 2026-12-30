@@ -16,12 +16,7 @@
  */
 import { chatAuthorityOf } from '../../orchestrator/placement.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
-import {
-  isFrame,
-  SESSION_LIMIT_REACHED,
-  type EventSession,
-  type NotesMeetingRequester
-} from '@agentconnect.md/protocol'
+import { isFrame, SESSION_LIMIT_REACHED, type EventSession } from '@agentconnect.md/protocol'
 import type { SessionNotesSource } from '../../authorization/artifact-policy.js'
 import {
   AgentId,
@@ -40,7 +35,6 @@ import {
   type SessionClassificationInput
 } from '../../domain/session-visibility.js'
 import type { MilestoneAdmissionRefusal } from '../../persistence/ports.js'
-import { resolveEmailAttendees } from '../../orchestrator/emailMembers.js'
 import type { DaemonWsDeps } from '../deps.js'
 import { frameOrgId } from './frame-org.js'
 import type { Handler } from './index.js'
@@ -105,7 +99,7 @@ async function classificationInput(
   }
 }
 
-/** A root notes run's source: an archive whose integration is the reporting agent's here, or (meetings on) a meeting; otherwise none is recorded. */
+/** A root notes run's source: an archive whose integration is the reporting agent's here; a meeting's was recorded when it ran, and none is now. */
 async function notesSourceOf(
   p: EventSession,
   orgId: OrgId,
@@ -113,15 +107,7 @@ async function notesSourceOf(
   deps: DaemonWsDeps
 ): Promise<SessionNotesSource | undefined> {
   const source = p.notesSource
-  if (!source || p.parentSessionId) return undefined
-  if (source.kind === 'meeting') {
-    // The daemon holds the meeting, so the run's agent is the reporting one; with the switch off nothing is filed (§8.1).
-    if (deps.meetingsEnabled !== true) return undefined
-    const member = source.requester ? await requesterMember(source.requester, orgId, agentId, deps, p.sessionId) : null
-    const attendees = source.attendees?.length ? await attendeeMembers(source.attendees, orgId, deps, p.sessionId) : []
-    const memberUserIds = [...new Set([...(member ? [member] : []), ...attendees])]
-    return { kind: 'meeting', meetingId: source.meetingId, memberUserIds }
-  }
+  if (!source || source.kind === 'meeting' || p.parentSessionId) return undefined
   try {
     const integration = await deps.integration.get(orgId, IntegrationId(source.integrationId))
     if (integration?.agentId === agentId && integration.orgId === orgId) return source
@@ -132,45 +118,6 @@ async function notesSourceOf(
     )
   }
   return undefined
-}
-
-/** The member a meeting's requester is: a console user of this organization, or the one member who linked that chat identity; else nobody (meeting-notetaker.md §6). */
-async function requesterMember(
-  requester: NotesMeetingRequester,
-  orgId: OrgId,
-  agentId: AgentId,
-  deps: DaemonWsDeps,
-  sessionId: string
-): Promise<string | null> {
-  if (!deps.readAccess) return null
-  const asker =
-    requester.kind === 'console'
-      ? { consoleUserId: requester.userId }
-      : { integrationId: requester.integrationId, memberId: requester.userId }
-  try {
-    const answer = await deps.readAccess({ agentId, asker, sessionIds: [] }, orgId)
-    return answer.asker === 'linked' ? (answer.consoleUserId ?? null) : null
-  } catch (err) {
-    deps.log.warn?.({ err, orgId, sessionId }, 'event/session: resolving a meeting requester failed')
-    return null
-  }
-}
-
-/** The members an invite's addresses name, resolved only for a run not yet recorded, since only its first report files the source (meeting-notetaker.md §6). */
-async function attendeeMembers(
-  addresses: readonly string[],
-  orgId: OrgId,
-  deps: DaemonWsDeps,
-  sessionId: string
-): Promise<string[]> {
-  if (!deps.user) return []
-  try {
-    if (await deps.session.get(orgId, SessionId(sessionId))) return []
-    return await resolveEmailAttendees(orgId, addresses, deps.user)
-  } catch (err) {
-    deps.log.warn?.({ err, orgId, sessionId }, 'event/session: resolving a meeting’s attendees failed')
-    return []
-  }
 }
 
 /** The schedule a root run's `cron:<id>` trigger names, when it is one of the reporting agent's in this organization; null when a run of ours names none, undefined otherwise (§4.6). */

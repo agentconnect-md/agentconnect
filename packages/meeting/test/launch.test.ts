@@ -53,12 +53,10 @@ describe('chromeArgs', () => {
     expect(chromeArgs({ profileDir: '/tmp/p', platform: 'darwin' })).not.toContain('--ozone-platform=x11')
   })
 
-  it('mutes a browser whose call is recorded in the page, and keeps a desktop window unthrottled', () => {
+  it('mutes a browser on a person’s desktop, and keeps its window unthrottled', () => {
     const plain = chromeArgs({ profileDir: '/tmp/p', platform: 'linux' })
     expect(plain).not.toContain('--mute-audio')
-    const muted = chromeArgs({ profileDir: '/tmp/p', platform: 'linux', muted: true })
-    expect(muted).toContain('--mute-audio')
-    expect(muted).not.toContain('--disable-backgrounding-occluded-windows')
+    expect(plain).not.toContain('--disable-backgrounding-occluded-windows')
     const desktop = chromeArgs({ profileDir: '/tmp/p', platform: 'linux', desktop: true, ozone: 'wayland' })
     expect(desktop).toEqual(
       expect.arrayContaining([
@@ -284,18 +282,9 @@ setInterval(() => {}, 1000)
     if (process.platform === 'linux') expect(existsSync(one.home)).toBe(false)
   })
 
-  it('records in the page without a null ALSA device, and on a desktop keeps the HOME and display it was given', async () => {
-    const page = join(scratch, 'page.json')
-    const one = await launchChrome({ path: fake, display: ':77', pageAudio: true, env: { FAKE_CHROME_LOG: page } })
-    const record = JSON.parse(readFileSync(page, 'utf8'))
-    await one.close()
-    expect(record.args).toContain('--mute-audio')
-    if (process.platform === 'linux') {
-      expect(record.home).not.toBe(process.env.HOME)
-      expect(record.asound).toBe(false)
-    }
+  it('keeps the HOME and display it was given on a desktop', async () => {
     const desk = join(scratch, 'desktop.json')
-    const two = await launchChrome({ path: fake, desktop: true, pageAudio: true, env: { FAKE_CHROME_LOG: desk } })
+    const two = await launchChrome({ path: fake, desktop: true, env: { FAKE_CHROME_LOG: desk } })
     const onDesktop = JSON.parse(readFileSync(desk, 'utf8'))
     await two.close()
     expect(onDesktop.home).toBe(process.env.HOME)

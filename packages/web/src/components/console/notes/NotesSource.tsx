@@ -55,7 +55,7 @@ type EarlierPagesRead = {
 }
 
 /** Opens a newest-first read at its newest item, and keeps what was on screen in place when an earlier page arrives. */
-export function useEarlierPages(read: EarlierPagesRead) {
+function useEarlierPages(read: EarlierPagesRead) {
   const count = read.data?.length ?? 0
   const last = read.data?.at(-1)
   const more = Boolean(last?.nextCursor && last.nextCursor !== last.cursor)

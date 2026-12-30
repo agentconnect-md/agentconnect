@@ -83,8 +83,6 @@ export interface MeetPage {
   evaluateMain?(expression: string): Promise<unknown>
   // Lays the page out at `size` instead of its window's; null goes back to the window's.
   resize?(size: { width: number; height: number } | null): Promise<void>
-  // Calls a function in the page's own world on a holder kept across calls, with its RTCPeerConnections when `peers`; null when the call cannot be made, a throw when the function threw.
-  callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown>
 }
 
 // Shared in-page helpers, as source text: a bundler's rewriting of a serialised function would break it in the page.
@@ -164,20 +162,9 @@ export const fillScript = (name: RegExp, text: string): string => `(() => {${HEL
 })()`
 
 interface EvaluateResult {
-  result?: { value?: unknown; objectId?: string }
+  result?: { value?: unknown }
   exceptionDetails?: unknown
 }
-
-/** The first line of a DevTools exception, for a log. */
-function exceptionText(details: unknown): string {
-  const d = details as { text?: unknown; exception?: { description?: unknown } }
-  const text = typeof d.exception?.description === 'string' ? d.exception.description : d.text
-  return (typeof text === 'string' ? text : 'an exception').split('\n')[0]!.slice(0, 200)
-}
-
-// DevTools object groups: the holder lives as long as the page; each lookup's peers are released after the call.
-const HOLDER_GROUP = 'agentconnect-meeting'
-const PEERS_GROUP = 'agentconnect-meeting-peers'
 
 /** What the page needs of a DevTools connection. */
 export type CdpTransport = Pick<CdpConnection, 'send' | 'on' | 'onClose' | 'closed'>
@@ -188,7 +175,6 @@ export class CdpMeetPage implements MeetPage {
   private lost = false
   // The isolated world's execution context, made on first use.
   private world: number | undefined
-  private holder: string | undefined
 
   constructor(
     private readonly connection: CdpTransport,
@@ -345,54 +331,6 @@ export class CdpMeetPage implements MeetPage {
       }
     }
     return null
-  }
-
-  async callWithPeers(functionDeclaration: string, args: readonly unknown[], peers: boolean): Promise<unknown> {
-    const send = <T>(method: string, params: Record<string, unknown>) =>
-      this.connection.send<T>(method, params, this.sessionId)
-    let reply: EvaluateResult
-    try {
-      // A plain object only DevTools holds a reference to: the page's scripts cannot reach it.
-      this.holder ??= (
-        await send<EvaluateResult>('Runtime.evaluate', { expression: '({})', objectGroup: HOLDER_GROUP })
-      ).result?.objectId
-      if (!this.holder) return null
-      // A failed lookup only skips this call's new tracks; the recorder on the holder carries on.
-      const list = peers ? await this.peersOf(send).catch(() => ({ value: null })) : { value: null }
-      reply = await send<EvaluateResult>('Runtime.callFunctionOn', {
-        objectId: this.holder,
-        functionDeclaration,
-        arguments: [list, ...args.map((value) => ({ value }))],
-        returnByValue: true,
-        awaitPromise: true
-      })
-    } catch {
-      // The holder went with a navigation; the next call starts afresh.
-      this.holder = undefined
-      return null
-    } finally {
-      if (peers) await send('Runtime.releaseObjectGroup', { objectGroup: PEERS_GROUP }).catch(() => undefined)
-    }
-    // The function threw: the holder and what it holds stay, and the caller hears why.
-    if (reply.exceptionDetails) throw new Error(`the page threw: ${exceptionText(reply.exceptionDetails)}`)
-    return reply.result?.value ?? null
-  }
-
-  // The page's RTCPeerConnections, found on its heap rather than by patching the page: Meet keeps them to itself.
-  private async peersOf(
-    send: <T>(method: string, params: Record<string, unknown>) => Promise<T>
-  ): Promise<{ objectId: string } | { value: null }> {
-    const proto = await send<EvaluateResult>('Runtime.evaluate', {
-      expression: 'RTCPeerConnection.prototype',
-      objectGroup: PEERS_GROUP
-    })
-    const prototypeObjectId = proto.result?.objectId
-    if (!prototypeObjectId) return { value: null }
-    const found = await send<{ objects: { objectId: string } }>('Runtime.queryObjects', {
-      prototypeObjectId,
-      objectGroup: PEERS_GROUP
-    })
-    return { objectId: found.objects.objectId }
   }
 
   private async createWorld(): Promise<number | undefined> {

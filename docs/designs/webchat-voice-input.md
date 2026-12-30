@@ -360,8 +360,8 @@ setting would only hide the button.
    An op with no `userId` is counted against its conversation. The slot is released on
    every way out of step 5. Once admitted, a call from a user or an organization that has
    used its budget is answered `limited` and goes no further (§5.2).
-3. **Resolve the transcription credential** exactly as a meeting does
-   ([meeting-notetaker.md](meeting-notetaker.md) D3): today that is the organization's
+3. **Resolve the transcription credential** by the rule of
+   [decisions.md](decisions.md): today that is the organization's
    `openai` connection, read with the existing `provider-credentials/request`. None
    configured answers `unavailable`. A request that fails for another reason — the Control
    Plane unreachable, a refused scope — answers `failed`, because it says nothing about
@@ -393,14 +393,16 @@ setting would only hide the button.
 Logs name the conversation, the clip's size and type, the outcome and the duration of the
 call. They never contain the audio or the text.
 
-The model is the one meetings use: `gpt-transcribe`, or the daemon's
+The model is `gpt-transcribe`, or the daemon's
 `MEETING_TRANSCRIPTION_MODEL` environment variable when set. A dictation-specific override
 is not added until one is needed.
 
 With a second caller, the one-file call no longer belongs to meetings. Phase 1 moves
 `transcribeChunk` from `daemon/src/meetings/` to a speech module of its own,
-`daemon/src/speech/`, which both callers import; the environment variable keeps its name so
-a deployment that sets it is unaffected.
+`daemon/src/speech/`; the environment variable keeps its name so
+a deployment that sets it is unaffected. The first caller has since been removed with the
+first meeting design ([google-meeting-service.md](google-meeting-service.md) §19), so dictation
+is the only one.
 
 ### 5.1 A glossary from the conversation — not built
 
@@ -595,8 +597,8 @@ The button renders only when all of these hold:
   connection's relay features — the same two reads that gate threads;
 - the page is a secure context and has `navigator.mediaDevices.getUserMedia` and
   `MediaRecorder`;
-- the organization's provider-key list shows `openai` configured — the read the agent's
-  Meetings card already makes, open to every member role;
+- the organization's provider-key list shows `openai` configured, a read open to
+  every member role;
 - no earlier call on this conversation answered `unavailable`.
 
 The relay features exist only once the connection is ready, so the button appears with the
@@ -971,7 +973,7 @@ not replace the one on why the recording ended.
   clip's bytes, not its length: at 16 kbit/s 160 KiB is an estimated 80 seconds, and a
   client that encodes at a lower bitrate fits more audio, minutes of it at the lowest Opus
   rates, in the same bytes. One call per user is in flight at a time on a daemon. The
-  spend lands where the organization's meeting transcription already lands: on the
+  spend lands on the
   provider account behind its `openai` connection. What bounds it is the
   daemon's budget for a user and for an organization over an hour, 30 minutes and four
   hours of billed audio by default, and what shows it is a count of calls and billed
@@ -985,8 +987,8 @@ not replace the one on why the recording ended.
   through dictation. A glossary taken from the conversation was designed, measured and
   set aside (§9, Q6).
 - **Who sees the text.** Only the person who dictated it, until they send it (§4.2).
-- **Disclosure.** Meetings have a switch per agent and a notice the first time one is turned
-  on. Dictation has no switch (§9, D2): an organization that configured an `openai`
+- **Disclosure.** Google Meeting is added to an agent with a notice.
+  Dictation has no switch (§9, D2): an organization that configured an `openai`
   connection for models or Decisions gets voice input with it. What stands in for the
   switch is the composer's notice before a person's first recording, which says the audio
   is sent to the organization's transcription provider and that AgentConnect does not keep
@@ -1239,7 +1241,7 @@ choices:
 
 | Option                                          | What it takes                                                                                       | Trade-off                                                                                                                          |
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| (a) The `openai` connection, as meetings do     | Nothing new.                                                                                        | Another OpenAI-compatible service works only by repointing a connection that agent models and Decisions also use.                  |
+| (a) The `openai` connection                     | Nothing new.                                                                                        | Another OpenAI-compatible service works only by repointing a connection that agent models and Decisions also use.                  |
 | (b) A dedicated speech connection               | A sixth provider profile (endpoint, key, headers) plus a model field; `openai` stays the fallback.  | One settings surface and one credential path to add; still only OpenAI-compatible services.                                        |
 | (c) Vendor adapters                             | One adapter per API shape (audio as model input, vendor-specific REST, asynchronous jobs).          | Reaches vendors with stronger results for a given language; each adapter is its own code, tests and failure mapping.               |
 | (d) The deployment's gateway, billed as credits | The managed pool's daemon gets a gateway credential for transcription, as the meeting service does. | A Cloud organization needs no key of its own; moves spend to credits, which [decisions.md](decisions.md) says ships with a notice. |
@@ -1247,13 +1249,12 @@ choices:
 The first release uses **(a)**. (b) is the next step when an organization asks for a
 provider other than the one behind its `openai` connection. (c) is taken up per vendor, on a
 real request, as an implementer of the drafted seam. (d) is a billing decision independent
-of the rest. Whichever is chosen serves meetings and dictation alike, because both resolve
-the credential the same way (§5).
+of the rest.
 
 **D2. An organization switch — decided: none, the notice alone.** Decided by the product
 owner on 2026-12-24. The console has the composer's notice before a person's first
 recording and no switch (§7). The alternative was a setting an administrator turns on, off
-by default, as Meetings has per agent. It would cost a Control Plane setting, its delivery
+by default. It would cost a Control Plane setting, its delivery
 to the daemon that enforces it (§5) and a member-readable projection of it, in exchange for
 making voice input something an organization chooses rather than something that arrives
 with an `openai` key.
@@ -1379,12 +1380,12 @@ alone ignores the bitrate asked of it (§10.5). Chrome on Android is as Chrome o
 desktop. Safari on iOS is still to be run.
 
 **Q2. The managed pool.** A pool daemon's provider egress is the deployment's gateway, and
-no configuration tells a managed daemon that its gateway serves transcription, so meeting
-transcription there uses the organization's own `openai` connection
-([decisions.md](decisions.md)). Voice input inherits that; (d) changes it for both.
+no configuration tells a managed daemon that its gateway serves transcription, so voice
+input there uses the organization's own `openai` connection
+([decisions.md](decisions.md)); (d) changes it.
 
 **Q3. Knowing availability before the first click — answered.** The provider-key list
-reports `configured` per provider and the Meetings card already reads it (§6.1). The list
+reports `configured` per provider (§6.1). The list
 route has no role guard; only its writes are owner-only, so every member role can read it.
 
 **Q4. A rate limit and a per-call bound — answered: budgets in the daemon, before a

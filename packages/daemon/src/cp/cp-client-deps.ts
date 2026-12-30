@@ -52,7 +52,6 @@ import { createRuntimeCommandsReader } from './runtime-commands-reader.js'
 import { createAssistantActivity, type AssistantActivityDeps } from './assistant-activity.js'
 import type { AssistantControlDeps } from './control/assistant.js'
 import type { CapabilityControlDeps } from './control/capability.js'
-import type { MeetingTranscriptSource } from './control/notes-source.js'
 import type { RuntimeCommandsCache } from '../runtimes/runtime-commands.js'
 import type { CpAgentRegistry } from './cp-agent-registry.js'
 import type { CpIntegrationRegistry } from './cp-integration-registry.js'
@@ -226,7 +225,6 @@ export interface CpClientSeamHost {
   meetingApprovals(): Pick<MeetingApprovals, 'list' | 'decide'>
   resolveSharedImage(req: SharedImageResolveReq, orgId?: string): Promise<SharedImageResolveOk>
   connectionForIntegration(integrationId: string): PlatformConnection | undefined
-  meetingTranscriptSource(agentId: string, meetingId: string): Promise<MeetingTranscriptSource | undefined>
   listBackgroundTasks(req: TaskListReq): Promise<TaskList>
   /** An editor's approve or discard of an assistant-mode draft, run exactly as its card click would. */
   decideAssistantDraft: AssistantActivityDeps['decideDraft']
@@ -494,7 +492,6 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
     childSessionStatusProbe: (probe) => host.childSessionStatusProbe(probe),
     sharedImageResolve: (req, orgId) => host.resolveSharedImage(req, orgId),
     connectionForIntegration: (integrationId) => host.connectionForIntegration(integrationId),
-    meetingTranscriptSource: (agentId, meetingId) => host.meetingTranscriptSource(agentId, meetingId),
     pullRequestFeedback: async (req) => {
       if (host.dutyCoordinator().dutyEnforced() && !host.duties().holdsAgent(req.agentId)) {
         const claimed = await host.dutyCoordinator().claimDutyForTrigger(req.agentId)

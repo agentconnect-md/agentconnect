@@ -5,7 +5,6 @@ import type {
   NotesQuietMinutes,
   NotesSourceMessageDto,
   NotesSourcePageDto,
-  NotesTranscriptPageDto,
   NotesTranscriptSegmentDto
 } from '@/lib/api'
 
@@ -88,26 +87,28 @@ export type TranscriptItem =
   | { type: 'segment'; at: number; segment: NotesTranscriptSegmentDto }
   | { type: 'gap'; at: number; from: string; to: string }
 
-type TranscriptPage = Pick<NotesTranscriptPageDto, 'segments' | 'gaps'>
+interface TranscriptPage {
+  segments: NotesTranscriptSegmentDto[]
+  /** Spans of the meeting that were not transcribed. */
+  gaps: { from: string; to: string }[]
+}
 
-/** Transcript pages read newest first, laid out oldest first under day separators, each gap where its span starts. */
-export function transcriptTimeline(pages: readonly TranscriptPage[]): TimelineDay<TranscriptItem>[] {
+/** A transcript laid out oldest first under day separators, each gap where its span starts. */
+export function transcriptTimeline(page: TranscriptPage): TimelineDay<TranscriptItem>[] {
   const items: TranscriptItem[] = []
   const seen = new Set<number>()
   const gaps = new Set<string>()
-  for (const page of pages) {
-    for (const segment of page.segments) {
-      if (seen.has(segment.seq) || !segment.text.trim()) continue
-      seen.add(segment.seq)
-      const at = Date.parse(segment.at)
-      if (!Number.isNaN(at)) items.push({ type: 'segment', at, segment })
-    }
-    for (const gap of page.gaps ?? []) {
-      if (gaps.has(`${gap.from}|${gap.to}`)) continue
-      gaps.add(`${gap.from}|${gap.to}`)
-      const at = Date.parse(gap.from)
-      if (!Number.isNaN(at)) items.push({ type: 'gap', at, from: gap.from, to: gap.to })
-    }
+  for (const segment of page.segments) {
+    if (seen.has(segment.seq) || !segment.text.trim()) continue
+    seen.add(segment.seq)
+    const at = Date.parse(segment.at)
+    if (!Number.isNaN(at)) items.push({ type: 'segment', at, segment })
+  }
+  for (const gap of page.gaps) {
+    if (gaps.has(`${gap.from}|${gap.to}`)) continue
+    gaps.add(`${gap.from}|${gap.to}`)
+    const at = Date.parse(gap.from)
+    if (!Number.isNaN(at)) items.push({ type: 'gap', at, from: gap.from, to: gap.to })
   }
   // Segments keep their order by seq; a gap goes ahead of a segment at the same instant.
   items.sort(
@@ -122,7 +123,7 @@ export function transcriptTimeline(pages: readonly TranscriptPage[]): TimelineDa
 export function transcriptFilePage({ startedAt, segments }: MeetingTranscriptDto): TranscriptPage {
   const start = Date.parse(startedAt)
   const iso = (ms: number) => new Date(start + ms).toISOString()
-  const page: Required<TranscriptPage> = { segments: [], gaps: [] }
+  const page: TranscriptPage = { segments: [], gaps: [] }
   segments.forEach((s, index) => {
     if (!Number.isFinite(s?.startMs)) return
     const at = iso(s.startMs)

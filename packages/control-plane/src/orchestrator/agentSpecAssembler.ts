@@ -127,16 +127,13 @@ export class AgentSpecAssembler {
     private readonly githubApps?: Pick<GithubAppRepo, 'get'>,
     // The agent's per-tool MCP policies (mcp-tool-permissions.md §8); absent ⇒ no provider is restricted.
     private readonly mcpToolPolicies?: Pick<AgentMcpToolPolicyRepo, 'listForAgent'>,
-    // The deployment's meetings switch (meeting-notetaker.md §8.1); off, every spec ships `meetings: null`.
-    private readonly meetingsEnabled = false,
-    // Whether an agent has the Google Meeting integration, only where a meeting service is configured (google-meeting-service.md §8.1).
+    // Whether an agent has the Google Meeting integration (google-meeting-service.md §8.1); absent without a meeting service, and every spec ships `meetings: null`.
     private readonly meetingIntegration?: { has(agentId: string): Promise<boolean> }
   ) {}
 
-  /** Whether the agent has the integration, for the spec; undefined where no meeting service is configured. */
-  async meetingIntegrationOf(a: Pick<AgentRecord, 'id'>): Promise<boolean | undefined> {
-    if (!this.meetingIntegration) return undefined
-    return this.meetingsEnabled ? await this.meetingIntegration.has(a.id) : false
+  /** Whether the agent has the integration, for the spec. */
+  async meetingIntegrationOf(a: Pick<AgentRecord, 'id'>): Promise<boolean> {
+    return (await this.meetingIntegration?.has(a.id)) ?? false
   }
 
   /** The enabled MCP providers this agent is restricted on, which an older daemon must not attach at all. */
@@ -405,7 +402,7 @@ export class AgentSpecAssembler {
     apiGates: AgentApiGateProjections = {},
     computers: readonly string[] = [],
     gitCommitIdentity?: GitCommitIdentity,
-    meetingIntegration?: boolean
+    meetingIntegration = false
   ): AssembledAgentSpec {
     // Resolve by key across both sources BEFORE splitting into the two wire maps
     // (organization-secrets-and-variables.md §3.2), so the winner of a collision
@@ -433,7 +430,7 @@ export class AgentSpecAssembler {
       apiGates,
       computers,
       gitCommitIdentity,
-      agentMeetingsSpecOf(this.meetingsEnabled, a.meetings, a, meetingIntegration)
+      agentMeetingsSpecOf(meetingIntegration, a)
     )
   }
 }
@@ -522,7 +519,7 @@ export function agentRecordToSpec(
   computers: readonly string[] = [],
   // The agent's own App bot, already resolved by {@link AgentSpecAssembler.gitCommitIdentityOf}.
   gitCommitIdentity?: GitCommitIdentity,
-  // Already decided by {@link agentMeetingsSpecOf} against the deployment's switch; null clears it daemon-side.
+  // Already decided by {@link agentMeetingsSpecOf}; null clears it daemon-side.
   meetings: AgentMeetingsSpec | null = null
 ): AssembledAgentSpec {
   // Domain AgentWorkspace uses `gitBranch`; the wire AgentWorkspace uses `branch`.
@@ -657,7 +654,7 @@ export function agentRecordToSpec(
     // The Notes setting (notes.md §6), always shipped.
     // Derived (computer-use.md §4.1): the granting Computers and the managed mode, or null so losing the last one replicates.
     computerUse: agentComputerUseOf(a.computerUse, computers),
-    // Value or null, so turning Meetings or the deployment's switch off replicates (meeting-notetaker.md §8.1).
+    // Value or null, so removing the integration or the deployment's switch replicates (google-meeting-service.md §8.1).
     meetings,
     // The strategy sessions run in (session-executors.md §5), always shipped.
     execution: a.execution,

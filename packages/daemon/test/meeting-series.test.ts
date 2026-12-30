@@ -129,8 +129,6 @@ async function harness(
   const scheduler = new MeetingInviteScheduler({
     invites: () => store.meetingInvites,
     series: () => store.meetingSeries,
-    join: async () => await Promise.reject<never>(new Error('the first build is not asked')),
-    served: () => false,
     service: {
       served: () => true,
       join: async (req) => {
@@ -144,11 +142,9 @@ async function harness(
         : undefined,
     agents: () => [{ id: AGENT }],
     mayRun: () => opts.mayRun?.() ?? true,
-    orgFor: () => 'org-1',
     isMember: async (_agentId, requester) => opts.isMember?.(requester) ?? true,
     isMemberAddress: async () => opts.isMemberAddress?.() ?? true,
     zoneOf: async () => undefined,
-    sessionId: async () => 'session-1',
     notify: async (invite, text) => {
       notices.push({ invite, text })
       await hooks.onNotice?.()

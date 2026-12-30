@@ -242,9 +242,7 @@ describe('shared screens above the player', () => {
             line(320_000, 324_000, undefined, 'Goodbye.')
           ]
         }
-      },
-      read: { size: 0 },
-      paged: false
+      }
     } as unknown as NotesTranscriptRead
     const dialog = () => document.querySelector<HTMLElement>('[role=dialog]')
     const inside = (name: string) => dialog()!.querySelector<HTMLElement>(`[aria-label="${name}"]`)

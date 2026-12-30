@@ -1,12 +1,10 @@
-// The join's status types: the protocol's meeting contract (meeting-notetaker.md §4.1) minus the caller's meetingId, plus sign-in failures.
-import {
-  MEETING_DETAIL_MAX,
-  type MeetingFailureReason,
-  type MeetingState,
-  type MeetingStatus
-} from '@agentconnect.md/protocol/meetings'
+// What a join reports: its state, why it failed, and when it knocked, joined and ended.
 
-export type { MeetingFailureReason, MeetingState } from '@agentconnect.md/protocol/meetings'
+/** Why a join as a guest or as an account failed. */
+export type MeetingFailureReason =
+  'refused' | 'denied' | 'admit_timeout' | 'no_guests' | 'invalid_meeting' | 'browser_lost' | 'unsupported' | 'internal'
+
+export type MeetingState = 'joining' | 'waiting' | 'in_call' | 'ended' | 'failed'
 
 /** Only a signed-in join reports these (google-meeting-service.md §6, §15): a failed sign-in, an IdP the browser cannot reach, or Google asking the account for a password, code, phone or second factor. */
 export type SignInFailureReason = 'sign_in_failed' | 'idp_unreachable' | 'account_challenged'
@@ -16,25 +14,19 @@ export type LoadFailureReason = 'network_error' | 'signed_out'
 
 export type JoinFailureReason = MeetingFailureReason | SignInFailureReason | LoadFailureReason
 
-/** The contract's `MeetingStatus` without `meetingId`, which the caller owns, and with the sign-in reasons. */
-export type JoinStatus = Omit<MeetingStatus, 'meetingId' | 'reason'> & { reason?: JoinFailureReason }
+export interface JoinStatus {
+  state: MeetingState
+  reason?: JoinFailureReason
+  detail?: string
+  // Join attempts so far, each with a fresh browser profile.
+  attempts: number
+  // ISO times.
+  knockedAt?: string
+  joinedAt?: string
+  endedAt?: string
+}
 
-/** The longest `detail` the contract carries. */
-export const DETAIL_MAX = MEETING_DETAIL_MAX
+/** The longest `detail` a status carries. */
+export const DETAIL_MAX = 500
 
 export const isFinal = (state: MeetingState): boolean => state === 'ended' || state === 'failed'
-
-const RUNNER_ONLY: readonly JoinFailureReason[] = [
-  'sign_in_failed',
-  'idp_unreachable',
-  'account_challenged',
-  'network_error',
-  'signed_out'
-]
-
-/** A status in the old contract's terms, which has no sign-in or load reasons: those read as `internal` there. */
-export function contractStatus(status: JoinStatus): Omit<MeetingStatus, 'meetingId'> {
-  const { reason, ...rest } = status
-  if (reason === undefined) return rest
-  return { ...rest, reason: RUNNER_ONLY.includes(reason) ? 'internal' : (reason as MeetingFailureReason) }
-}

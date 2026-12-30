@@ -83,13 +83,7 @@ export const JOIN_FAILURE_REASONS: Record<JoinFailureReason, AttemptReason | 'cr
   // No browser or display in the image: nothing a rejoin would fix.
   unsupported: 'browser_crashed',
   // A page that never offered a way in, or a sign-in page that did not load.
-  internal: 'join_timeout',
-  // A daemon's or a Computer's reasons; the runner's join never produces them.
-  computer_unavailable: 'browser_crashed',
-  computer_stopped: 'browser_crashed',
-  daemon_stopped: 'browser_crashed',
-  no_credential: 'browser_crashed',
-  transcription_failed: 'browser_crashed'
+  internal: 'join_timeout'
 }
 
 /** The part of a file upload the slot drives. */

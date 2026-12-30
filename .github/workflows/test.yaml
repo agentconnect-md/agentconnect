@@ -63,10 +63,10 @@ jobs:
             echo "windows=$(other '^(packages/(web|control-plane|relay|setup|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
             # The same list: the Daemon integration suites and the VM's built shim reach nothing outside that closure either.
             echo "daemon=$(other '^(packages/(web|control-plane|relay|setup|observability|computer|email-worker)/|charts/|docs/)|\.md$')"
-            # Its own files, the join module it bundles from source, and the root install, Node, tsconfig and reporter config.
-            echo "computer=$(any '^(packages/(computer|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
-            # The image bundles protocol, connection and meeting from source and installs from the root manifests.
-            echo "computerImage=$(any '^(packages/(computer|protocol|connection|meeting)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.pnpmfile\.mjs$|patches/|scripts/|\.dockerignore$|docker-bake\.hcl$|tsconfig\.base\.json$|\.github/workflows/test\.yaml$)')"
+            # Its own files, and the root install, Node, tsconfig and reporter config.
+            echo "computer=$(any '^(packages/computer/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.nvmrc$|tsconfig\.base\.json$|scripts/vitest-github-reporters\.ts$|\.github/workflows/test\.yaml$)')"
+            # The image bundles protocol and connection from source and installs from the root manifests.
+            echo "computerImage=$(any '^(packages/(computer|protocol|connection)/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.pnpmfile\.mjs$|patches/|scripts/|\.dockerignore$|docker-bake\.hcl$|tsconfig\.base\.json$|\.github/workflows/test\.yaml$)')"
             # The model checker reads the specifications alone, so nothing else can change its answer.
             echo "specs=$(any '^(docs/designs/specs/|scripts/check-specs\.mjs$|\.github/workflows/test\.yaml$)')"
           } >> "$GITHUB_OUTPUT"
