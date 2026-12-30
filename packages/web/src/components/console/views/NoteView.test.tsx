@@ -402,7 +402,7 @@ describe('a meeting’s notes page', () => {
     await render()
     const lost = document.body.querySelector('[data-notes-transcript-lost]')!
     expect(lost.textContent).toMatch(
-      /^The notetaker lost the call at .*01.*\. The rest of the meeting is missing here\.$/
+      /^The notetaker lost the call at .*01.*\. The rest of the meeting wasn’t captured\.$/
     )
     expect(document.body.querySelector('[data-notes-transcript]')!.textContent).not.toContain('Not transcribed')
   })
