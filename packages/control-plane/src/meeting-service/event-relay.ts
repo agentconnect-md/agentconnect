@@ -94,8 +94,8 @@ export class MeetingEventRelay {
           ? { outcome: { id: event.id, status: 'rejected', code: target } }
           : 'retry' in target
             ? { outcome: { id: event.id, status: 'retry' }, reason: target.retry }
-            : event.kind === 'mentioned' || (event.kind === 'speech' && !target.hears)
-              ? // An older daemon only records, and `mentioned` is an older service's: the event is done with, so it is not sent again (§8.5).
+            : event.kind === 'speech' && !target.hears
+              ? // An older daemon only records: the event is done with, so it is not sent again (§8.5).
                 { outcome: { id: event.id, status: 'delivered' }, dropped: true }
               : await this.deliver(target, event)
       if (daemonId && !rest && next.outcome.status !== 'delivered') rest = { settled: next, seq: event.seq }

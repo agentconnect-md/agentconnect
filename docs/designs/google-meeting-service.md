@@ -2538,8 +2538,6 @@ session/meeting-event/result  { eventId, ok: true } | { eventId, ok: false, code
 - **`speech` holds nothing up.** The service sends it in a request of its own, never makes a later event
   wait for it, and gives it up after two minutes. For a daemon without the capability the Control Plane drops it and answers `delivered`.
   An older Control Plane refuses the kind, and with it only that request.
-- **`mentioned`** is an event of older releases, which no service sends any more. For the release that drops it the Control
-  Plane answers `delivered` for one and passes it to no daemon, so that an older service beside a new one goes on (§20).
 - **No content.** The frame has no field for text. The daemon's sentence is chosen by `kind`.
   The ticket id, session, agent and requester on the frame come from the ticket, never from the service's
   own fields.
@@ -4651,9 +4649,9 @@ tool sets. Four things follow:
       every daemon of the deployments that have `MEETINGS_ENABLED` has `meeting-session-v1`, and before the flag is turned on
       anywhere else. An older daemon's meetings are then only recorded and transcribed. It takes two releases, since old and
       new processes run side by side during a rollout. The first sends, reads and writes nothing of it, but still accepts a
-      `mentioned` event. The second drops that kind from the contract and from the service's `event_kind`, the columns
-      `allowLookups` of the two tables of §14.1 and `last_mention_at` of `meeting`, and, with that store's next change,
-      `lookups` and `mentionedAt` of the daemon's tables.
+      `mentioned` event. The second drops that kind from the contract and from the service's `event_kind`, and the columns
+      `allowLookups` of the two tables of §14.1 and `last_mention_at` of `meeting`. Both are done. `lookups` and
+      `mentionedAt` of the daemon's tables stay, unused, until that store's next change drops them.
 
 10. **The switch for audio** (§7.5, §7.6), behind `MEETINGS_ENABLED`, in two pull requests:
     1. the protocol, the service and the runner: the silence, the stretches, the lines, the typed and spoken commands, `turnAudio`;
