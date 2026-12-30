@@ -172,6 +172,7 @@ interface OrgContextValue {
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
       pushHideTitles?: boolean
+      voiceInputSecondsPerHour?: number | null
       onboardingCompleted?: true
       gettingStartedStep?: number
       daemonOfferShown?: true
@@ -312,6 +313,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         defaultAgentVisibility?: AgentCallPolicy
         defaultDaemonAutoUpgrade?: boolean
         pushHideTitles?: boolean
+        voiceInputSecondsPerHour?: number | null
         onboardingCompleted?: true
         gettingStartedStep?: number
         daemonOfferShown?: true

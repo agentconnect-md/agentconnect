@@ -1,7 +1,7 @@
 // `usage/webchat-voice` → `webchat_voice_usage` → `GET /usage` `voiceInput` (webchat-voice-input.md §5.2).
 import { describe, it, expect, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { AnyFrame, WEBCHAT_VOICE_USAGE_V1_FEATURE } from '@agentconnect.md/protocol'
+import { AnyFrame, WEBCHAT_VOICE_BUDGET_V1_FEATURE, WEBCHAT_VOICE_USAGE_V1_FEATURE } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { seedDaemon, seedAgent } from '../fixtures/seed.js'
 import { buildHttpApp } from '../fakes/build-http.js'
@@ -11,6 +11,7 @@ import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { PgAgentRepo, PgWebchatVoiceUsageRepo } from '../../src/persistence/index.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { handleWebchatVoiceUsage } from '../../src/ws/handlers/index.js'
+import { handleProviderCredentials } from '../../src/ws/handlers/provider-credentials.js'
 import { AgentMutationGate } from '../../src/orchestrator/agentMutationGate.js'
 import type { DaemonConnection } from '../../src/ws/connection.js'
 import type { DaemonWsDeps } from '../../src/ws/deps.js'
@@ -190,6 +191,71 @@ describe('the count of webchat voice input (webchat-voice-input.md §5.2)', () =
   })
 })
 
+describe("the organization's voice input budget (webchat-voice-input.md §5.2)", () => {
+  const HOUR_MS = 3_600_000
+  const budget = (orgId = DEFAULT_ORG_ID) =>
+    new PgWebchatVoiceUsageRepo(prisma).budget(orgId, new Date(clock.now() - HOUR_MS))
+
+  it("sums the last hour of every daemon's reports for the organization, by when each arrived", async () => {
+    await seed()
+    expect(await budget()).toEqual({ secondsPerHour: null, usedSeconds: 0 })
+    await report({ billedSeconds: 30 })
+    await report({ daemonId: OTHER_DAEMON, agentId: OTHER_AGENT, billedSeconds: 12.25 })
+    // A report is counted once for the budget too.
+    const again = await report({ billedSeconds: 4 })
+    await report({ reportId: again, billedSeconds: 4 })
+    expect(await budget()).toEqual({ secondsPerHour: null, usedSeconds: 46.25 })
+    // The day a report names is the usage page's; the budget goes by the Control Plane's clock at arrival.
+    await report({ day: '2026-07-04', billedSeconds: 1 })
+    expect((await budget()).usedSeconds).toBe(47.25)
+    clock.advance(HOUR_MS - 1)
+    expect((await budget()).usedSeconds).toBe(47.25)
+    clock.advance(1)
+    expect((await budget()).usedSeconds).toBe(0)
+  })
+
+  it("reads the organization's own budget, and counts nothing of another organization's use", async () => {
+    await seed()
+    await report({ billedSeconds: 30 })
+    const other = await prisma.org.create({ data: { name: 'Other', slug: 'voice-budget-other' } })
+    await prisma.org.update({ where: { id: DEFAULT_ORG_ID }, data: { voiceInputSecondsPerHour: 600 } })
+    expect(await budget()).toEqual({ secondsPerHour: 600, usedSeconds: 30 })
+    expect(await budget(other.id)).toEqual({ secondsPerHour: null, usedSeconds: 0 })
+    await prisma.org.update({ where: { id: DEFAULT_ORG_ID }, data: { voiceInputSecondsPerHour: 0 } })
+    expect((await budget()).secondsPerHour).toBe(0)
+  })
+
+  it('refuses a voice credential once the reports that arrived use the budget, and serves it again an hour on', async () => {
+    await seed()
+    await prisma.org.update({ where: { id: DEFAULT_ORG_ID }, data: { voiceInputSecondsPerHour: 10 } })
+    const key = { apiKey: 'example-key', endpoint: null, headers: {} }
+    const ask = async () => {
+      const frame = AnyFrame.parse({
+        v: 1,
+        id: randomUUID(),
+        ts: new Date(NOW).toISOString(),
+        type: 'provider-credentials/request',
+        payload: { agentId: AGENT, provider: 'openai', purpose: 'webchat-voice' }
+      })
+      const conn = { daemonId: DAEMON, orgId: DEFAULT_ORG_ID, replyTo: vi.fn(), sendError: vi.fn() }
+      const all = { ...deps(), providerKey: { get: async () => key }, config: {} }
+      await handleProviderCredentials(frame, conn as unknown as DaemonConnection, all as unknown as DaemonWsDeps)
+      return conn
+    }
+    expect((await ask()).replyTo).toHaveBeenCalledWith(expect.anything(), 'provider-credentials/reply', {
+      credentials: key
+    })
+    // Two daemons' reports make up the hour: no one daemon has used the budget, the organization has.
+    await report({ billedSeconds: 6 })
+    await report({ daemonId: OTHER_DAEMON, agentId: OTHER_AGENT, billedSeconds: 4 })
+    const refused = await ask()
+    expect(refused.replyTo).not.toHaveBeenCalled()
+    expect(refused.sendError).toHaveBeenCalledWith(expect.any(String), 'RATE_LIMITED', expect.any(String), false)
+    clock.advance(HOUR_MS)
+    expect((await ask()).replyTo).toHaveBeenCalled()
+  })
+})
+
 describe('usage/webchat-voice on the daemon socket', () => {
   it('is advertised at register, and a report sent on the socket is added for the agent the daemon serves', async () => {
     const h = buildWsHarness(prisma)
@@ -208,9 +274,10 @@ describe('usage/webchat-voice on the daemon socket', () => {
       { id: randomUUID() }
     )
     const registered = await stub.expectFrame('register/ok')
-    expect((registered.payload as { serverFeatures: string[] }).serverFeatures).toContain(
-      WEBCHAT_VOICE_USAGE_V1_FEATURE
-    )
+    const { serverFeatures } = registered.payload as { serverFeatures: string[] }
+    expect(serverFeatures).toContain(WEBCHAT_VOICE_USAGE_V1_FEATURE)
+    // …and that it holds the organization's budget, so a daemon leaves that budget to it.
+    expect(serverFeatures).toContain(WEBCHAT_VOICE_BUDGET_V1_FEATURE)
     await seedAgent(prisma, AGENT, { daemonId: DAEMON })
 
     const payload = { reportId: randomUUID(), agentId: AGENT, day: DAY, calls: 2, billedSeconds: 7.5 }

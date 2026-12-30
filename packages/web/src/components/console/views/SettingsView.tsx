@@ -24,6 +24,7 @@ import { AgentIconPicker } from '@/components/console/AgentIconPicker'
 import { useModal } from '@/components/console/ModalProvider'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
+import { featureFlagEnabled } from '@/lib/feature-flags'
 import { initialsFrom } from '@/lib/auth'
 import {
   ApiError,
@@ -52,6 +53,7 @@ import InviteMembersModal from '@/components/console/modals/InviteMembersModal'
 import { AuditLogs } from '@/components/console/AuditLogs'
 import { DirectoryCard } from '@/components/console/DirectoryCard'
 import { OrganizationEnvironmentCard } from '@/components/console/OrganizationEnvironmentCard'
+import { VoiceInputCard } from '@/components/console/VoiceInputCard'
 import {
   DeploymentMemberSourceCard,
   OrganizationMemberSourceCard,
@@ -940,6 +942,20 @@ export default function SettingsView() {
               await updateOrgSettings(activeOrg.id, { pushHideTitles: hidden })
             }}
           />
+
+          {/* Shown where the deployment offers voice input; an older Control Plane holds no budget, so it has nothing to set. */}
+          {featureFlagEnabled('voice-input') && activeOrg?.voiceInputDefaultSecondsPerHour !== undefined && (
+            <VoiceInputCard
+              key={activeOrg.id}
+              orgId={activeOrg.id}
+              secondsPerHour={activeOrg.voiceInputSecondsPerHour ?? null}
+              defaultSecondsPerHour={activeOrg.voiceInputDefaultSecondsPerHour}
+              isOwner={isOwner}
+              onChange={(secondsPerHour) =>
+                updateOrgSettings(activeOrg.id, { voiceInputSecondsPerHour: secondsPerHour })
+              }
+            />
+          )}
 
           {/* Sits with the other organization-wide agent policies. Owner-only, so the
           card renders nothing at all for collaborators and viewers (§8.1). */}

@@ -70,6 +70,7 @@ export class PgOrgRepo implements OrgRepo {
       defaultAgentVisibility: m.org.defaultAgentVisibility as AgentCallPolicy,
       defaultDaemonAutoUpgrade: m.org.defaultDaemonAutoUpgrade,
       pushHideTitles: m.org.pushHideTitles,
+      voiceInputSecondsPerHour: m.org.voiceInputSecondsPerHour,
       onboardingCompleted: m.org.onboardingCompleted,
       gettingStartedStep: m.org.gettingStartedStep,
       daemonOfferShown: m.org.daemonOfferShown,
@@ -132,6 +133,7 @@ export class PgOrgRepo implements OrgRepo {
       defaultAgentVisibility: org.defaultAgentVisibility as AgentCallPolicy,
       defaultDaemonAutoUpgrade: org.defaultDaemonAutoUpgrade,
       pushHideTitles: org.pushHideTitles,
+      voiceInputSecondsPerHour: org.voiceInputSecondsPerHour,
       onboardingCompleted: org.onboardingCompleted,
       gettingStartedStep: org.gettingStartedStep,
       daemonOfferShown: org.daemonOfferShown,
@@ -152,6 +154,7 @@ export class PgOrgRepo implements OrgRepo {
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
       pushHideTitles?: boolean
+      voiceInputSecondsPerHour?: number | null
       onboardingCompleted?: boolean
       gettingStartedStep?: number
       daemonOfferShown?: boolean
@@ -177,6 +180,9 @@ export class PgOrgRepo implements OrgRepo {
         ? { defaultDaemonAutoUpgrade: patch.defaultDaemonAutoUpgrade }
         : {}),
       ...(patch.pushHideTitles !== undefined ? { pushHideTitles: patch.pushHideTitles } : {}),
+      ...(patch.voiceInputSecondsPerHour !== undefined
+        ? { voiceInputSecondsPerHour: patch.voiceInputSecondsPerHour }
+        : {}),
       ...(patch.onboardingCompleted !== undefined ? { onboardingCompleted: patch.onboardingCompleted } : {}),
       ...(patch.daemonOfferShown !== undefined ? { daemonOfferShown: patch.daemonOfferShown } : {})
     }

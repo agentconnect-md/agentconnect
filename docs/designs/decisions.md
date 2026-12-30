@@ -530,7 +530,9 @@ failures. No raw-key read route is exposed to Console users.
 
 Credential delivery uses the negotiated `provider-credentials-v1` capability:
 
-- The daemon sends `provider-credentials/request { agentId, provider }` over its
+- The daemon sends `provider-credentials/request { agentId, provider }` (and, for
+  webchat voice input alone, a `purpose` the CP checks a budget on,
+  [webchat-voice-input.md](webchat-voice-input.md) §5.2) over its
   authenticated CP connection, with the evaluation organization's frame scope.
   CP reads the agent in that organization and verifies the requesting daemon's
   current placement or duty before reading credentials and again before replying.

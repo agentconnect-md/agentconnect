@@ -72,6 +72,7 @@ import {
   HANDBOOK_SESSION_EVIDENCE_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
   WEBCHAT_VOICE_USAGE_V1_FEATURE,
+  WEBCHAT_VOICE_BUDGET_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
   GITCRED_PROVIDER_V2_FEATURE,
   GITEA_V1_FEATURE,
@@ -264,6 +265,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.agentSkillSourceStatus ? [AGENT_SKILL_STATUS_V1_FEATURE] : []),
       // webchat-voice-input.md §5.2: this CP adds `usage/webchat-voice`; a daemon sends none without it.
       ...(deps.webchatVoiceUsage ? [WEBCHAT_VOICE_USAGE_V1_FEATURE] : []),
+      // …and §5.2: this CP holds the organization's budget; a daemon keeps its own without it.
+      ...(deps.webchatVoiceUsage ? [WEBCHAT_VOICE_BUDGET_V1_FEATURE] : []),
       AGENT_EXISTS_FEATURE,
       // k8s-daemon-pool.md §4: …and says WHERE a surviving agent is placed, so the pool's
       // reconciler can tell one that is gone from one that moved off the set.

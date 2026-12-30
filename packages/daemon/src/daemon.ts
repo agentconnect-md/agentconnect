@@ -155,6 +155,7 @@ import {
   COORDINATOR_FILTER_V1_FEATURE,
   WEBCHAT_THREADS_FEATURE,
   WEBCHAT_NEW_SESSION_FEATURE,
+  WEBCHAT_VOICE_BUDGET_V1_FEATURE,
   WEBCHAT_VOICE_FEATURE,
   RD_WEBCHAT_VOICE_V1,
   CONTINUATION_THREADS_FEATURE,
@@ -2936,7 +2937,7 @@ export class Daemon {
   })
   private meetingServiceSweptAt = 0
   private readonly meetingTranscriptionModel = meetingTranscriptionModel()
-  /** The count of voice input an owner sees (§5.2): additions by agent and UTC day, reported about once a minute and at stop. */
+  /** The count of voice input an owner sees and the Control Plane's budget reads (§5.2): additions by agent and UTC day, reported as each call is counted. */
   private readonly webchatVoiceUsage = new WebchatVoiceUsage({
     clock: {
       now: () => this.clock.now(),
@@ -2953,8 +2954,17 @@ export class Daemon {
           config,
           credentials: async (agentId, signal) => {
             if (!this.cpClient) throw new Error('control plane unavailable')
-            return (await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' }, signal)).credentials
+            // Named for voice input only toward a Control Plane that checks the budget on it (§5.2).
+            const purpose = this.webchatVoiceBudgetHeld() ? ({ purpose: 'webchat-voice' } as const) : {}
+            const request = { agentId, provider: 'openai' as const, ...purpose }
+            try {
+              return (await this.cpClient.requestProviderCredentials(request, signal)).credentials
+            } catch (error) {
+              if (error instanceof WireError && error.code === 'RATE_LIMITED') return 'limited'
+              throw error
+            }
           },
+          orgBudgetHeld: () => this.webchatVoiceBudgetHeld(),
           // The request carries no prompt (§9 Q6).
           transcribe: (credentials, audio, mime, signal) =>
             transcribeClip({ credentials, model: this.meetingTranscriptionModel, audio, mime, signal }),
@@ -2965,6 +2975,10 @@ export class Daemon {
           metrics: defaultWebchatVoiceMetrics
         })
       : undefined)(webchatVoiceConfig())
+  /** Whether the Control Plane this daemon is linked to holds an organization's voice input budget (webchat-voice-input.md §5.2). */
+  private webchatVoiceBudgetHeld(): boolean {
+    return this.cpClient?.supportsServerFeature?.(WEBCHAT_VOICE_BUDGET_V1_FEATURE) === true
+  }
   /** The meeting service's tools (google-meeting-service.md §8.1): the daemon is its MCP client, with a granted token per session. */
   private readonly meetingServiceClient = new MeetingServiceClient({
     grants: () =>

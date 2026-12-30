@@ -1890,9 +1890,11 @@ export class CpClient {
     const orgId = this.deps.orgForAgent?.(payload.agentId)
     const cacheKey = JSON.stringify([orgId, payload.agentId, payload.provider])
     const now = this.providerCredentialNow()
-    const cached = this.providerCredentials.get(cacheKey)
-    if (orgId && cached && cached.expiresAt > now && !this.terminallyClosed()) return structuredClone(cached.reply)
-    this.providerCredentials.delete(cacheKey)
+    // A request that names its purpose is one the Control Plane decides each time, so it neither reads the cache nor fills it: its answer may be a budget's and not the credential's.
+    const cacheable = Boolean(orgId) && payload.purpose === undefined
+    const cached = cacheable ? this.providerCredentials.get(cacheKey) : undefined
+    if (cached && cached.expiresAt > now && !this.terminallyClosed()) return structuredClone(cached.reply)
+    if (cacheable) this.providerCredentials.delete(cacheKey)
     if (!this.connected()) await this.waitConnected(CP_HANDOFF_WAIT_MS)
     signal?.throwIfAborted()
     this.requireReady('provider credentials')
@@ -1912,7 +1914,7 @@ export class CpClient {
       if (epoch !== this.providerCredentialEpoch || orgId !== this.deps.orgForAgent?.(payload.agentId))
         throw new WireError('SCOPE_DENIED', 'provider credential read was invalidated', true)
       const reply = rep.payload as ProviderCredentialsReply
-      if (orgId && now + 60_000 > this.providerCredentialNow()) {
+      if (cacheable && now + 60_000 > this.providerCredentialNow()) {
         if (this.providerCredentials.size >= 256)
           this.providerCredentials.delete(this.providerCredentials.keys().next().value!)
         this.providerCredentials.set(cacheKey, { reply: structuredClone(reply), expiresAt: now + 60_000 })

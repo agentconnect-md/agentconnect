@@ -91,6 +91,8 @@ model Org {
   daemonOfferShown                Boolean         @default(false)
   // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
   pushHideTitles                  Boolean         @default(false)
+  // Voice input budget in billed seconds an hour (webchat-voice-input.md §5.2): null takes the deployment's, 0 turns voice input off.
+  voiceInputSecondsPerHour        Int?
   // Handbook learning (organization-handbook.md §6.4): off stops every automatic change; the migration left each organization that existed then off.
   handbookLearning                Boolean         @default(true)
   handbookLearningChangedAt       DateTime?       @db.Timestamptz(6)
@@ -6195,12 +6197,16 @@ model WebchatVoiceUsage {
   @@map("webchat_voice_usage")
 }
 
-// The daemon reports already added to `webchat_voice_usage`, so one sent twice is added once; a row goes after a day.
+// The daemon reports already added to `webchat_voice_usage`, so one sent twice is added once, and what an organization's budget sums over the last hour; a row goes after a day.
 model WebchatVoiceUsageReport {
-  id         String   @id @db.Uuid
-  receivedAt DateTime @db.Timestamptz(3)
+  id            String   @id @db.Uuid
+  receivedAt    DateTime @db.Timestamptz(3)
+  // Null on a row written before the budget read this table.
+  orgId         String?
+  billedSeconds Float    @default(0) @db.DoublePrecision
 
   @@index([receivedAt])
+  @@index([orgId, receivedAt])
   @@map("webchat_voice_usage_report")
 }
 

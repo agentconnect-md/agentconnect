@@ -654,6 +654,9 @@ export const AGENT_SKILL_STATUS_V1_FEATURE = 'agent-skill-status-v1'
 /** CP adds `usage/webchat-voice` reports to an organization's count of voice input (webchat-voice-input.md §5.2); a daemon sends none to a CP without it, which would answer UNKNOWN_FRAME. */
 export const WEBCHAT_VOICE_USAGE_V1_FEATURE = 'webchat-voice-usage-v1'
 
+/** CP holds an organization's voice input budget and checks it on a `provider-credentials/request` of purpose `webchat-voice` (webchat-voice-input.md §5.2); toward a CP without it a daemon keeps that budget itself. */
+export const WEBCHAT_VOICE_BUDGET_V1_FEATURE = 'webchat-voice-budget-v1'
+
 /** Daemon reads the `auto` session mode (auto-session-mode.md §3.1); the CP refuses `auto` on a row its daemon does not serve with this, and sends that daemon `createNew` instead, since a new enum value is frame-fatal to an older one. */
 export const SESSION_MODE_AUTO_V1_FEATURE = 'session-mode-auto-v1'
 

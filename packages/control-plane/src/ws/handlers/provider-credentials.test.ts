@@ -1,4 +1,5 @@
 import {
+  WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR,
   buildEnvelope,
   decodeEnvelope,
   encode,
@@ -131,5 +132,141 @@ describe('provider credential delivery', () => {
       'that agent no longer uses this provider',
       false
     )
+  })
+})
+
+describe('the voice input budget on a credential request (webchat-voice-input.md §5.2)', () => {
+  const NOW = Date.parse('2026-07-05T12:00:00.000Z')
+
+  /** A request of purpose `webchat-voice` against an organization's own budget, what it has used, and the deployment's. */
+  function voice(own: number | null, usedSeconds: number, deployment?: number, purpose = true) {
+    const { get, conn, deps } = setup('openai')
+    const budget = vi.fn(async () => ({ secondsPerHour: own, usedSeconds }))
+    const decoded = decodeEnvelope(
+      encode(
+        buildEnvelope(
+          'provider-credentials/request',
+          { agentId, provider: 'openai', ...(purpose ? { purpose: 'webchat-voice' } : {}) },
+          { orgId }
+        )
+      )
+    )
+    if (!decoded.ok) throw new Error('invalid request fixture')
+    const all = {
+      ...deps,
+      webchatVoiceUsage: { budget },
+      clock: { now: () => NOW },
+      config: deployment === undefined ? {} : { WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: deployment }
+    }
+    const run = () =>
+      handleProviderCredentials(decoded.frame, conn as unknown as DaemonConnection, all as unknown as DaemonWsDeps)
+    return { get, conn, budget, run }
+  }
+
+  it('serves the credential under the budget, summing the hour before now', async () => {
+    const { get, conn, budget, run } = voice(600, 599.5)
+    await run()
+    expect(budget).toHaveBeenCalledWith(orgId, new Date(NOW - 3_600_000))
+    expect(get).toHaveBeenCalledWith(orgId, 'openai')
+    expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
+  })
+
+  it('refuses with RATE_LIMITED once the hour has used the budget, before any secret is read', async () => {
+    const { get, conn, run } = voice(600, 600)
+    await run()
+    expect(get).not.toHaveBeenCalled()
+    expect(conn.replyTo).not.toHaveBeenCalled()
+    expect(conn.sendError).toHaveBeenLastCalledWith(expect.any(String), 'RATE_LIMITED', expect.any(String), false)
+  })
+
+  it("takes the deployment's budget where the organization set none, and the built-in one where neither did", async () => {
+    const underDeployment = voice(null, 50, 100)
+    await underDeployment.run()
+    expect(underDeployment.conn.replyTo).toHaveBeenCalled()
+    const overDeployment = voice(null, 100, 100)
+    await overDeployment.run()
+    expect(overDeployment.conn.sendError).toHaveBeenLastCalledWith(
+      expect.any(String),
+      'RATE_LIMITED',
+      expect.any(String),
+      false
+    )
+    const underBuiltIn = voice(null, WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR - 1)
+    await underBuiltIn.run()
+    expect(underBuiltIn.conn.replyTo).toHaveBeenCalled()
+    const overBuiltIn = voice(null, WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR)
+    await overBuiltIn.run()
+    expect(overBuiltIn.conn.sendError).toHaveBeenCalled()
+  })
+
+  it("lets an organization's own budget stand above or below the deployment's", async () => {
+    const raised = voice(1_000, 500, 100)
+    await raised.run()
+    expect(raised.conn.replyTo).toHaveBeenCalled()
+    const lowered = voice(100, 500, 1_000)
+    await lowered.run()
+    expect(lowered.conn.sendError).toHaveBeenLastCalledWith(
+      expect.any(String),
+      'RATE_LIMITED',
+      expect.any(String),
+      false
+    )
+  })
+
+  it.each([
+    ['the organization turned voice input off', 0, 1_000],
+    ['the deployment leaves it off and the organization set none', null, 0]
+  ] as const)('answers as no credential where %s, and reads no secret', async (_case, own, deployment) => {
+    const { get, conn, run } = voice(own, 0, deployment)
+    await run()
+    expect(get).not.toHaveBeenCalled()
+    expect(conn.sendError).not.toHaveBeenCalled()
+    expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', {
+      credentials: null
+    })
+  })
+
+  it('serves an organization that set a budget of its own where the deployment leaves voice input off', async () => {
+    const { conn, run } = voice(600, 0, 0)
+    await run()
+    expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
+  })
+
+  it('checks nothing for a request that names no purpose: a Decision reads the key as before', async () => {
+    const { conn, budget, run } = voice(0, 9_999, 0, false)
+    await run()
+    expect(budget).not.toHaveBeenCalled()
+    expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
+  })
+})
+
+describe('where the voice input budget sits among the checks', () => {
+  const ask = (deps: Record<string, unknown>, conn: unknown) => {
+    const decoded = decodeEnvelope(
+      encode(
+        buildEnvelope(
+          'provider-credentials/request',
+          { agentId, provider: 'openai', purpose: 'webchat-voice' },
+          { orgId }
+        )
+      )
+    )
+    if (!decoded.ok) throw new Error('invalid request fixture')
+    return handleProviderCredentials(decoded.frame, conn as DaemonConnection, deps as unknown as DaemonWsDeps)
+  }
+
+  it('refuses a daemon that does not serve the agent before it reads that organization’s budget', async () => {
+    const { agent, conn, deps } = setup('openai')
+    const budget = vi.fn(async () => ({ secondsPerHour: 0, usedSeconds: 0 }))
+    agent.mockResolvedValueOnce({ id: agentId, orgId, daemonId: 'another-daemon' })
+    await ask({ ...deps, webchatVoiceUsage: { budget }, clock: { now: () => 0 }, config: {} }, conn)
+    expect(budget).not.toHaveBeenCalled()
+    expect(conn.sendError).toHaveBeenLastCalledWith(expect.any(String), 'SCOPE_DENIED', expect.any(String), false)
+  })
+
+  it('serves a request that names the purpose where this Control Plane holds no budget', async () => {
+    const { conn, deps } = setup('openai')
+    await ask(deps, conn)
+    expect(conn.replyTo).toHaveBeenLastCalledWith(expect.anything(), 'provider-credentials/reply', { credentials })
   })
 })

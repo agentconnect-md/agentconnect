@@ -8769,6 +8769,8 @@ export interface OrgRecord {
   defaultDaemonAutoUpgrade: boolean
   /** Mobile push notifications leave the conversation title out (mobile-push.md §5.3). */
   pushHideTitles: boolean
+  /** Voice input budget in billed seconds an hour: null takes the deployment's, 0 turns voice input off (webchat-voice-input.md §5.2). */
+  voiceInputSecondsPerHour: number | null
   /** Console onboarding wizard done (finish OR skip) — owners of a false org get the wizard. */
   onboardingCompleted: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
@@ -9000,6 +9002,7 @@ export interface OrgRepo {
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
       pushHideTitles?: boolean
+      voiceInputSecondsPerHour?: number | null
       onboardingCompleted?: boolean
       gettingStartedStep?: number
       daemonOfferShown?: boolean
@@ -9650,12 +9653,20 @@ export interface WebchatVoiceUsageTotals {
   billedSeconds: number
 }
 
+/** What an organization's voice input budget is checked with: its own setting, null where it takes the deployment's, and what it has used. */
+export interface WebchatVoiceBudget {
+  secondsPerHour: number | null
+  usedSeconds: number
+}
+
 /** Webchat voice input per organization and UTC day (webchat-voice-input.md §5.2); callers authorize the report. */
 export interface WebchatVoiceUsageRepo {
   /** Add one report to its organization's day; false when that report id was added before. */
   add(addition: WebchatVoiceUsageAddition, at: Date): Promise<boolean>
   /** Sums the UTC days from the day of `from` up to `to`. */
   totals(orgId: string, window: { from: Date; to: Date }): Promise<WebchatVoiceUsageTotals>
+  /** The organization's own budget and the seconds its reports added after `since`. */
+  budget(orgId: string, since: Date): Promise<WebchatVoiceBudget>
 }
 
 /** Daemon-reported skill Source failures, keyed by agent and Source name; callers fence the agent's org. */

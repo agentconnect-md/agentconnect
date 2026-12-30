@@ -27,7 +27,7 @@ export type FeatureFlagId =
   | 'repository-decision'
   // Meeting notes in the Notes list and on their page; the Control Plane serves them only with MEETINGS_ENABLED too.
   | 'meetings'
-  // The composer's microphone; a daemon serves it only with WEBCHAT_VOICE_ENABLED too.
+  // The composer's microphone and its card in Settings; a daemon serves it only with WEBCHAT_VOICE_ENABLED too.
   | 'voice-input'
 
 function enabledIds(): ReadonlySet<string> {

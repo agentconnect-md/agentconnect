@@ -4480,6 +4480,7 @@ export function buildContainer(
       ACK_TIMEOUT_MS: config.ACK_TIMEOUT_MS,
       WS_PATH: config.WS_PATH,
       DATABASE_POOL_MAX: config.DATABASE_POOL_MAX,
+      WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: config.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR,
       ...(config.DAEMON_HANDSHAKE_CONCURRENCY
         ? { DAEMON_HANDSHAKE_CONCURRENCY: config.DAEMON_HANDSHAKE_CONCURRENCY }
         : {})
@@ -5122,6 +5123,7 @@ export function httpServerConfigFrom(
   return {
     DEFAULT_OWNER_ID,
     NODE_ENV: config.NODE_ENV,
+    WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR: config.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR,
     WS_PATH: config.WS_PATH,
     HOST: config.HOST,
     PORT: config.PORT,
