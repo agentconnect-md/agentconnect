@@ -14,7 +14,7 @@ import type { SourceCacheWriteTarget } from './read-plan.js'
 export const WRITE_BACK_DELTA_OBJECTS = 5_000
 export const WRITE_BACK_DELTA_BYTES = 50 * 1024 * 1024
 /** A hit on a bundle older than this is a candidate too. */
-export const WRITE_BACK_MAX_BUNDLE_AGE_MS = 7 * 24 * 60 * 60_000
+export const WRITE_BACK_MAX_BUNDLE_AGE_MS = 24 * 60 * 60_000
 const DEFAULT_MAX_CONCURRENT = 2
 export { WRITE_BACK_FALLBACK_REASONS }
 

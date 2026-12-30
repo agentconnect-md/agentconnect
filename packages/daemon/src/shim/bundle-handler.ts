@@ -35,6 +35,8 @@ const DEFAULT_HANDLE_TTL_MS = 2 * 60 * 60_000
 export const SKILL_STAGED_HANDLE_TTL_MS = 30 * 60_000
 const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60_000
 const MAX_GIT_OUTPUT_BYTES = 64 * 1024
+/** One line per tracked file: enough for about a million. */
+const MAX_TREE_LISTING_BYTES = 64 * 1024 * 1024
 const EMPTY_CONFIG = '/dev/null'
 const SIGNED_HEADER_NAMES = [...BUNDLE_UPLOAD_HEADERS].sort().join('\n')
 
@@ -44,6 +46,9 @@ export interface GitInvocation {
   env: Record<string, string>
   timeoutMs: number
   abort?: AbortSignal
+  /** Written to Git's stdin, which is otherwise empty. */
+  input?: string
+  maxOutputBytes?: number
 }
 
 export type RunBundleGit = (invocation: GitInvocation) => Promise<{ stdout: string }>
@@ -117,7 +122,10 @@ export class BundleRefusedError extends ExecRefusedError {
 }
 
 // Only what Git needs to run, plus the hardening every daemon-owned workspace Git carries; the no-lazy-fetch guard is set last.
-export function bundleGitEnv(shimEnv: Record<string, string | undefined>): Record<string, string> {
+export function bundleGitEnv(
+  shimEnv: Record<string, string | undefined>,
+  config: Array<[string, string]> = []
+): Record<string, string> {
   const env: Record<string, string> = {}
   for (const name of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR']) {
     const value = shimEnv[name]
@@ -127,7 +135,8 @@ export function bundleGitEnv(shimEnv: Record<string, string | undefined>): Recor
     ['core.hooksPath', EMPTY_CONFIG],
     ['core.fsmonitor', 'false'],
     ['fetch.bundleURI', ''],
-    ['transfer.bundleURI', 'false']
+    ['transfer.bundleURI', 'false'],
+    ...config
   ]
   pairs.forEach(([key, value], index) => {
     env[`GIT_CONFIG_KEY_${index}`] = key
@@ -146,7 +155,7 @@ export function bundleGitEnv(shimEnv: Record<string, string | undefined>): Recor
 
 const defaultRunGit: RunBundleGit = (invocation) =>
   new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       invocation.args,
       {
@@ -154,7 +163,7 @@ const defaultRunGit: RunBundleGit = (invocation) =>
         env: invocation.env,
         timeout: invocation.timeoutMs,
         killSignal: 'SIGTERM',
-        maxBuffer: MAX_GIT_OUTPUT_BYTES,
+        maxBuffer: invocation.maxOutputBytes ?? MAX_GIT_OUTPUT_BYTES,
         ...(invocation.abort ? { signal: invocation.abort } : {})
       },
       (error, stdout, stderr) => {
@@ -163,6 +172,9 @@ const defaultRunGit: RunBundleGit = (invocation) =>
         reject(new Error(`git ${invocation.args[0]} failed${detail ? `: ${detail}` : ` (${error.message})`}`))
       }
     )
+    // A Git that exits before reading it all closes the pipe; its exit code is the answer, not the EPIPE.
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(invocation.input ?? '')
   })
 
 function sha256Of(file: string): Promise<string> {
@@ -178,6 +190,33 @@ function sha256Of(file: string): Promise<string> {
 function unlinkStaged(file: string): void {
   rmSync(file, { force: true })
   rmSync(`${file}.lock`, { force: true })
+}
+
+/**
+ * A blobless bundle that also holds every file of the ref's tip: the header still declares `blob:none`, so a blobless clone
+ * takes it and fetches only what its checkout lacks. False when it outgrew the cap; a file the checkout lacks fails it.
+ */
+async function createWithTipFiles(
+  git: (args: string[], extra?: Partial<Pick<GitInvocation, 'env' | 'input' | 'maxOutputBytes'>>) => Promise<string>,
+  file: string,
+  request: Pick<BundleStageInput, 'ref' | 'commit' | 'maxBytes'>,
+  shimEnv: Record<string, string | undefined>
+): Promise<boolean> {
+  const listing = await git(['ls-tree', '-r', '--format=%(objecttype) %(objectname)', request.commit], {
+    maxOutputBytes: MAX_TREE_LISTING_BYTES
+  })
+  const blobs = new Set<string>()
+  // A submodule's entry is a commit of another repository, which this one never has.
+  for (const line of listing.split('\n')) if (line.startsWith('blob ')) blobs.add(line.slice('blob '.length))
+  if (blobs.size === 0) return false
+  // Named blobs pass the filter that drops the rest. Existing deltas are reused and none searched for, which takes minutes.
+  await git(['bundle', 'create', '-q', file, '--filter=blob:none', '--stdin', request.ref], {
+    env: bundleGitEnv(shimEnv, [['pack.window', '0']]),
+    input: `${[...blobs].join('\n')}\n`
+  })
+  if (statSync(file).size <= request.maxBytes) return true
+  unlinkStaged(file)
+  return false
 }
 
 /** Serve `bundle` requests: create → {handle, bytes, sha256}; upload → {bytes, sha256}; discard → {discarded}. */
@@ -202,15 +241,18 @@ export function createBundleHandler(deps: BundleHandlerDeps): BundleHandler {
     cwd: string,
     request: Omit<BundleStageInput, 'repo'>,
     abort?: AbortSignal,
-    staged: { ttlMs: number; slots: number } = { ttlMs, slots: maxHandles }
+    staged: { ttlMs: number; slots: number; tipFiles?: boolean } = { ttlMs, slots: maxHandles }
   ): Promise<BundleCreateResult> => {
     if (handles.size + creating >= staged.slots)
       throw new BundleRefusedError('busy', `${handles.size} bundles are staged`)
     assertBundleStagingPrivate(deps.stagingDir)
     const env = bundleGitEnv(deps.shimEnv ?? process.env)
     const timeoutMs = Math.min(request.timeoutMs ?? DEFAULT_BUNDLE_CREATE_TIMEOUT_MS, DEFAULT_BUNDLE_CREATE_TIMEOUT_MS)
-    const git = async (args: string[]): Promise<string> =>
-      (await runGit({ args, cwd, env, timeoutMs, ...(abort ? { abort } : {}) })).stdout.trim()
+    const git = async (
+      args: string[],
+      extra: Partial<Pick<GitInvocation, 'env' | 'input' | 'maxOutputBytes'>> = {}
+    ): Promise<string> =>
+      (await runGit({ args, cwd, env, timeoutMs, ...extra, ...(abort ? { abort } : {}) })).stdout.trim()
     const handle = randomUUID()
     const file = join(deps.stagingDir, `${handle}.bundle`)
     creating++
@@ -223,7 +265,17 @@ export function createBundleHandler(deps: BundleHandlerDeps): BundleHandler {
       if (head !== request.commit)
         throw new BundleRefusedError('moved', `${request.ref} no longer names the origin commit`)
       const filter = request.shape === 'blobless' ? ['--filter=blob:none'] : []
-      await git(['bundle', 'create', '-q', file, ...filter, request.ref])
+      // Without the tip's files a clone seeded from the bundle still downloads its whole checkout from the origin.
+      const whole =
+        staged.tipFiles === true &&
+        request.shape === 'blobless' &&
+        (await createWithTipFiles(git, file, request, deps.shimEnv ?? process.env).catch((err: unknown) => {
+          if (abort?.aborted) throw err
+          unlinkStaged(file)
+          deps.log?.warn(`bundle: leaving the files of ${request.ref} out (${(err as Error).message})`)
+          return false
+        }))
+      if (!whole) await git(['bundle', 'create', '-q', file, ...filter, request.ref])
       // The file must name exactly the one ref at the one commit, whatever Git decided to write.
       const heads = await git(['bundle', 'list-heads', file])
       if (heads !== `${request.commit} ${request.ref}`) {
@@ -245,7 +297,11 @@ export function createBundleHandler(deps: BundleHandlerDeps): BundleHandler {
   }
 
   const create = (request: BundleCreateRequest, abort?: AbortSignal): Promise<BundleCreateResult> =>
-    createAt(resolveCwd(deps.workspaceRoot, request.cwd), request, abort)
+    createAt(resolveCwd(deps.workspaceRoot, request.cwd), request, abort, {
+      ttlMs,
+      slots: maxHandles,
+      tipFiles: true
+    })
 
   // The same request schema as `create`, so a shim-internal caller gets exactly the ref, commit and cap rules.
   const stage: BundleStage = async ({ repo, ...input }, abort) => {

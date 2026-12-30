@@ -419,20 +419,31 @@ export class WorkspaceManager {
     this.sourceCacheWriter = writer
   }
 
-  /** A bundle and write-back target for a primary root's off-disk clone; secondary roots never touch the cache. */
+  /** A bundle and write-back target for a root's off-disk clone; a secondary root is planned under its own repository id. */
   private async planBundle(
     agent: Agent,
-    root: Pick<WorkspaceRoot, 'cloneUrl' | 'branch' | 'subtreeName'>,
+    root: Pick<WorkspaceRoot, 'cloneUrl' | 'branch' | 'subtreeName' | 'provider' | 'repoId' | 'repoFullName'>,
     shape: SourceCacheShape,
     path: string
   ): Promise<WorkspaceCachePlan> {
     const reader = this.sourceCacheReader
-    if (reader === undefined || root.subtreeName !== undefined || !this.offDisk({ agentId: agent.id, path })) {
-      return {}
-    }
+    if (reader === undefined || !this.offDisk({ agentId: agent.id, path })) return {}
+    const { provider, repoId, repoFullName } = root
+    const additional =
+      provider !== undefined && repoId !== undefined && repoFullName !== undefined
+        ? { provider, externalId: repoId, path: repoFullName }
+        : undefined
+    // A secondary root without its full identity cannot be authorized as itself, and must never pass for the primary.
+    if (root.subtreeName !== undefined && additional === undefined) return {}
     // A bundle whose fallback could not empty the checkout would retry into a half-populated directory.
     if (this.planeFor({ agentId: agent.id, path })?.clearPath === undefined) return {}
-    return await reader.plan({ agent, cloneUrl: root.cloneUrl, branch: root.branch, shape })
+    return await reader.plan({
+      agent,
+      cloneUrl: root.cloneUrl,
+      branch: root.branch,
+      shape,
+      ...(additional ? { additional } : {})
+    })
   }
 
   /** Fire-and-forget write-back after a clone (§9): never awaited by, and never failing, the preparation. */

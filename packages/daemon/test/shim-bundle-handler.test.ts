@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdtempSync,
@@ -172,14 +172,21 @@ describe('shim bundle operations', () => {
       runGit: async (invocation) => {
         seen.push(invocation)
         return {
-          stdout: execFileSync('git', invocation.args, { cwd: invocation.cwd, env: invocation.env, encoding: 'utf8' })
+          stdout: execFileSync('git', invocation.args, {
+            cwd: invocation.cwd,
+            env: invocation.env,
+            input: invocation.input ?? '',
+            encoding: 'utf8'
+          })
         }
       }
     })
     await handler(create(f, f.blobless, { shape: 'blobless' }))
     await handler(create(f, f.full))
     const creates = seen.filter((call) => call.args[0] === 'bundle' && call.args[1] === 'create')
-    expect(creates.map((call) => call.args.includes('--filter=blob:none'))).toEqual([true, false])
+    expect(creates.map((call) => call.args.includes('--filter=blob:none'))).toEqual([true, true, false])
+    // This checkout has no files to carry, so the first attempt names them and the second goes without.
+    expect(creates.map((call) => call.args.includes('--stdin'))).toEqual([true, false, false])
     for (const call of seen) {
       expect(call.env.GIT_NO_LAZY_FETCH).toBe('1')
       expect(Object.keys(call.env).at(-1)).toBe('GIT_NO_LAZY_FETCH')
@@ -197,6 +204,99 @@ describe('shim bundle operations', () => {
       expect(readdirSync(f.staging)).toEqual([])
     }
   )
+
+  describe('the files of a blobless bundle’s tip', () => {
+    // The blobs a bundle carries, read back from a repository holding nothing else.
+    const blobsIn = (f: Fixture, handle: string): string[] => {
+      const bare = tmp('ac-bundle-read-')
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: bare, encoding: 'utf8' })
+      git('init', '-q', '--bare')
+      git('bundle', 'unbundle', join(f.staging, `${handle}.bundle`))
+      return git('cat-file', '--batch-all-objects', '--batch-check=%(objecttype) %(objectname)')
+        .split('\n')
+        .filter((line) => line.startsWith('blob '))
+        .map((line) => line.slice(5))
+        .sort()
+    }
+    const blobsOf = (cwd: string, commit: string): string[] =>
+      execFileSync('git', ['ls-tree', '-r', '--format=%(objectname)', commit], { cwd, encoding: 'utf8' })
+        .trim()
+        .split('\n')
+        .sort()
+
+    // A second commit rewrites a file, so the history holds a blob the tip does not.
+    const rewritten = () => {
+      const f = fixture()
+      const seed = join(f.root, 'seed')
+      writeFileSync(join(seed, 'f1.txt'), 'rewritten\n')
+      writeFileSync(join(seed, 'large.bin'), randomBytes(8192))
+      execFileSync('git', ['add', '.'], { cwd: seed })
+      execFileSync('git', ['commit', '-qm', 'c3'], { cwd: seed, env: GIT_ENV })
+      execFileSync('git', ['push', '-q', f.origin, 'main'], { cwd: seed })
+      const clone = join(f.root, 'checked-out')
+      execFileSync('git', ['clone', '-q', '--filter=blob:none', `file://${f.origin}`, clone])
+      return {
+        ...f,
+        clone,
+        commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: clone, encoding: 'utf8' }).trim()
+      }
+    }
+
+    it('carries exactly the tip’s files, and a clone seeded from it checks out with the origin gone', async () => {
+      const f = rewritten()
+      const staged = (await handlerFor(f)(create(f, f.clone, { shape: 'blobless' }))) as { handle: string }
+      expect(blobsIn(f, staged.handle)).toEqual(blobsOf(f.clone, f.commit))
+
+      const seeded = join(f.root, 'seeded')
+      const bundle = join(f.staging, `${staged.handle}.bundle`)
+      execFileSync('git', [
+        ...['clone', '-q', `--bundle-uri=${bundle}`, '--filter=blob:none', '--no-checkout'],
+        ...[`file://${f.origin}`, seeded]
+      ])
+      rmSync(f.origin, { recursive: true, force: true })
+      execFileSync('git', ['reset', '-q', '--hard'], { cwd: seeded })
+      expect(readFileSync(join(seeded, 'f1.txt'), 'utf8')).toBe('rewritten\n')
+      expect(execFileSync('git', ['status', '--porcelain'], { cwd: seeded, encoding: 'utf8' })).toBe('')
+    })
+
+    it('never carries a file only the checkout’s own commits hold', async () => {
+      const f = rewritten()
+      execFileSync('git', ['checkout', '-q', '-b', 'session'], { cwd: f.clone })
+      writeFileSync(join(f.clone, 'private.txt'), 'agent work\n')
+      execFileSync('git', ['add', '.'], { cwd: f.clone })
+      execFileSync('git', ['commit', '-qm', 'session'], { cwd: f.clone, env: GIT_ENV })
+      const staged = (await handlerFor(f)(create(f, f.clone, { shape: 'blobless' }))) as { handle: string }
+      expect(blobsIn(f, staged.handle)).toEqual(blobsOf(f.clone, f.commit))
+    })
+
+    it('leaves the files out when the checkout lacks one, or they outgrow the cap', async () => {
+      const f = rewritten()
+      const warn = vi.fn()
+      // Never checked out, so every file is missing.
+      execFileSync('git', ['fetch', '-q', 'origin', '+refs/heads/main:refs/heads/main', '--update-head-ok'], {
+        cwd: f.blobless
+      })
+      const lacking = handlerFor(f, { log: { warn } })
+      const bare = (await lacking(create(f, f.blobless, { shape: 'blobless' }))) as { handle: string; bytes: number }
+      expect(blobsIn(f, bare.handle)).toEqual([])
+      expect(warn).toHaveBeenCalledTimes(1)
+
+      const capped = (await handlerFor(f)(create(f, f.clone, { shape: 'blobless', maxBytes: bare.bytes + 1024 }))) as {
+        handle: string
+      }
+      expect(blobsIn(f, capped.handle)).toEqual([])
+    })
+
+    it('leaves a skill’s bundle as it was', async () => {
+      const f = rewritten()
+      const handler = handlerFor(f)
+      const staged = await handler.stage({
+        ...{ repo: f.clone, ref: 'refs/heads/main', commit: f.commit },
+        ...{ shape: 'blobless', maxBytes: 1024 * 1024 }
+      })
+      expect(blobsIn(f, staged.handle)).toEqual([])
+    })
+  })
 
   it('refuses a ref that moved off the origin commit, a shallow checkout, and an over-cap bundle', async () => {
     const f = fixture()

@@ -150,4 +150,54 @@ describe('authorizeCredentialedCacheRead', () => {
     })
     expect(await h.authorize(agent(github))).toEqual({ ok: false, reason: 'ref_not_found', detail: 'status_404' })
   })
+
+  describe('a repository beside the primary', () => {
+    const beside = {
+      provider: 'github' as const,
+      externalId: '42',
+      path: 'Acme/App',
+      cloneUrl: 'https://github.com/Acme/App.git',
+      branch: 'main'
+    }
+
+    it('resolves with a token for that repository alone, even beside an anonymous primary', async () => {
+      const h = harness()
+      const anonymous = agent({ mode: 'git-repo', gitRepo: 'https://github.com/acme/pub' })
+      expect(await h.authorize(anonymous, beside)).toMatchObject({
+        ok: true,
+        credRepoId: 'github:42',
+        ref: 'refs/heads/main',
+        commit: SHA
+      })
+      expect(h.requests).toMatchObject([
+        {
+          agentId: 'agent-1',
+          ref: 'refs/heads/main',
+          tokenScope: 'repository',
+          repository: { provider: 'github', externalId: '42', path: 'acme/app' }
+        }
+      ])
+      // The primary's own credential is never what opens it.
+      expect(h.asks).toEqual([])
+    })
+
+    it('passes a refusal on, and refuses a foreign host or a bad branch without asking', async () => {
+      const denied = harness({ result: { ok: false, reason: 'access_denied', detail: 'no', checkedAt: 1 } })
+      expect(await denied.authorize(agent(github), beside)).toEqual({
+        ok: false,
+        reason: 'access_denied',
+        detail: 'no'
+      })
+      const h = harness()
+      expect(await h.authorize(agent(github), { ...beside, cloneUrl: 'https://evil.example/acme/app' })).toMatchObject({
+        ok: false,
+        detail: 'identity_unknown'
+      })
+      expect(await h.authorize(agent(github), { ...beside, branch: 'a..b' })).toMatchObject({
+        ok: false,
+        detail: 'invalid_ref'
+      })
+      expect(h.requests).toEqual([])
+    })
+  })
 })
