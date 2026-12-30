@@ -3884,6 +3884,7 @@ their link and refusal, and every check anew at its start, whose meeting it is i
   the bot, as the person who started it: on the row and in the filter by person.
   My chats on Home leaves Meeting sessions out, however the meeting was started and whoever it is shared with: people
   look at a meeting's notes, not at its conversation. The chat that asked for a join is an ordinary chat and stays there.
+  The unread count on the mobile app's icon follows the same rule ([mobile-push.md](mobile-push.md) §2.4).
 - **The title of a Meeting session** is the title of its notes, wherever the console lists or heads the session, from the
   moment the notes have one of their own. The Control Plane works it out for each reader, by the rule of Recent meetings:
   who sees the session but may not open the notes never gets their title. A name given by hand stays
