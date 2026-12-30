@@ -15,9 +15,16 @@ const scrollerOf = (el: HTMLElement | null) => {
   return null
 }
 
-// ponytail: a section's title is its key, so two sections with one title share a tick; an id of their own if a page ever needs both.
-const sectionsIn = (scroller: HTMLElement) =>
-  [...scroller.querySelectorAll<HTMLElement>('[data-anchor]')].filter((el) => el.checkVisibility?.() ?? true)
+// ponytail: a section's title is its key, so of two sections with one title only the first gets a tick; an id of their own if a page ever needs both.
+const sectionsIn = (scroller: HTMLElement) => {
+  const seen = new Set<string>()
+  return [...scroller.querySelectorAll<HTMLElement>('[data-anchor]')].filter((el) => {
+    const title = el.dataset.anchor
+    if (!title || seen.has(title) || !(el.checkVisibility?.() ?? true)) return false
+    seen.add(title)
+    return true
+  })
+}
 
 /** Put once at the top of a page's root; every section below it that carries `data-anchor="<its title>"` gets a tick. */
 export function PageAnchors() {

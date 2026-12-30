@@ -85,6 +85,20 @@ it('names a tick while the pointer is on it', () => {
   expect(scroller.querySelector('[role="tooltip"]')).toBeNull()
 })
 
+it('draws one tick for two sections that share a title', () => {
+  act(() =>
+    root.render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <PageAnchors />
+        {['Overview', 'Spend', 'Spend', 'Breakdown'].map((title, i) => (
+          <section key={i} data-anchor={title} />
+        ))}
+      </NextIntlClientProvider>
+    )
+  )
+  expect(names()).toEqual(['Overview', 'Spend', 'Breakdown'])
+})
+
 it('draws no map for a page with too few sections or one that does not scroll', () => {
   draw(['Overview', 'Spend'])
   expect(ticks()).toHaveLength(0)
