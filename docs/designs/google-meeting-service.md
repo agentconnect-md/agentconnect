@@ -1258,8 +1258,14 @@ removed, and not its organization or agent being deleted (§14).
 **Put out, or lost.** A person ends the bot's visit by removing it from the call, and that is final. So the bot
 comes back only when it is known that nobody did:
 
-- "You've been removed", "The call ended" or "You left the meeting" on the page ends the meeting, whatever
-  the page shows after it.
+- Meet's own words for an end are final, whatever the page shows after them: "You've been removed", "The call ended", "Your host ended the meeting
+  for everyone", "This meeting has ended", "You left the meeting", and the others that Meet's page code has for an end,
+  also that the account joined in another window or was switched to another device.
+- The words count only where Meet says them. A line of the page must start with them, and captions, the chat, side panels, message
+  pop-ups, tiles with names, the list of people and fields are left out. They also count only once the call's controls or its
+  sound are gone, so nothing said, typed or shown in a running call ends the visit. A shared screen is a picture and has no text in the page.
+- Two of Meet's messages say that it lost the call itself, "because of authentication issues" and "because the connection was lost".
+  They are no end by themselves: what the tab shows next decides, as without words.
 - Controls that vanish without such words end the meeting too, on Meet's own page, on its home page, on any other
   page and on one that does not answer: the page leaves open whether the bot was removed. Only Google's sign-in
   page is a lost call (§5.5).

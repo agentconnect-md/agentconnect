@@ -1318,6 +1318,28 @@ describe('a signed-in call that goes (§5.5, §7.4)', () => {
     }
   })
 
+  it('stays in a running call whatever words its page shows, and is lost, not over, when that call goes', async () => {
+    const base = signedInScenes()
+    const text = "Meeting details. Ada: You've been removed. The call ended"
+    // Said by somebody in the call, and also where the page takes them for Meet's own.
+    for (const ending of [null, 'The call ended']) {
+      const call = { ...base.call!, url: MEET, after: { ms: 5000, next: 'talk' } }
+      const talk = { ...call, text, ending, after: { ms: 60_000, next: 'gone' } }
+      const h = setup(signedInScenes({ call, talk, gone: { ...LOST, text: `${LOST.text} ${text}` } }))
+      await h.admitted
+      const from = h.clock.now()
+      expect(await h.join.ended).toMatchObject({ state: 'failed', reason: 'call_lost' })
+      expect(h.clock.now() - from).toBeGreaterThan(60_000)
+    }
+  })
+
+  it('is over once its sound is gone and Meet says so, also with the controls still there', async () => {
+    const base = signedInScenes()
+    const over = { ...base.call!, url: MEET, text: 'Your host ended the meeting for everyone' }
+    const { join } = lost({ gone: over })
+    expect(await join.ended).toMatchObject({ state: 'ended', detail: 'Your host ended the meeting' })
+  })
+
   it('is over when the sound stops only as Meet says so, at any moment between two looks at the page', async () => {
     for (let offset = 0; offset < 2000; offset += 100) {
       const base = signedInScenes()

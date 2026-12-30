@@ -114,6 +114,8 @@ describe('a slot running an attempt (§12.3–§12.5)', () => {
   it.each([
     [{ state: 'ended' as const, detail: "You've been removed from the meeting" }, 'ended:removed'],
     [{ state: 'ended' as const, detail: 'The call ended' }, 'ended:meeting_ended'],
+    [{ state: 'ended' as const, detail: 'Your host ended the meeting' }, 'ended:meeting_ended'],
+    [{ state: 'ended' as const, detail: 'One of the participants removed you' }, 'ended:removed'],
     [{ state: 'ended' as const, detail: 'the call controls disappeared' }, 'ended:meeting_ended'],
     [{ state: 'failed' as const, reason: 'sign_in_failed' as const }, 'failed:sign_in_failed'],
     [{ state: 'failed' as const, reason: 'idp_unreachable' as const }, 'failed:idp_unreachable'],
