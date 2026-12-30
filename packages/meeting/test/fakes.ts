@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import type { RunningProcess } from '../src/audio.js'
 import { linesShownScript, type BrowserLauncher, type BrowserSession } from '../src/join.js'
 import type { Clock, InputSink, KeyInput, MouseInput, Rect } from '../src/input.js'
-import { CHAT, CHAT_FIELD, CHAT_SEND, PEOPLE, matches, type Matcher } from '../src/meet-ui.js'
+import { CHAT, CHAT_FIELD, CHAT_SEND, ENDED, PEOPLE, matches, type Matcher } from '../src/meet-ui.js'
 import {
   fillScript,
   pressScript,
@@ -70,6 +70,8 @@ export interface FakeScene {
   unreachableUrl?: string
   title?: string
   headings?: string[]
+  // What the page itself says of the call's end; without it, the words `text` starts with.
+  ending?: string | null
   entryField?: boolean
   // Cookies the browser holds from entering the scene on.
   cookies?: CookieSeen[]
@@ -184,6 +186,7 @@ export class FakePage implements MeetPage {
       text: scene.text ?? '',
       ...(scene.headings ? { headings: scene.headings } : {}),
       ...(scene.entryField ? { entryField: true } : {}),
+      ending: scene.ending === undefined ? ENDED.exec(scene.text ?? '')?.[0] : (scene.ending ?? undefined),
       controls: this.visible().map((control) => this.describe(control)),
       viewport: { width: 1920, height: 960 }
     }

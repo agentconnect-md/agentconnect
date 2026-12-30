@@ -17,14 +17,20 @@ export const DENIED: [RegExp, MeetingFailureReason][] = [
 export const WAITING =
   /Asking to be let in|Please wait until a meeting host|You'll join the call when someone lets you in|Waiting for the host to join/i
 
-/** The meeting ended or the agent was removed or left, once in the call; a vanished Leave button also ends it. */
-export const ENDED = /You've been removed|You left the meeting|The call ended/i
+/** What Meet's page starts a line with once the meeting is over for the bot: removed, ended, left, or its account taken to another window or device. A call that Meet itself lost, as "because of authentication issues", is not among them. */
+export const ENDED =
+  /^(You['’]ve been removed|One of the participants removed you|You left the (meeting|video call)|The call ended|The video call has ended|Your host ended the meeting|You['’]ve ended the meeting|This meeting has (ended|gone on longer than allowed)|The host['’]s organization policy ended this call|You joined this meeting in another window|Call switched to another device)/i
 
 /** Meet's own words around a call that is lost or over, for the log: only which of these the page shows, never its text. */
 export const CALL_WORDS: readonly RegExp[] = [
   /You've been removed/i,
   /You left the meeting/i,
   /The call ended/i,
+  /Your host ended the meeting/i,
+  /This meeting has ended/i,
+  /The video call (has )?ended( because (of )?(authentication issues|an error|a server error|the connection was lost))?/i,
+  /in another window/i,
+  /switched to another device/i,
   /lost your (network|internet) connection/i,
   /You're offline/i,
   /Reconnecting/i,
@@ -36,7 +42,7 @@ export const CALL_WORDS: readonly RegExp[] = [
 ]
 
 /** Whether an ended call's detail says the bot was removed rather than the meeting ending. */
-export const REMOVED = /You've been removed/i
+export const REMOVED = /^(You['’]ve been removed|One of the participants removed you)/i
 
 /** A control the join looks for: a role and a name matched against its text or label. */
 export interface Matcher {

@@ -1,4 +1,5 @@
 // The meeting page as the join sees it: DOM snapshots and hit tests over Runtime.evaluate, input over Input.*.
+import { ENDED } from './meet-ui.js'
 import type { CdpConnection } from './cdp.js'
 import type { InputSink, KeyInput, MouseInput, Rect } from './input.js'
 
@@ -24,6 +25,8 @@ export interface PageSnapshot {
   headings?: string[]
   // Whether a visible field takes input that is not listed as a textbox, such as a code, phone or password field.
   entryField?: boolean
+  // The words of ENDED where the page itself says them, not somebody in the call (§7.4).
+  ending?: string
 }
 
 /** The control under a point, without its box. */
@@ -106,7 +109,25 @@ const describe = (el) => {
 };
 `
 
-export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}
+// Where people's words and names stand: captions, chat, side panels, message pop-ups and other buttons, tiles, the list of people, fields.
+const PEOPLES =
+  '[role=region][aria-label*="aption" i], [aria-label="Captions"], [role=complementary], [role=log], [aria-label*="chat" i], [data-message-id], button, [role=button], [role=tooltip], [data-participant-id], [role=list], [role=listitem], textarea, [contenteditable]'
+
+// The first shown text of the page's own that starts with ENDED.
+const ENDING = `
+const ENDED = new RegExp(${JSON.stringify(ENDED.source)}, 'i');
+const ending = () => {
+  const walk = document.createTreeWalker(document.body, 4);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const words = ENDED.exec(squash(n.data, 200));
+    const el = words && n.parentElement;
+    if (el && el.getClientRects().length && !el.closest('script, style, ' + ${JSON.stringify(PEOPLES)})) return words[0];
+  }
+  return undefined;
+};
+`
+
+export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}${ENDING}
   const controls = [];
   let entryField = false;
   for (const el of document.querySelectorAll(CONTROL + ', select')) {
@@ -127,7 +148,7 @@ export const SNAPSHOT_SCRIPT = `(() => {${HELPERS}
     if (t && el.getClientRects().length > 0 && !headings.includes(t)) headings.push(t);
     if (headings.length >= 6) break;
   }
-  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight }, headings, entryField };
+  return { text: (document.body ? document.body.innerText : '').slice(0, 20000), controls, viewport: { width: innerWidth, height: innerHeight }, headings, entryField, ending: document.body ? ending() : undefined };
 })()`
 
 export const controlAtScript = (x: number, y: number): string => `(() => {${HELPERS}

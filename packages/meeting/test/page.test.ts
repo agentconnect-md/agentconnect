@@ -1,5 +1,6 @@
 import { runInNewContext, Script } from 'node:vm'
-import { describe, expect, it } from 'vitest'
+import { Window } from 'happy-dom'
+import { afterEach, describe, expect, it } from 'vitest'
 import { CdpMeetPage, controlAtScript, SNAPSHOT_SCRIPT, type CdpTransport } from '../src/page.js'
 import { ALONE_SCRIPT, PEOPLE_SCRIPT, participantRead, UNKNOWN_PARTICIPANTS } from '../src/people.js'
 
@@ -240,5 +241,69 @@ describe("Meet's own alone line", () => {
     expect(run([{ text: "You're the only one here", shown: false }])).toBe(false)
     expect(run([{ text: "You're the only one here", children: 1 }])).toBe(false)
     expect(run([{ text: "Ada: you're the only one here who knows" }])).toBe(false)
+  })
+})
+
+describe("the words of a call's end in the page (§7.4)", () => {
+  const windows: Window[] = []
+  afterEach(async () => {
+    for (const window of windows.splice(0)) await window.happyDOM.close()
+  })
+  // What the snapshot says of the end on a page with this body; an element with `hidden` has no box.
+  const ending = (html: string): unknown => {
+    const window = new Window()
+    windows.push(window)
+    const { document } = window
+    document.body.innerHTML = html
+    for (const el of document.querySelectorAll('*'))
+      el.getClientRects = () => (el.closest('[hidden]') ? [] : [{}]) as never
+    // eslint-disable-next-line no-new-func
+    const run = new Function('document', 'getComputedStyle', 'innerWidth', 'innerHeight', `return ${SNAPSHOT_SCRIPT}`)
+    return run(document, window.getComputedStyle.bind(window), 1280, 720).ending
+  }
+  const CAPTIONS = (text: string) =>
+    `<div role="region" aria-label="Captions"><div><img><span>Ada</span><div>${text}</div></div></div>`
+
+  it("reads each of Meet's own endings, with what stands beside it on the page", () => {
+    for (const [text, words] of [
+      ["You've been removed from the meeting", "You've been removed"],
+      ['You’ve been removed from the meeting', 'You’ve been removed'],
+      ['One of the participants removed you', 'One of the participants removed you'],
+      ['You left the meeting', 'You left the meeting'],
+      ['The call ended because everyone left', 'The call ended'],
+      ['The video call has ended', 'The video call has ended'],
+      ['Your host ended the meeting for everyone', 'Your host ended the meeting'],
+      ['This meeting has ended', 'This meeting has ended'],
+      ['Call switched to another device', 'Call switched to another device']
+    ]) {
+      const page = `<main><h1> ${text} </h1><button>Rejoin</button><button>Return to home screen</button></main>`
+      expect(ending(page)).toBe(words)
+      // Captions still on the page, whatever they say, hide nothing.
+      expect(ending(CAPTIONS('goodbye') + page)).toBe(words)
+      expect(ending(CAPTIONS(text!) + page)).toBe(words)
+    }
+  })
+
+  it('reads none where somebody in the call said, typed or is called so', () => {
+    for (const text of ["You've been removed from the meeting", 'The call ended', 'This meeting has ended'])
+      for (const page of [
+        CAPTIONS(text),
+        `<div role="button"><div><div>Ada</div><div>${text}</div></div></div>`,
+        `<aside role="complementary"><div>${text}</div></aside>`,
+        `<div><div data-message-id="m1"><div>${text}</div></div></div>`,
+        `<div aria-label="Chat messages"><p>${text}</p></div>`,
+        `<div data-participant-id="p1"><span>${text}</span></div>`,
+        `<div role="list" aria-label="Participants"><div role="listitem">${text}</div></div>`,
+        `<div contenteditable="true">${text}</div>`,
+        `<div>Ada: ${text}</div>`,
+        `<h1 hidden>${text}</h1>`,
+        `<script>${text}</script>`
+      ])
+        expect(ending(page), page).toBeUndefined()
+  })
+
+  it('reads none where Meet says that it lost the call itself', () => {
+    expect(ending('<h1>The video call ended because of authentication issues</h1>')).toBeUndefined()
+    expect(ending('<h1>The video call ended because the connection was lost</h1>')).toBeUndefined()
   })
 })

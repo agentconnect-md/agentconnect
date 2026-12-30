@@ -14,7 +14,6 @@ import {
   CHAT_FIELD,
   CHAT_OFF,
   CHAT_SEND,
-  ENDED,
   GUEST,
   JOIN,
   LEAVE,
@@ -1456,6 +1455,9 @@ class JoinRunner implements MeetingJoin {
       await hangUp()
       return ended(detail)
     }
+    // The words with which Meet's page says that the call is over: they count once the controls or the sound are gone, as nothing shown in a running call may end it (§7.4).
+    const endingOf = (snapshot: PageSnapshot | null): string | undefined =>
+      snapshot?.ending && (!find(snapshot, LEAVE) || this.options.soundGone?.()) ? snapshot.ending : undefined
     let gone = 0
     let offMeetSince: number | undefined
     let lastWords: string | undefined
@@ -1471,7 +1473,7 @@ class JoinRunner implements MeetingJoin {
         const looking = soundGoneAt !== undefined && now - soundGoneAt < LAST_LOOK_MS
         if (looking) {
           const snapshot = await page.snapshot()
-          lastWords = snapshot ? ENDED.exec(snapshot.text)?.[0] : undefined
+          lastWords = endingOf(snapshot)
           await this.noteCallPage(page, snapshot)
         }
         if (!lastWords) await this.clock.sleep(looking ? LAST_LOOK_TICK_MS : SOUND_TICK_MS, this.stopping.signal)
@@ -1505,8 +1507,8 @@ class JoinRunner implements MeetingJoin {
         if (lastWords) return closing(ended(lastWords))
         await chat?.tick()
         const snapshot = await page.snapshot()
-        const over = snapshot && ENDED.exec(snapshot.text)
-        if (over) return closing(ended(over[0]))
+        const over = endingOf(snapshot)
+        if (over) return closing(ended(over))
         if (!snapshot || !find(snapshot, LEAVE)) return without(snapshot)
         gone = 0
         offMeetSince = undefined
