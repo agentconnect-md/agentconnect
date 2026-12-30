@@ -52,7 +52,8 @@ export function VoiceInputCard({
   const toggle = async (nextOn: boolean) => {
     if (locked) return
     setOptimistic(nextOn)
-    if (!nextOn && secondsPerHour) limitBeforeOff.current = secondsPerHour
+    // Remembered at every off, a limit cleared back to the default included, so on never restores one the owner discarded.
+    if (!nextOn) limitBeforeOff.current = secondsPerHour
     // On goes back to the limit it had; else to the deployment's budget where it has one, and the built-in one where the deployment leaves voice input off.
     const back = limitBeforeOff.current ?? (defaultSecondsPerHour > 0 ? null : VOICE_ORG_SECONDS_PER_HOUR)
     await save(nextOn ? back : 0)
