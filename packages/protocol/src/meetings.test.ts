@@ -1,25 +1,8 @@
-import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import {
-  AgentMeetingsSetting,
-  AgentMeetingsSpec,
-  COMPUTER_MEETING_TOOLS,
-  MeetingAudio,
-  MeetingStartArgs,
-  MeetingStatus,
-  computerMeetingTool,
-  meetUrl,
-  parseMeetCode
-} from './meetings.js'
-import { z } from 'zod'
-import {
-  ComputerChannelTokenClaims,
-  signComputerChannelToken,
-  verifyComputerChannelToken
-} from './computer-channel-token.js'
-import { ComputerChannelGrantRequest } from './frames/computer-channel.js'
+import { AgentMeetingsSpec, meetUrl, parseMeetCode } from './meetings.js'
 import { AgentSpec } from './frames/agent.js'
 import { ComputerCapabilitiesSchema } from './frames/computer.js'
+import { ComputerChannelGrantRequest } from './frames/computer-channel.js'
 
 const MEETING = '00000000-0000-4000-8000-0000000000aa'
 const COMPUTER = '00000000-0000-4000-8000-000000000001'
@@ -68,29 +51,7 @@ describe('parseMeetCode (meeting-notetaker.md §3)', () => {
   })
 })
 
-describe('the Meetings setting and spec', () => {
-  it('defaults notes on and refuses unknown fields, a bad location or a multi-line name', () => {
-    expect(AgentMeetingsSetting.parse({ enabled: true, location: { kind: 'daemon' } })).toEqual({
-      enabled: true,
-      location: { kind: 'daemon' },
-      notes: true
-    })
-    expect(
-      AgentMeetingsSetting.parse({
-        enabled: false,
-        location: { kind: 'computer', computerId: COMPUTER },
-        displayName: '  Notetaker  ',
-        notes: false
-      }).displayName
-    ).toBe('Notetaker')
-    expect(AgentMeetingsSetting.safeParse({ enabled: true, location: null, extra: 1 }).success).toBe(false)
-    expect(AgentMeetingsSetting.safeParse({ enabled: true, location: { kind: 'computer' } }).success).toBe(false)
-    expect(AgentMeetingsSetting.safeParse({ enabled: true, location: null, displayName: 'a\nb' }).success).toBe(false)
-    expect(AgentMeetingsSetting.safeParse({ enabled: true, location: null, displayName: 'x'.repeat(65) }).success).toBe(
-      false
-    )
-  })
-
+describe('the spec’s meetings', () => {
   it('rides the agent spec as value, null or absent', () => {
     const base = AgentSpec.parse({ name: 'a', runtime: 'claude' })
     expect(base.meetings).toBeUndefined()
@@ -101,113 +62,10 @@ describe('the Meetings setting and spec', () => {
   })
 })
 
-describe('computer-meeting-v1', () => {
-  it('names four tools with their argument and result schemas', () => {
-    expect(COMPUTER_MEETING_TOOLS.map((tool) => tool.name)).toEqual([
-      'meeting_start',
-      'meeting_state',
-      'meeting_leave',
-      'meeting_audio'
-    ])
-    expect(computerMeetingTool('meeting_record')).toBeUndefined()
-    expect(computerMeetingTool('meeting_state')?.args.safeParse({ meetingId: MEETING }).success).toBe(true)
-    expect(MeetingStartArgs.safeParse({ meetingId: MEETING, code: 'abc-defg-hij', displayName: 'Agent' }).success).toBe(
-      true
-    )
-    // The desktop gets a parsed code, never a URL to open.
-    expect(
-      MeetingStartArgs.safeParse({
-        meetingId: MEETING,
-        code: 'https://meet.google.com/abc-defg-hij',
-        displayName: 'Agent'
-      }).success
-    ).toBe(false)
-    expect(
-      MeetingStatus.parse({ meetingId: MEETING, state: 'failed', reason: 'admit_timeout', attempts: 1 })
-    ).toMatchObject({ state: 'failed', reason: 'admit_timeout' })
-    expect(MeetingStatus.safeParse({ meetingId: MEETING, state: 'failed', reason: 'nope', attempts: 1 }).success).toBe(
-      false
-    )
-  })
-
-  it('reads audio after a seq: at most three Ogg chunks, settled captions, and final', () => {
-    const audio = computerMeetingTool('meeting_audio')!
-    expect(audio.args.safeParse({ meetingId: MEETING, after: 0 }).success).toBe(true)
-    expect(audio.args.safeParse({ meetingId: MEETING, after: -1 }).success).toBe(false)
-    expect(audio.args.safeParse({ meetingId: MEETING, after: 1.5 }).success).toBe(false)
-    expect(audio.args.safeParse({ meetingId: MEETING, after: 0, cursor: 'x' }).success).toBe(false)
-    const chunk = (seq: number) => ({
-      seq,
-      startedAt: '2026-12-15T10:00:00.000Z',
-      durationMs: 10_000,
-      mime: 'audio/ogg',
-      data: Buffer.from('OggS').toString('base64')
-    })
-    const reply = {
-      meetingId: MEETING,
-      chunks: [chunk(1), chunk(2), chunk(4)],
-      captions: [{ at: '2026-12-15T10:00:01.000Z', speaker: 'Ada', text: 'Hello everyone' }],
-      captionsAfter: '2026-12-15T10:00:20.000Z',
-      final: false
-    }
-    expect(MeetingAudio.parse(reply)).toEqual(reply)
-    expect(MeetingAudio.safeParse({ ...reply, chunks: [...reply.chunks, chunk(5)] }).success).toBe(false)
-    expect(MeetingAudio.safeParse({ ...reply, chunks: [chunk(0)] }).success).toBe(false)
-    expect(MeetingAudio.safeParse({ ...reply, chunks: [{ ...chunk(1), mime: 'audio/wav' }] }).success).toBe(false)
-    expect(
-      MeetingAudio.safeParse({ ...reply, captions: [{ ...reply.captions[0], speaker: 'x'.repeat(129) }] }).success
-    ).toBe(false)
-    expect(
-      MeetingStatus.parse({ meetingId: MEETING, state: 'failed', reason: 'transcription_failed', attempts: 1 })
-    ).toMatchObject({
-      reason: 'transcription_failed'
-    })
-  })
-
-  it('is reported by a Computer heartbeat as an optional capability', () => {
-    expect(ComputerCapabilitiesSchema.parse({}).meeting).toBeUndefined()
-    expect(ComputerCapabilitiesSchema.parse({ meeting: true }).meeting).toBe(true)
-  })
-
-  it('takes an optional meetingId on the channel grant request', () => {
+describe('what the first notetaker still sends', () => {
+  it('is ignored: a Computer’s meeting capability and a grant’s meeting', () => {
+    expect(ComputerCapabilitiesSchema.parse({ meeting: true })).toEqual(ComputerCapabilitiesSchema.parse({}))
     const request = { computerId: COMPUTER, agentId: COMPUTER, sessionId: 's1' }
-    expect(ComputerChannelGrantRequest.parse(request)).toEqual(request)
-    expect(ComputerChannelGrantRequest.parse({ ...request, meetingId: MEETING }).meetingId).toBe(MEETING)
-    expect(ComputerChannelGrantRequest.safeParse({ ...request, meetingId: 'abc-defg-hij' }).success).toBe(false)
-  })
-})
-
-describe('the channel token meeting claim', () => {
-  const key = randomBytes(32)
-  const now = 1_760_000_000_000
-  const claims: ComputerChannelTokenClaims = {
-    aud: 'mcp',
-    cmp: COMPUTER,
-    kid: '1759999950000',
-    iat: now,
-    exp: now + 120_000,
-    ses: 'sess-1',
-    agt: '00000000-0000-4000-8000-0000000000bb',
-    mode: 'control'
-  }
-  const verify = (token: string) =>
-    verifyComputerChannelToken(token, { aud: 'mcp', computerId: COMPUTER, key: () => key, now: now + 1000 })
-
-  it('round-trips with and without a meeting', () => {
-    expect(verify(signComputerChannelToken(claims, key))).toEqual(claims)
-    expect(verify(signComputerChannelToken(claims, key))).not.toHaveProperty('mtg')
-    expect(verify(signComputerChannelToken({ ...claims, mtg: MEETING }, key))).toEqual({ ...claims, mtg: MEETING })
-  })
-
-  it('is refused on any other audience', () => {
-    const relay = { aud: 'relay' as const, cmp: COMPUTER, kid: claims.kid, iat: now, exp: now + 60_000 }
-    expect(() => signComputerChannelToken({ ...relay, mtg: MEETING }, key)).toThrow()
-  })
-
-  it('is dropped by a verifier that predates it, which then reads an ordinary token', () => {
-    const token = signComputerChannelToken({ ...claims, mtg: MEETING }, key)
-    const older = z.object(ComputerChannelTokenClaims.shape).omit({ mtg: true }).strip()
-    const payload: unknown = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString())
-    expect(older.parse(payload)).toEqual(claims)
+    expect(ComputerChannelGrantRequest.parse({ ...request, meetingId: MEETING })).toEqual(request)
   })
 })

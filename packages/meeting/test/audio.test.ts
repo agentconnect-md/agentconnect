@@ -1,20 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  CHUNK_MS,
-  ChunkStore,
-  MAX_HELD_CHUNKS,
-  MeetingAudioCapture,
-  PulseServer,
-  Recorder,
-  meetingAudioReply,
-  missingAudioCommands,
-  opusenc,
-  pulseDir,
-  type AudioTools
-} from '../src/audio.js'
+import { CHUNK_MS, ChunkStore, MAX_HELD_CHUNKS, PulseServer, Recorder, opusenc, type AudioTools } from '../src/audio.js'
 import { FakeProcess } from './fakes.js'
 
 const T0 = Date.UTC(2026, 11, 15, 10)
@@ -278,20 +266,6 @@ describe.skipIf(process.platform === 'win32')('PulseServer', () => {
     await vi.waitFor(() => expect(t.started).toHaveLength(2))
     t.started[1]!.proc.exit(1)
   })
-
-  it('keeps the socket in the data dir unless that path is too long for one', () => {
-    expect(pulseDir('/home/computer/.agentconnect/computer')).toBe('/home/computer/.agentconnect/computer/pulse')
-    expect(pulseDir(`/home/${'x'.repeat(120)}`)).toMatch(/^.+agentconnect-pulse-/)
-    expect(pulseDir(`/home/${'x'.repeat(120)}`, 'agentconnect-daemon-pulse')).toMatch(/^.+agentconnect-daemon-pulse-/)
-  })
-
-  it('names the audio commands missing from PATH', () => {
-    const bin = scratch()
-    mkdirSync(bin, { recursive: true })
-    writeFileSync(join(bin, 'pactl'), '#!/bin/sh\n')
-    chmodSync(join(bin, 'pactl'), 0o755)
-    expect(missingAudioCommands({ PATH: bin })).toEqual(['pulseaudio', 'parec', 'opusenc'])
-  })
 })
 
 describe('opusenc', () => {
@@ -315,107 +289,6 @@ describe('opusenc', () => {
         '-'
       ],
       input: pcm(10)
-    })
-  })
-})
-
-describe('MeetingAudioCapture', () => {
-  function meeting(options: { loadFails?: boolean } = {}) {
-    const t = tools((args) => {
-      if (args[2] === 'load-module') return options.loadFails ? new Error('Module initialization failed') : '31'
-      return ''
-    })
-    const server = new PulseServer({ dir: scratch(), tools: t.fake, log: () => undefined })
-    let now = T0
-    const audio = new MeetingAudioCapture('0000aaaa-0000-4000-8000-00000000aaaa', {
-      server,
-      encode: async (piece) => Buffer.from(`ogg:${piece.length}`),
-      log: () => undefined,
-      now: () => now
-    })
-    return { audio, t, at: (ms: number) => (now = T0 + ms) }
-  }
-
-  it("names the meeting's sink for the browser, records it once in the call, and removes it on close", async () => {
-    const { audio, t } = meeting()
-    expect(audio.env).toEqual({
-      PULSE_SERVER: expect.stringMatching(/^unix:.*native$/),
-      PULSE_SINK: 'meeting_0000aaaa0000'
-    })
-    await audio.ready
-    audio.startCapture()
-    audio.startCapture()
-    await flush()
-    const parecs = t.started.filter((start) => start.command === 'parec')
-    expect(parecs).toHaveLength(1)
-    parecs[0]!.proc.write(pcm(10_000))
-    await flush()
-    expect(audio.read(0).chunks.map((chunk) => chunk.seq)).toEqual([1])
-    await audio.close()
-    await audio.close()
-    expect(parecs[0]!.proc.killed).toBe(1)
-    expect(t.runs.filter((run) => run.args[2] === 'unload-module').map((run) => run.args[3])).toEqual(['31'])
-    // Closed is closed: no capture starts after.
-    audio.startCapture()
-    await flush()
-    expect(t.started.filter((start) => start.command === 'parec')).toHaveLength(1)
-  })
-
-  it('closes cleanly when the sink never loaded', async () => {
-    const { audio, t } = meeting({ loadFails: true })
-    await expect(audio.ready).rejects.toThrow('Module initialization failed')
-    audio.startCapture()
-    await audio.close()
-    expect(t.runs.some((run) => run.args[2] === 'unload-module')).toBe(false)
-  })
-
-  it('hands each caption over once, at most 200 a read, with the time before which all were returned', () => {
-    const { audio } = meeting()
-    const at = (s: number) => new Date(T0 + s * 1000).toISOString()
-    audio.addCaptions({
-      captions: Array.from({ length: 201 }, (_, i) => ({ at: at(i), speaker: 'Ada', text: `line ${i}` })),
-      settledBefore: at(300)
-    })
-    const first = audio.read(0)
-    expect(first.captions).toHaveLength(200)
-    expect(first.more).toBe(true)
-    expect(first.captionsAfter).toBe(at(200))
-    const second = audio.read(0)
-    expect(second.captions).toEqual([{ at: at(200), speaker: 'Ada', text: 'line 200' }])
-    expect(second).toMatchObject({ captionsAfter: at(300), more: false })
-    expect(audio.read(0).captions).toEqual([])
-  })
-})
-
-describe('meetingAudioReply', () => {
-  it('encodes chunks for the wire and is final only once the meeting is over and nothing is held', () => {
-    const read = {
-      chunks: [{ seq: 4, startedAt: T0, durationMs: CHUNK_MS, data: Buffer.from('ogg') }],
-      captions: [{ at: new Date(T0).toISOString(), speaker: 'Ada', text: 'hi' }],
-      captionsAfter: new Date(T0 + 1000).toISOString(),
-      more: true
-    }
-    expect(meetingAudioReply('m-1', read, true)).toEqual({
-      meetingId: 'm-1',
-      chunks: [
-        {
-          seq: 4,
-          startedAt: new Date(T0).toISOString(),
-          durationMs: CHUNK_MS,
-          mime: 'audio/ogg',
-          data: Buffer.from('ogg').toString('base64')
-        }
-      ],
-      captions: read.captions,
-      captionsAfter: read.captionsAfter,
-      final: false
-    })
-    expect(meetingAudioReply('m-1', { ...read, more: false }, true).final).toBe(true)
-    expect(meetingAudioReply('m-1', undefined, false)).toEqual({
-      meetingId: 'm-1',
-      chunks: [],
-      captions: [],
-      final: false
     })
   })
 })

@@ -103,8 +103,7 @@ import {
   type DerivedWorkspace
 } from './workspace-credential.js'
 import type { DaemonView } from '../../ports.js'
-import { AgentId, ComputerId, DaemonId, OrgId, SessionId } from '../../domain/ids.js'
-import { MEETINGS_NOT_ENABLED, MEETINGS_NOTICE_REQUIRED, MeetingsNoticeRequired } from '../../agents/meetings.js'
+import { AgentId, DaemonId, OrgId, SessionId } from '../../domain/ids.js'
 import { derivedComputerIds } from '../../domain/computer.js'
 import { advertises, requiredDaemonFeatures } from '../../domain/daemon-features.js'
 import { UNPLACED, placementStrategies, resolveExecution } from '../../domain/execution.js'
@@ -315,14 +314,10 @@ import { LogtoApiError } from '../../github/logto-identity.js'
 import { UserAuthzDeniedError } from '../../github/user-authz.js'
 import { syncAgentBotIcons } from '../agent-bot-icon-sync.js'
 
-/** What an agent DTO resolves against: the icon bases, and whether the deployment's meetings switch shows the setting. */
-type DtoBases = IconUrlBases & { meetings: boolean }
-
-function dtoBasesOf(deps: HttpDeps): DtoBases {
+function iconBasesOf(deps: HttpDeps): IconUrlBases {
   return {
     ...(deps.config.PUBLIC_CP_URL ? { cp: deps.config.PUBLIC_CP_URL } : {}),
-    ...(deps.config.S3_PUBLIC_BASE_URL ? { store: deps.config.S3_PUBLIC_BASE_URL } : {}),
-    meetings: deps.config.MEETINGS_ENABLED === true
+    ...(deps.config.S3_PUBLIC_BASE_URL ? { store: deps.config.S3_PUBLIC_BASE_URL } : {})
   }
 }
 
@@ -399,7 +394,7 @@ function toDto(
   ctx: ViewCtx,
   secretKeys: string[],
   marks: IntegrationMarks,
-  bases: DtoBases,
+  bases: IconUrlBases,
   placementView: PlacementView,
   // Organization entries assigned to THIS agent. Metadata only: variable values
   // plus secret KEY names, resolved without decrypting anything (design §6).
@@ -450,8 +445,6 @@ function toDto(
     memory: a.memory,
     assistantMode: a.assistantMode ?? null,
     computerUse: agentComputerUseOf(a.computerUse, computers),
-    // Nothing of Meetings shows while the deployment's switch is off (meeting-notetaker.md §8.1).
-    ...(bases.meetings ? { meetings: a.meetings ?? null } : {}),
     status: a.status,
     placementKind: a.placementKind,
     daemonId: a.daemonId,
@@ -2312,7 +2305,7 @@ export function agentRoutes(deps: HttpDeps) {
               ctxOf(req),
               await secretKeysOf(agent.orgId, agent.id),
               await integrationMarksOf(deps, agent.id),
-              dtoBasesOf(deps),
+              iconBasesOf(deps),
               await placementViewFor(deps, agent),
               // Create already enrolled the agent into the org's `all` entries in
               // its own transaction, so the response shows what will actually apply.
@@ -2399,7 +2392,7 @@ export function agentRoutes(deps: HttpDeps) {
             ctx,
             secretKeys.get(a.id) ?? [],
             { hookKinds: hookKinds.get(a.id) ?? [], apiProtocols: apiProtocols.get(a.id) ?? [] },
-            dtoBasesOf(deps),
+            iconBasesOf(deps),
             viewFor(a),
             organizationEnvironment.get(a.id) ?? NO_ORGANIZATION_ENVIRONMENT,
             derivedComputerIds(computerGrants, a.id)
@@ -2429,7 +2422,7 @@ export function agentRoutes(deps: HttpDeps) {
             ctxOf(req),
             await secretKeysOf(agent.orgId, agent.id),
             await integrationMarksOf(deps, agent.id),
-            dtoBasesOf(deps),
+            iconBasesOf(deps),
             await placementViewFor(deps, agent),
             await organizationEnvironmentOf(agent),
             await computersOf(agent)
@@ -2695,7 +2688,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update an agent',
           description:
-            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored. `meetings` sets where the agent joins Google Meet calls from and replaces the stored setting (null clears it); a `computer` location must name a Computer of the organization (400 otherwise). Where the deployment has a meeting service, `location` may stay null and the agent is offered `joinMeeting` only while its organization has Google Meeting on (`PUT /orgs/{orgId}/meeting-integration`). Turning Meetings on the first time needs `acknowledge: true`, which records who confirmed the one-time notice; without it the write is refused with 409 `MEETINGS_NOTICE_REQUIRED`, and the recorded acknowledgement is kept by later writes. While the deployment has meetings off, `meetings` and `acknowledge` are refused with 409 `MEETINGS_NOT_ENABLED` and the response carries no `meetings`. `expectedLastModifiedAt` makes the edit conditional: it answers 409 and changes nothing when the agent was edited after that `lastModifiedAt`.',
+            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored. `expectedLastModifiedAt` makes the edit conditional: it answers 409 and changes nothing when the agent was edited after that `lastModifiedAt`.',
           operationId: 'updateAgent',
           params: IdParam,
           body: UpdateAgentBody,
@@ -2728,23 +2721,6 @@ export function agentRoutes(deps: HttpDeps) {
             statusCode: 403,
             message: 'built-in agent identity (display name, icon) cannot be changed'
           })
-        }
-        if (req.body.meetings !== undefined || req.body.acknowledge !== undefined) {
-          if (deps.config.MEETINGS_ENABLED !== true) {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'meetings are not enabled on this deployment',
-              code: MEETINGS_NOT_ENABLED
-            })
-          }
-          const location = req.body.meetings?.location
-          if (location?.kind === 'computer') {
-            const computer = await deps.repos.computer.get(orgOf(req), ComputerId(location.computerId))
-            if (!computer || computer.status === 'revoked') {
-              return badRequest(reply, 'the Meetings location names no Computer of this organization')
-            }
-          }
         }
         const release = deps.agentMutations.tryBeginMutation(existing.id)
         if (!release) {
@@ -2946,7 +2922,6 @@ export function agentRoutes(deps: HttpDeps) {
             execution: _execution,
             knowledgeScope: _knowledgeScope,
             knowledgeEntryIds: _knowledgeEntryIds,
-            acknowledge: _acknowledge,
             expectedLastModifiedAt,
             ...bodyPatch
           } = req.body
@@ -3033,9 +3008,6 @@ export function agentRoutes(deps: HttpDeps) {
                     ...(knowledgeChoice ?? {}),
                     ...(executionChoice ?? {}),
                     ...(memoryChange.kind === 'write' ? { memory: memoryChange.memory } : {}),
-                    ...(req.body.acknowledge === true && req.principal
-                      ? { meetingsAcknowledgement: { userId: req.principal.userId, at: new Date().toISOString() } }
-                      : {}),
                     ...(req.principal ? { lastModifiedByUserId: req.principal.userId } : {})
                   },
                   secretsPatch,
@@ -3068,11 +3040,6 @@ export function agentRoutes(deps: HttpDeps) {
               return reply
                 .code(409)
                 .send({ error: 'Conflict', statusCode: 409, message: e.message, code: ASSISTANT_MODE_NOT_ADMITTED })
-            }
-            if (e instanceof MeetingsNoticeRequired) {
-              return reply
-                .code(409)
-                .send({ error: 'Conflict', statusCode: 409, message: e.message, code: MEETINGS_NOTICE_REQUIRED })
             }
             throw e
           }
@@ -3115,7 +3082,7 @@ export function agentRoutes(deps: HttpDeps) {
               ctxOf(req),
               await secretKeysOf(agent.orgId, agent.id),
               await integrationMarksOf(deps, agent.id),
-              dtoBasesOf(deps),
+              iconBasesOf(deps),
               placementView,
               // A PATCH may also have enrolled the agent into `all` entries added
               // since its last edit, so re-resolve rather than echoing the request.
@@ -3318,7 +3285,7 @@ export function agentRoutes(deps: HttpDeps) {
             ctxOf(req),
             await secretKeysOf(converted.orgId, converted.id),
             await integrationMarksOf(deps, converted.id),
-            dtoBasesOf(deps),
+            iconBasesOf(deps),
             await placementViewFor(deps, converted),
             await organizationEnvironmentOf(converted),
             await computersOf(converted)
@@ -3580,7 +3547,7 @@ export function agentRoutes(deps: HttpDeps) {
                 ctxOf(req),
                 await secretKeysOf(repaired.orgId, repaired.id),
                 await integrationMarksOf(deps, repaired.id),
-                dtoBasesOf(deps),
+                iconBasesOf(deps),
                 placementViewOf(deps, target),
                 await organizationEnvironmentOf(repaired),
                 await computersOf(repaired)
@@ -3618,7 +3585,7 @@ export function agentRoutes(deps: HttpDeps) {
             ctxOf(req),
             await secretKeysOf(moved.orgId, moved.id),
             await integrationMarksOf(deps, moved.id),
-            dtoBasesOf(deps),
+            iconBasesOf(deps),
             placementViewOf(deps, target),
             await organizationEnvironmentOf(moved),
             await computersOf(moved)
@@ -3818,7 +3785,7 @@ export function agentRoutes(deps: HttpDeps) {
             ctxOf(req),
             await secretKeysOf(agent.orgId, agent.id),
             await integrationMarksOf(deps, agent.id),
-            dtoBasesOf(deps),
+            iconBasesOf(deps),
             await placementViewFor(deps, agent),
             await organizationEnvironmentOf(agent),
             await computersOf(agent)
@@ -3900,7 +3867,7 @@ export function agentRoutes(deps: HttpDeps) {
             ctxOf(req),
             await secretKeysOf(agent.orgId, agent.id),
             await integrationMarksOf(deps, agent.id),
-            dtoBasesOf(deps),
+            iconBasesOf(deps),
             await placementViewFor(deps, agent),
             await organizationEnvironmentOf(agent),
             await computersOf(agent)

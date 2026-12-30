@@ -1,21 +1,13 @@
 'use client'
 
-// A meeting's transcript beside its notes (google-meeting-service.md §8.4): the meeting service's whole file, or a first-build meeting's pages read through its daemon.
+// A meeting's transcript beside its notes (google-meeting-service.md §8.4): the meeting service's whole file, or its live lines during the call.
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import useSWR from 'swr'
-import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { LoadingState } from '@/components/marks'
+import { ApiError, fetchMeetingTranscript, type NotesTranscriptSegmentDto } from '@/lib/api'
 import {
-  ApiError,
-  fetchMeetingTranscript,
-  listNotesSourceTranscript,
-  type NotesTranscriptPageDto,
-  type NotesTranscriptSegmentDto
-} from '@/lib/api'
-import {
-  NOTES_SOURCE_PAGE_SIZE,
   recordingPlace,
   recordingSpan,
   saidWhileOff,
@@ -28,9 +20,7 @@ import { playTime } from '@/lib/shared-screens'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useLiveTranscript } from './live-transcript'
 import type { NotesRecordingRead } from './NotesRecording'
-import { DaySeparator, useEarlierPages } from './NotesSource'
-
-type Page = NotesTranscriptPageDto & { cursor: string }
+import { DaySeparator } from './NotesSource'
 
 /** Within this of the end, the reader follows the newest line. */
 const AT_END_PX = 48
@@ -38,7 +28,7 @@ const AT_END_PX = 48
 const refusedAs = (error: unknown, status: number) => error instanceof ApiError && error.status === status
 
 /** The transcript read for one meeting's notes; `hidden` once the CP says the viewer may not read it (404). */
-export function useNotesTranscript(artifactId: string, meetingId: string | undefined) {
+export function useNotesTranscript(meetingId: string | undefined) {
   const { activeOrg } = useOrgs()
   const file = useSWR(
     meetingId ? consoleKeys.meetingTranscript(activeOrg?.id, meetingId) : null,
@@ -46,25 +36,7 @@ export function useNotesTranscript(artifactId: string, meetingId: string | undef
     { revalidateOnFocus: false, shouldRetryOnError: false }
   )
   const live = useLiveTranscript(file.data, file.mutate)
-  // The meeting service holds none this member may read; the daemon still answers for a first-build meeting.
-  const enabled = meetingId !== undefined && refusedAs(file.error, 404)
-  const read = useSWRInfinite<Page>(
-    (_index, previous: Page | null) =>
-      !enabled || (previous && (!previous.nextCursor || previous.nextCursor === previous.cursor))
-        ? null
-        : consoleKeys.notesTranscript(activeOrg?.id, artifactId, previous?.nextCursor ?? ''),
-    async ([, orgId, , id, cursor]: readonly [string, string, string, string, string]) => ({
-      ...(await listNotesSourceTranscript(id, { orgId, limit: NOTES_SOURCE_PAGE_SIZE, ...(cursor ? { cursor } : {}) })),
-      cursor
-    }),
-    {
-      revalidateFirstPage: false,
-      revalidateOnFocus: false,
-      shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 503))
-    }
-  )
-  const hidden = !meetingId || (enabled && refusedAs(read.error, 404) && !read.data?.length)
-  return { file, live, read, paged: enabled, hidden }
+  return { file, live, hidden: !meetingId || refusedAs(file.error, 404) }
 }
 
 export type NotesTranscriptRead = ReturnType<typeof useNotesTranscript>
@@ -88,26 +60,20 @@ export const NotesTranscript = memo(function NotesTranscript({
   follow?: FollowedTranscript
 }) {
   const t = useTranslations('Notes.transcript')
-  const { file, live, read, paged, hidden } = transcript
-  const { error, isLoading } = paged ? read : file
-  const retry = () => void (paged ? read.mutate() : file.mutate())
-  const pages = useMemo(
+  const { file, live, hidden } = transcript
+  const { error, isLoading } = file
+  const retry = () => void file.mutate()
+  const page = useMemo(
     () =>
-      paged
-        ? (read.data ?? [])
-        : file.data
-          ? [transcriptFilePage(live ? { startedAt: file.data.startedAt, segments: live.segments } : file.data)]
-          : [],
-    [paged, read.data, file.data, live]
+      file.data && transcriptFilePage(live ? { startedAt: file.data.startedAt, segments: live.segments } : file.data),
+    [file.data, live]
   )
-  const days = useMemo(() => transcriptTimeline(pages), [pages])
-  // The recording's parts count on the clock that starts with the file's `startedAt`; a paged transcript has no recording here.
-  const files = paged || live ? undefined : (follow?.files ?? recording?.read.data?.files)
+  const days = useMemo(() => (page ? transcriptTimeline(page) : []), [page])
+  // The recording's parts count on the clock that starts with the file's `startedAt`.
+  const files = live ? undefined : (follow?.files ?? recording?.read.data?.files)
   const clock = file.data ? Date.parse(file.data.startedAt) : 0
   const clip = recording?.clip?.playing ? recording.clip.seq : undefined
   const waits = recording?.clip?.part === recording?.loading
-  const earlier = useEarlierPages(read)
-  const { scroller, loadEarlier } = earlier
   // During the call the newest line stays in view, unless the reader went up to an earlier one.
   const growing = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -117,12 +83,10 @@ export const NotesTranscript = memo(function NotesTranscript({
     if (isLive && el && atEnd.current) el.scrollTop = el.scrollHeight
   }, [isLive, days])
   const followed = useFollowed(growing, follow)
-  const more = paged && earlier.more
-  const loadingEarlier = paged && earlier.loadingEarlier
 
   let body
   if (hidden) body = <Empty text={t('empty')} />
-  else if (isLoading && pages.length === 0) body = <LoadingState size={22} padding={28} />
+  else if (isLoading && !page) body = <LoadingState size={22} padding={28} />
   else if (refusedAs(error, 410))
     body = (
       <div
@@ -133,7 +97,7 @@ export const NotesTranscript = memo(function NotesTranscript({
         <div className="text-[13px] text-(--text-tertiary)">{t('expiredBody')}</div>
       </div>
     )
-  else if (pages.length === 0 && error !== undefined)
+  else if (!page && error !== undefined)
     body = (
       <div
         data-notes-transcript-state="unavailable"
@@ -147,19 +111,10 @@ export const NotesTranscript = memo(function NotesTranscript({
         </Button>
       </div>
     )
-  // A page of silence alone still offers the earlier pages.
-  else if (days.length === 0 && !more && !loadingEarlier && !live?.stalled)
-    body = <Empty text={live ? t('emptyLive') : t('empty')} />
+  else if (days.length === 0 && !live?.stalled) body = <Empty text={live ? t('emptyLive') : t('empty')} />
   else
     body = (
       <div className="flex flex-col gap-3 px-4 py-3">
-        {more || loadingEarlier ? (
-          <div className="flex justify-center">
-            <Button variant="secondary" size="sm" disabled={loadingEarlier} onClick={loadEarlier}>
-              {loadingEarlier ? t('loadingEarlier') : t('loadEarlier')}
-            </Button>
-          </div>
-        ) : null}
         {error !== undefined && (
           <div
             role="alert"
@@ -208,9 +163,9 @@ export const NotesTranscript = memo(function NotesTranscript({
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t('title')} data-notes-transcript="">
-      {/* A whole file opens at the meeting's start; pages and a call in progress open at the newest. */}
+      {/* A finished meeting opens at its start; a call in progress opens at the newest line. */}
       <div
-        ref={paged ? scroller : growing}
+        ref={growing}
         className="min-h-0 flex-1 overflow-y-auto"
         onScroll={({ currentTarget: el }) => {
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX

@@ -1,4 +1,4 @@
-// A Google Calendar invite mailed to the agent (meeting-notetaker.md §7): admitted, scheduled without a turn, and joined a minute before its start.
+// A Google Calendar invite mailed to the agent (google-meeting-service.md §13): admitted, scheduled without a turn, and joined a minute before its start.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { FakeClock } from '@agentconnect.md/connection'
 import {
   EMAIL_MEMBERS_V1_FEATURE,
-  MEETINGS_FEATURE,
+  MEETING_SERVICE_FEATURE,
   READ_ACCESS_V1_FEATURE,
   type AgentMeetingsSpec,
   type WireEmailAdapterExt
@@ -18,10 +18,9 @@ const INTEGRATION = 'int-email'
 const BOT = '8f0a1c62-9a0f-4c6e-8b2b-7d3f5a1c0003'
 const ADDRESS = 'helper@mail.example.test'
 const ALICE = 'alice@corp.example.test'
-const COMPUTER = '11111111-1111-4111-8111-111111111111'
 const UID = '0a1b2c3d4e5f6a7b8c9d0e1f2a@google.com'
 const SPEC: AgentMeetingsSpec = {
-  location: { kind: 'computer', computerId: COMPUTER },
+  location: { kind: 'daemon' },
   displayName: 'Notetaker',
   notes: true
 }
@@ -149,7 +148,7 @@ async function boot(opts: { pool?: { holds: () => boolean } } = {}) {
     get: (_t, prop) => {
       if (prop === 'supportsServerFeature')
         return (feature: string) =>
-          [EMAIL_MEMBERS_V1_FEATURE, MEETINGS_FEATURE, READ_ACCESS_V1_FEATURE].includes(feature)
+          [EMAIL_MEMBERS_V1_FEATURE, MEETING_SERVICE_FEATURE, READ_ACCESS_V1_FEATURE].includes(feature)
       if (prop === 'readAccess') return async () => ({ asker: 'linked', visibleSessionIds: [] })
       if (prop === 'emailMembers')
         return async ({ addresses }: { addresses: string[] }) => ({
@@ -164,11 +163,11 @@ async function boot(opts: { pool?: { holds: () => boolean } } = {}) {
     d.dutyCoordinator.dutyEnforced = () => true
     d.duties.holdsAgent = () => opts.pool!.holds()
   }
-  // Where the join reaches the Computer: recorded with the time it was asked, then refused so the run ends here.
-  const wakes: { at: number; computerId: string; agentId: string }[] = []
-  d.computerTools.wake = vi.fn(async (target: { agentId: string }, computerId: string) => {
-    wakes.push({ at: clock.now(), computerId, agentId: target.agentId })
-    throw new Error('example Computer stays asleep')
+  // Where the join reaches the meeting service: recorded with the time it was asked.
+  const joins: { at: number; agentId: string; url: string }[] = []
+  d.meetingServiceTools.join = vi.fn(async (req: { agentId: string; url: string }) => {
+    joins.push({ at: clock.now(), agentId: req.agentId, url: req.url })
+    return { ok: true, result: { meetingId: '00000000-0000-4000-8000-0000000000aa', state: 'joining', created: true } }
   })
   const dispatches: unknown[] = []
   const realDispatch = d.dispatch.bind(d)
@@ -185,7 +184,7 @@ async function boot(opts: { pool?: { holds: () => boolean } } = {}) {
       await vi.waitFor(() => expect(scheduler.sweeping).toBeUndefined())
     }
   }
-  return { daemon, d, clock, wakes, dispatches, prompts, runTo, store: d.store }
+  return { daemon, d, clock, joins, dispatches, prompts, runTo, store: d.store }
 }
 
 function delivery(text = GOOGLE_INVITE) {
@@ -241,8 +240,8 @@ function automaticMail(text: string) {
 }
 
 describe('a Google Calendar invite mailed to the agent', () => {
-  it('is acked as admitted, scheduled without a turn, and joined from the Computer a minute before its start', async () => {
-    const { daemon, clock, wakes, dispatches, store, runTo } = await boot()
+  it('is acked as admitted, scheduled without a turn, and joined through the meeting service a minute before its start', async () => {
+    const { daemon, clock, joins, dispatches, store, runTo } = await boot()
     const ack = await im(daemon, delivery())
     expect(ack).toEqual({ msgId: delivery().msgId, accepted: true, routeAdmission: 'admitted' })
     expect(dispatches).toEqual([])
@@ -264,16 +263,16 @@ describe('a Google Calendar invite mailed to the agent', () => {
     expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
     expect(dispatches).toEqual([])
     await runTo(START - 61_000)
-    expect(wakes).toEqual([])
+    expect(joins).toEqual([])
     await runTo(START - 60_000)
-    await vi.waitFor(() => expect(wakes).toHaveLength(1))
-    expect(wakes[0]).toEqual({ at: START - 60_000, computerId: COMPUTER, agentId: AGENT })
+    await vi.waitFor(() => expect(joins).toHaveLength(1))
+    expect(joins[0]).toEqual({ at: START - 60_000, agentId: AGENT, url: 'https://meet.google.com/abc-defg-hij' })
     expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('joined')
     expect(clock.now()).toBe(START - 60_000)
   })
 
   it('is not joined once its cancellation came as automatic mail, which starts no turn', async () => {
-    const { daemon, d, clock, wakes, dispatches, store } = await boot()
+    const { daemon, d, clock, joins, dispatches, store } = await boot()
     const cancellation = (method = 'METHOD:CANCEL') =>
       automaticMail(GOOGLE_INVITE.replace('METHOD:REQUEST', method).replace('SEQUENCE:0', 'SEQUENCE:1'))
     const recorded = vi.spyOn(d, 'recordChannelInbound')
@@ -288,34 +287,34 @@ describe('a Google Calendar invite mailed to the agent', () => {
     expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('cancelled')
     clock.advance(START - clock.now())
     await d.meetingInvites.sweep()
-    expect([wakes, dispatches]).toEqual([[], []])
+    expect([joins, dispatches]).toEqual([[], []])
     expect(await store.emailMessages.get(ADDRESS, 'calendar-cancel@google.example.test')).toBeUndefined()
   })
 
   it('is joined on time by the pool member holding the agent, and by one taking it over within a minute', async () => {
     let holds = false
-    const { daemon, wakes, store, runTo } = await boot({ pool: { holds: () => holds } })
+    const { daemon, joins, store, runTo } = await boot({ pool: { holds: () => holds } })
     // The relay forwards to the duty holder; while this member does not hold it, the sweep leaves the row alone.
     expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
     await runTo(START - 60_000)
-    expect(wakes).toEqual([])
+    expect(joins).toEqual([])
     expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('scheduled')
     holds = true
     await runTo(START)
-    await vi.waitFor(() => expect(wakes).toHaveLength(1))
-    expect(wakes[0]!.at).toBe(START)
+    await vi.waitFor(() => expect(joins).toHaveLength(1))
+    expect(joins[0]!.at).toBe(START)
     expect((await store.meetingInvites.get(AGENT, UID)).state).toBe('joined')
   })
 
   it('that repeats is kept as a series and joined at its first occurrence, with the next one still to come', async () => {
-    const { daemon, wakes, dispatches, store, runTo } = await boot()
+    const { daemon, joins, dispatches, store, runTo } = await boot()
     const weekly = GOOGLE_INVITE.replace('DTSTAMP:', 'RRULE:FREQ=WEEKLY;BYDAY=TH\nDTSTAMP:')
     expect((await im(daemon, delivery(weekly))).routeAdmission).toBe('admitted')
     expect(dispatches).toEqual([])
     expect(await store.meetingInvites.ofAgent(AGENT)).toEqual([])
     await runTo(START - 60_000)
-    await vi.waitFor(() => expect(wakes).toHaveLength(1))
-    expect(wakes[0]!.at).toBe(START - 60_000)
+    await vi.waitFor(() => expect(joins).toHaveLength(1))
+    expect(joins[0]!.at).toBe(START - 60_000)
     expect(await store.meetingInvites.ofAgent(AGENT)).toMatchObject([{ startAt: START, state: 'joined' }])
     expect(await store.meetingSeries.nextStart()).toBe(START + 7 * 24 * 60 * 60_000)
   })
@@ -330,7 +329,7 @@ describe('a Google Calendar invite mailed to the agent', () => {
   })
 
   it('that repeats skips an occurrence whose cancellation came as automatic mail, which schedules no series itself', async () => {
-    const { daemon, d, clock, wakes, dispatches, store } = await boot()
+    const { daemon, d, clock, joins, dispatches, store } = await boot()
     const weekly = GOOGLE_INVITE.replace('DTSTAMP:', 'RRULE:FREQ=WEEKLY;BYDAY=TH\nDTSTAMP:')
     // A folded line hides the calendar's REQUEST from the first check.
     await im(daemon, automaticMail(weekly.replace('METHOD:REQUEST', 'METHOD\n :REQUEST')))
@@ -343,15 +342,15 @@ describe('a Google Calendar invite mailed to the agent', () => {
     expect((await im(daemon, automaticMail(skipped))).routeAdmission).toBe('admitted')
     clock.advance(START - clock.now())
     await d.meetingInvites.sweep()
-    expect([wakes, dispatches]).toEqual([[], []])
+    expect([joins, dispatches]).toEqual([[], []])
     expect(await store.meetingSeries.nextStart()).toBe(START + 7 * 24 * 60 * 60_000)
   })
 
   it('is joined by a pool member that holds the agent a minute before its start', async () => {
-    const { daemon, wakes, runTo } = await boot({ pool: { holds: () => true } })
+    const { daemon, joins, runTo } = await boot({ pool: { holds: () => true } })
     expect((await im(daemon, delivery())).routeAdmission).toBe('admitted')
     await runTo(START - 60_000)
-    await vi.waitFor(() => expect(wakes).toHaveLength(1))
-    expect(wakes[0]!.at).toBe(START - 60_000)
+    await vi.waitFor(() => expect(joins).toHaveLength(1))
+    expect(joins[0]!.at).toBe(START - 60_000)
   })
 })

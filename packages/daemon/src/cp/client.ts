@@ -207,7 +207,6 @@ import {
   ARTIFACT_SHARING_FEATURE,
   ARTIFACT_FOLDERS_FEATURE,
   ARTIFACT_ORGANIZATION_READ_FEATURE,
-  ARTIFACT_RECORDINGS_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
   type ArtifactFolderCreateOk,
@@ -551,7 +550,6 @@ export class CpClient {
       meetingApprovalDecision: deps.meetingApprovalDecision && ((req) => deps.meetingApprovalDecision!(req)),
       sharedImageResolve: deps.sharedImageResolve && ((req, orgId) => deps.sharedImageResolve!(req, orgId)),
       connectionForIntegration: deps.connectionForIntegration,
-      meetingTranscriptSource: deps.meetingTranscriptSource,
       workspaceRead: deps.workspaceRead,
       workspaceGit: deps.workspaceGit,
       // Every transfer URL is signed by the control plane, over this socket.
@@ -1380,11 +1378,6 @@ export class CpClient {
   /** Whether the connected CP takes a publish's `folderId` and answers the folder frames; the folder tools are offered only then. */
   supportsArtifactFolders(): boolean {
     return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FOLDERS_FEATURE)
-  }
-
-  /** Whether the connected CP takes `recording` files beside an artifact's document; publishArtifact offers `recordings` only then. */
-  supportsArtifactRecordings(): boolean {
-    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_RECORDINGS_FEATURE)
   }
 
   /** Whether the connected CP reads artifacts as the organization; an older one drops `as` and would read as a person. */

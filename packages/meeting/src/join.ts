@@ -1,7 +1,6 @@
 // The join: a DOM-polling state machine over one browser per attempt, as a guest retried on a refusal (§2.3, §2.4) or signed in once.
 import { CaptionWatch, type CaptionBatch } from './captions.js'
 import { ChatWatch, type SeenCommand } from './chat-watch.js'
-import { PageAudioWatch, type PageAudioChunk } from './page-audio.js'
 import { PAGE_MARKS_SCRIPT, readPageMarks, type PageMarks } from './page-marks.js'
 import { findChrome, launchChrome, type DevtoolsChannel } from './chrome.js'
 import { HumanInput, systemClock, uniform, type Clock, type Rng } from './input.js'
@@ -147,10 +146,6 @@ export interface JoinMeetingOptions {
   onChatCommand?: (seen: SeenCommand) => void
   // Given, scripts registered for every document before Meet opens, and the queue each keeps drained while the page lives.
   pageScripts?: readonly PageScript[]
-  // Given, the join records the call's audio inside the page and hands over standalone webm (Opus) chunks.
-  onAudio?: (chunk: PageAudioChunk) => void
-  // Given, the page also records the whole call as one webm (Opus) and hands over its bytes in order, for appending.
-  onRecording?: (data: Buffer) => void
   // Awaited before the first browser starts, e.g. while the caller creates the sink of `env`; a rejection fails the join.
   beforeLaunch?: () => Promise<void>
   // Told the process group of each display and browser started, so a caller can stop them if it dies before they do.
@@ -499,7 +494,6 @@ export function meetingDisplay(options: {
 /** The browser launcher of a real join: Chrome on a fresh profile, on a private Xvfb when installed, else on the desktop. */
 export function chromeLauncher(
   options: Pick<JoinMeetingOptions, 'chrome' | 'display' | 'env' | 'chromeArgs' | 'onChild' | 'devtools' | 'size'> & {
-    pageAudio?: boolean
     trustedSpki?: readonly string[]
   }
 ): BrowserLauncher {
@@ -532,12 +526,10 @@ export function chromeLauncher(
         display = xvfb.display
       }
       const desktop = where === 'desktop'
-      const pageAudio = options.pageAudio
       const chrome = await launchChrome({
         path,
         display,
         desktop,
-        pageAudio,
         env: options.env,
         extraArgs: options.chromeArgs,
         size: options.size,
@@ -851,9 +843,7 @@ class JoinRunner implements MeetingJoin {
       const checked = checkSignIn(signIn)
       if ('problem' in checked) return this.finish(failed('internal', checked.problem))
     }
-    const launcher =
-      this.options.launcher ??
-      chromeLauncher({ ...this.options, pageAudio: !!this.options.onAudio, trustedSpki: signIn?.idpSpki })
+    const launcher = this.options.launcher ?? chromeLauncher({ ...this.options, trustedSpki: signIn?.idpSpki })
     // A refusal is retried only as a guest, whose retries belong to the anonymous path.
     const attempts = signIn ? 1 : Math.max(1, Math.floor(this.options.attempts ?? JOIN_DEFAULTS.attempts))
     let outcome: Outcome = failed('refused')
@@ -1373,18 +1363,6 @@ class JoinRunner implements MeetingJoin {
   // In the call: watch for its end, dismiss prompts, drift now and then, read captions, and leave on request, alone or in silence (§4.3).
   private async inCall(page: MeetPage, hand: HumanInput): Promise<Outcome> {
     const joinedAt = this.clock.now()
-    const { onAudio, onRecording } = this.options
-    const audio =
-      onAudio || onRecording
-        ? new PageAudioWatch(page, {
-            deliver: onAudio ?? (() => undefined),
-            ...(onRecording ? { record: onRecording } : {}),
-            log: (event, fields) => this.log(event, fields),
-            now: () => this.clock.now()
-          })
-        : undefined
-    // Recording starts before the chat notice and captions take the page.
-    await audio?.tick()
     // Signed in with no page script to list who is in the call, the head count is read from the participant panel (§7.4).
     const panel = !!this.options.signIn && !this.options.pageScripts?.length
     if (panel) this.keepPeople = true
@@ -1412,10 +1390,9 @@ class JoinRunner implements MeetingJoin {
         await hand.type('c')
       }
     }
-    // The blocks still on screen and the last audio are handed over before the page goes.
+    // The blocks still on screen are handed over before the page goes.
     const finishing = async (): Promise<void> => {
       await captions?.finish().catch(() => undefined)
-      await audio?.finish().catch(() => undefined)
     }
     const closing = async (outcome: Outcome): Promise<Outcome> => {
       await finishing()
@@ -1461,7 +1438,6 @@ class JoinRunner implements MeetingJoin {
           nextIdle = this.clock.now() + uniform(this.rng, 8000, 20_000)
         }
         await captions?.tick(snapshot, hands)
-        await audio?.tick()
         // Decided after this tick's caption read, so words spoken just now keep the agent in.
         const now = this.clock.now()
         if (!this.options.signIn && aloneSince !== undefined && now - aloneSince >= ALONE_LEAVE_MS)

@@ -78,8 +78,6 @@ import {
   NotesSourceMessagesPage,
   NotesSourceMediaReq,
   NotesSourceMediaSlice,
-  NotesSourceMeetingReq,
-  NotesSourceMeetingPage,
   SharedImageResolveOk,
   SharedImageResolveReq,
   SessionHistoryPage,
@@ -701,22 +699,6 @@ export class ControlSender {
       'notes/source/messages',
       req,
       { epoch: c.sessionEpoch },
-      undefined,
-      orgId
-    )
-  }
-
-  /** Read one page of a meeting's transcript through the daemon holding the meeting (meeting-notetaker.md §6); stored nowhere. */
-  async notesSourceMeeting(
-    daemonId: string,
-    orgId: string,
-    req: NotesSourceMeetingReq
-  ): Promise<NotesSourceMeetingPage> {
-    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
-    return c.conn.request<NotesSourceMeetingPage>(
-      'notes/source/meeting',
-      req,
-      { epoch: c.sessionEpoch, agentId: req.agentId },
       undefined,
       orgId
     )

@@ -56,7 +56,7 @@ function useNotesOrigin(artifact: ArtifactDto) {
   const meeting = from?.kind === 'meeting'
   const source = useNotesSource(artifact.id, readable && !!from && !meeting)
   const meetingId = meeting && readable && featureFlagEnabled('meetings') ? from.meetingId : undefined
-  const transcript = useNotesTranscript(artifact.id, meetingId)
+  const transcript = useNotesTranscript(meetingId)
   const recording = useNotesRecording(meetingId, transcript)
   // Until the final transcript is there; the call itself may be over a little earlier.
   const live = transcript.live !== undefined

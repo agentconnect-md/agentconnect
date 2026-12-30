@@ -1439,21 +1439,11 @@ the last of them.
   its limit. A deployment's per-file transfer cap can be lower and is refused as `too-large`.
   An upload (§5.3) is one file held to the same limits, and is one PUT, so a deployment that
   caps a single part lower caps the upload there too.
-- A manifest file may carry the role `recording`: a meeting's call audio in its notes
-  ([meeting-notetaker.md](meeting-notetaker.md) §6), or audio an agent publishes from the
-  meeting service ([google-meeting-service.md](google-meeting-service.md) §7.3). The 200 MB sum
-  leaves it out; it still counts as one of the 200 files and toward the organization's total
-  below, and the transfer cap still bounds it. In a meeting's notes the CP accepts it once,
-  beside the Markdown entry ([notes.md](notes.md) §5). Elsewhere a revision may hold several,
-  each an audio file, when the deployment has the meeting service, the publishing agent has the
-  Google Meeting integration, and the entry is a Markdown or HTML document without a role; the document links
-  to them and never embeds them. The CP then advertises `artifact-recordings-v1`. Any other
-  `recording` is refused as `notes-format`. Toward such a CP the daemon offers `publishArtifact`
-  a `recordings` argument naming audio files of the published directory; it gives them the role,
-  leaves them out of its own 200 MB check, and holds each to the transfer cap. `fetchArtifact`
-  downloads them there too, and an update keeps the recordings of its base revision that are
-  still in the directory, so a fetched copy published again does not lose them; an update that
-  leaves them out says so. Elsewhere, and in a notes run, a fetch leaves recordings out.
+- No new revision takes a meeting recording: a manifest file with the role `recording` is refused as
+  `notes-format`. A meeting's recording stays with the meeting service
+  ([google-meeting-service.md](google-meeting-service.md) §7.3). A revision an earlier release made
+  may still hold one. It opens and downloads in the console as before and counts toward the
+  organization's total; `fetchArtifact` leaves it out and says so.
 - An organization may have a total artifact size: the bytes of every ready and pending
   revision it holds. A publish that would pass it is refused at step 3 with `org-limit`,
   the limit and the bytes in use; nothing old is evicted. The check runs under a lock per

@@ -188,8 +188,6 @@ import {
   type AgentCronReq,
   type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
-  MEETINGS_FEATURE,
-  MEETING_JOIN_FEATURE,
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_SESSION_FEATURE,
   MEETING_UPCOMING_FEATURE,
@@ -198,10 +196,6 @@ import {
   MEETING_NOTES_PANEL_FEATURE,
   MEETING_SCREENS_FEATURE,
   MEETING_SERVICE_NOTES_FEATURE,
-  MEETING_TRANSCRIPT_READS_FEATURE,
-  NOTES_MEETING_FEATURE,
-  NOTES_MEETING_ATTENDEES_FEATURE,
-  NOTES_MEETING_RECORDING_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
   CAPABILITY_REQUESTS_V4_FEATURE,
@@ -1545,18 +1539,11 @@ import {
 } from './platforms/capability-card.js'
 import type { CapabilityCardRow } from './store/capability-cards.js'
 import { capabilityRequestToolsFor } from './mcp/ops/capability-requests.js'
-import { meetingToolsFor } from './mcp/ops/meetings.js'
-import { LocalMeetings } from './meetings/local.js'
-import { MEETING_NOTES_MAX_AGE_MS, Meetings } from './meetings/service.js'
-import { MEETING_RECORDING_MEDIA_TYPE, MEETING_RECORDING_PATH, MeetingRecordings } from './meetings/recording.js'
 import { MeetingInviteScheduler } from './meetings/invites.js'
-import { MeetingNotes } from './meetings/notes.js'
-import { MEETING_NO_RECORDING_LINE, MEETING_NO_TRANSCRIPT_LINE, meetingNotesTitle } from './notes/meeting.js'
-import { meetingTranscriptionModel, transcribeChunk, transcribeClip } from './speech/transcription.js'
+import { meetingTranscriptionModel, transcribeClip } from './speech/transcription.js'
 import { WebchatVoice, webchatVoiceConfig } from './speech/webchat-voice.js'
 import { defaultWebchatVoiceMetrics } from './speech/webchat-voice-metrics.js'
 import { WebchatVoiceUsage } from './speech/webchat-voice-usage.js'
-import { MeetingSessionTools } from './meetings/tools.js'
 import { MeetingServiceClient, type MeetingCallTarget } from './meetings/service-client.js'
 import { judgesUnnamed } from './meetings/call-models.js'
 import type { HeldTool } from './store/meeting-approvals.js'
@@ -1610,8 +1597,6 @@ import {
   notesLine,
   type MeetingEventDelivery
 } from './meetings/service-events.js'
-import { connectComputerMcp } from './computer/data-plane.js'
-import type { MeetingRecord } from './store/meetings.js'
 import type { MeetingInviteRow } from './store/meeting-invites.js'
 import { agentCronToolsFor } from './mcp/ops/agent-crons.js'
 import type { ApprovalCardFacet } from './platforms/approval-card.js'
@@ -2949,75 +2934,7 @@ export class Daemon {
     },
     log: { debug: (message) => this.log.debug(message), warn: (message) => this.log.warn(message) }
   })
-  /** Whole-call recordings of meetings joined here, kept in the data dir until their notes carry them (meeting-notetaker.md §6). */
-  private readonly meetingRecordings = new MeetingRecordings({
-    dir: () => join(this.root, 'meetings', 'recordings'),
-    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
-  })
-  private meetingRecordingsSweptAt = 0
   private meetingServiceSweptAt = 0
-  /** Meetings joined from this daemon itself (meeting-notetaker.md §4.2): Chrome and any Xvfb as children that end with it. */
-  private readonly localMeetings = new LocalMeetings({
-    dataDir: () => this.root,
-    pool: () => this.k8s,
-    recordings: this.meetingRecordings,
-    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
-  })
-  /** Meetings (meeting-notetaker.md §5): the record, the join each one runs on a Computer or here, and their lifetime. */
-  private readonly meetings = new Meetings({
-    records: () => this.store.meetings,
-    ownerId: () => (this.store.isShared ? this.cfg.daemonId : undefined),
-    served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
-    recordingServed: () => this.meetingRecordingServed(),
-    spec: (agentId) => this.agents.get(agentId)?.meetings,
-    agentName: (agentId) => {
-      const agent = this.agents.get(agentId)
-      return agent?.displayName?.trim() || agent?.name || 'the agent'
-    },
-    // D3: no deployment gateway serves transcription, so it is the organization's `openai` connection (decisions.md).
-    hasCredential: async (agentId) => {
-      if (!this.cpClient) return false
-      const { credentials } = await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' })
-      return credentials !== null
-    },
-    computer: {
-      wake: (target, computerId) => this.computerTools.wake(target, computerId),
-      connect: async (target) => {
-        const conn = await connectComputerMcp({
-          grants: { computerChannelGrant: (payload, orgId) => this.computerCp().computerChannelGrant(payload, orgId) },
-          target
-        })
-        return {
-          call: (name, args, timeoutMs) =>
-            conn.client.callTool({ name, arguments: args }, { timeout: timeoutMs, maxTotalTimeout: timeoutMs }),
-          close: () => conn.close()
-        }
-      }
-    },
-    local: this.localMeetings,
-    notify: (record, text) => this.dispatchMeetingNotice(record, text, record.reason ?? 'failed'),
-    // §4.3: the agent's daemon transcribes with the organization's `openai` connection; the key never goes to the Computer.
-    transcription: {
-      credentials: async (agentId) => {
-        if (!this.cpClient) throw new Error('control plane unavailable')
-        return (await this.cpClient.requestProviderCredentials({ agentId, provider: 'openai' })).credentials
-      },
-      transcribe: (credentials, audio, prompt, signal) =>
-        transcribeChunk({
-          credentials,
-          model: this.meetingTranscriptionModel,
-          audio: audio.data,
-          mime: audio.mime,
-          prompt,
-          signal
-        })
-    },
-    transcriptDone: () =>
-      void this.meetingNotes.sweep().catch((err) => this.log.warn(`meeting notes: ${formatErr(err)}`)),
-    notesLink: (_agentId, artifactId) => this.notesLink(artifactId),
-    now: () => this.clock.now(),
-    log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
-  })
   private readonly meetingTranscriptionModel = meetingTranscriptionModel()
   /** The count of voice input an owner sees (§5.2): additions by agent and UTC day, reported about once a minute and at stop. */
   private readonly webchatVoiceUsage = new WebchatVoiceUsage({
@@ -3048,43 +2965,6 @@ export class Daemon {
           metrics: defaultWebchatVoiceMetrics
         })
       : undefined)(webchatVoiceConfig())
-  /** A meeting's notes (meeting-notetaker.md §6): one run once its transcript is complete, and the link to its conversation. */
-  private meetingNotesService?: MeetingNotes
-  private get meetingNotes(): MeetingNotes {
-    this.meetingNotesService ??= new MeetingNotes({
-      records: () => this.store.meetings,
-      agents: () => this.agents.values(),
-      mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
-      available: () =>
-        !this.draining &&
-        notesServed(this.cpClient) &&
-        this.cpClient?.supportsServerFeature?.(NOTES_MEETING_FEATURE) === true,
-      spec: (agentId) => this.agents.get(agentId)?.meetings,
-      exclusive: (agentId, work) => this.notesWatch.exclusive(agentId, work),
-      run: (job) => this.notesRuns.runMeeting(job),
-      zoneOf: async (meeting) =>
-        meeting.requester ? await this.personTimeZone(meeting.agentId, meeting.requester) : undefined,
-      attendeesServed: () => this.cpClient?.supportsServerFeature?.(NOTES_MEETING_ATTENDEES_FEATURE) === true,
-      notify: (meeting, text) => this.dispatchMeetingNotice(meeting, text, 'notes'),
-      notesLink: (_agentId, artifactId) => this.notesLink(artifactId),
-      notesEnded: (meetingId) => this.meetingRecordings.remove(meetingId),
-      now: () => this.clock.now(),
-      log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m) }
-    })
-    return this.meetingNotesService
-  }
-  private readonly meetingTools = new MeetingSessionTools({
-    meetings: this.meetings,
-    askers: (ctx) => this.readAskersFor(ctx),
-    isMember: (agentId, asker) => this.isOrganizationMember(agentId, asker),
-    ownsOrg: (agentId, asker) => this.askerOwnsOrg(agentId, asker),
-    nameOf: (ctx, asker) => this.askerName(ctx, asker),
-    session: async (ctx) => {
-      const key = this.sessionKeyOf(ctx)
-      return { key, id: await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now()) }
-    },
-    orgFor: (agentId) => this.orgForAgent(agentId)
-  })
   /** The meeting service's tools (google-meeting-service.md §8.1): the daemon is its MCP client, with a granted token per session. */
   private readonly meetingServiceClient = new MeetingServiceClient({
     grants: () =>
@@ -3269,9 +3149,7 @@ export class Daemon {
   private readonly meetingInvites = new MeetingInviteScheduler({
     invites: () => this.store.meetingInvites,
     series: () => this.store.meetingSeries,
-    join: (req) => this.meetings.join(req),
-    served: () => this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true,
-    // google-meeting-service.md §13: once the service is advertised, the start calls its joinMeeting.
+    // google-meeting-service.md §13: the start calls the service's joinMeeting.
     service: {
       served: () => this.meetingServiceServed(),
       join: async ({ requester, ...req }) => {
@@ -3287,18 +3165,16 @@ export class Daemon {
     spec: (agentId) => this.agents.get(agentId)?.meetings,
     agents: () => this.agents.values(),
     mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
-    orgFor: (agentId) => this.orgForAgent(agentId),
     isMember: (agentId, requester) => this.isOrganizationMember(agentId, requester),
     isMemberAddress: async (agentId, address) => (await this.emailMembers.consoleUser(agentId, address)) !== undefined,
     zoneOf: (agentId, requester) => this.personTimeZone(agentId, requester),
-    sessionId: (key, agentId) => this.store.ensureOutwardSessionId(key, agentId, this.clock.now()),
     notify: (invite, text) => this.dispatchInviteNotice(invite, text),
     now: () => this.clock.now(),
     setTimer: (fn, ms) => this.clock.setTimeout(fn, ms),
     clearTimer: (timer) => this.clock.clearTimeout(timer as TimerHandle),
     log: { info: (m) => this.log.info(m), warn: (m) => this.log.warn(m), debug: (m) => this.log.debug(m) }
   })
-  /** Whom a failed meeting's notice speaks for, by its message id: the meeting's requester. */
+  /** Whom a meeting's notice speaks for, by its message id: the meeting's requester. */
   private readonly meetingNoticeOpeners = new Map<string, TurnAskers>()
   /** Sessions a meeting's notice opened, which keep their title until somebody writes there. */
   private readonly noticeTitled = new Set<string>()
@@ -5946,8 +5822,6 @@ export class Daemon {
     }
     await this.hydrateMicrosandboxSessions()
     this.store.setTranscriptMutationListener((mutation) => this.scheduleSessionActivity(mutation))
-    // A meeting deleted with its session or agent takes its recording with it.
-    this.store.meetings.onDeleted((meetingIds) => meetingIds.forEach((id) => this.meetingRecordings.remove(id)))
     // Every table's row retention, from one rule table. This member owns the cache rows it
     // stamped, so a peer's are reclaimed on the shorter window; no control-plane read here.
     this.storeRetention = new StoreRetentionSweeper({
@@ -6191,8 +6065,6 @@ export class Daemon {
           agentCronToolsFor({ list: this.agentCronsServed(), change: true }, ctx).length > 0,
         call: async (ctx, req) => await this.agentCronCall(ctx, req)
       },
-      // Meetings (meeting-notetaker.md §5): listed and re-checked per call.
-      meetings: this.meetingTools,
       capabilityRequests: {
         offered: (ctx) => this.capabilityOffered(ctx),
         request: async (ctx, ask, reason) =>
@@ -7715,17 +7587,9 @@ export class Daemon {
   /** Phase 30 — durable inbox replay, the startup retention pass and dream crash recovery. */
   private async replayDurableWork(): Promise<void> {
     await this.replayInbox()
-    // Meetings this daemon held when it stopped ended with it (meeting-notetaker.md §5), browsers it started included.
-    if (!this.k8s)
-      await this.localMeetings
-        .sweep()
-        .catch((err) => this.log.warn(`meetings: startup sweep failed: ${formatErr(err)}`))
-    await this.meetings
-      .recover()
-      .catch((err) => this.log.warn(`meetings: startup settlement failed: ${formatErr(err)}`))
-    // After settlement, so a meeting cut short by the restart is owed its notes and keeps its recording.
-    await this.sweepMeetingRecordings().catch((err) =>
-      this.log.warn(`meetings: recording sweep failed: ${formatErr(err)}`)
+    // Call recordings that a release which joined meetings itself left here: nothing reads them, and no session's deletion reaches them.
+    await rm(join(this.root, 'meetings'), { recursive: true, force: true }).catch((err) =>
+      this.log.warn(`meetings: old recordings could not be removed: ${formatErr(err)}`)
     )
     // Invites scheduled before the restart are joined from their rows (meeting-notetaker.md §7).
     this.meetingInvites.start()
@@ -7989,10 +7853,6 @@ export class Daemon {
       this.drainingAgents.add(id)
       await this.interruptAgentTurns(id, 'stop')
       this.agents.delete(id)
-      // A meeting never moves with its agent (meeting-notetaker.md §5).
-      void this.meetings
-        .agentGone(id)
-        .catch((err) => this.log.warn(`meetings: ending ${id}'s meetings failed: ${formatErr(err)}`))
       this.chatActors.forgetAgent(id)
       this.emailMembers.forgetAgent(id)
       // A stage-out leaves the roster for exactly the reason a later refusal must explain, so the
@@ -8050,11 +7910,6 @@ export class Daemon {
         for (const integration of a.integrations) await this.store.setIntegrationRemoved(a.id, integration.id, false)
       }
       this.agents.set(a.id, a as LoadedAgent)
-      // A dropped Meetings setting ends live meetings; a set one warms the credential its tools need (meeting-notetaker.md §8.1).
-      if (JSON.stringify(previous?.meetings ?? null) !== JSON.stringify(a.meetings ?? null))
-        void this.meetings
-          .specChanged(a.id, previous?.meetings, a.meetings)
-          .catch((err) => this.log.warn(`meetings: settling ${a.id}'s meetings failed: ${formatErr(err)}`))
       // A switch-on reaches its onboarding at once rather than on the next sweep (assistant-mode.md §5.15).
       if (a.assistantOnboarding && !previous?.assistantOnboarding) void this.research.sweep([a.id])
       for (const integration of removed) await this.interruptAgentTurns(a.id, 'stop', 'terminal', integration.id)
@@ -8149,7 +8004,6 @@ export class Daemon {
       for (const integration of a.integrations) await this.store.setIntegrationRemoved(a.id, integration.id, false)
       await this.applyMemoryHomeBinding(undefined, a as LoadedAgent)
       this.agents.set(a.id, a as LoadedAgent)
-      if (a.meetings) void this.meetings.credential(a.id)
       // Rows may have been retained while this daemon did not own the agent. Adding it
       // already paused is still an explicit operator stop, so terminally discard that
       // old backlog now rather than letting a later unpause+restart resurrect it.
@@ -11711,8 +11565,6 @@ export class Daemon {
       NOTES_SOURCE_READS_FEATURE,
       // Lists a source message's held media and serves its bytes in slices (notes.md §7.3); static.
       NOTES_SOURCE_MEDIA_FEATURE,
-      // Reads a meeting's stored transcript for its notes page (meeting-notetaker.md §6); static.
-      MEETING_TRANSCRIPT_READS_FEATURE,
       // google-meeting-service.md §8.1, §8.3: forwards the meeting tools to the service and answers `session/meeting-event`. Static.
       MEETING_SERVICE_FEATURE,
       // google-meeting-service.md §8.5: a session of the meeting's own hears the call, answers in it and keeps its notes. Static.
@@ -11723,8 +11575,6 @@ export class Daemon {
       MEETING_DIRECT_JOIN_FEATURE,
       // google-meeting-service.md §7.5: never says that a meeting which keeps no audio is recorded. Static.
       MEETING_TRANSCRIBE_ONLY_FEATURE,
-      // Joins a meeting itself (§4.2); probed only once the CP serves meetings (§8.1), which register/ok's recheck picks up.
-      ...(this.meetingJoinCapable() ? [MEETING_JOIN_FEATURE] : []),
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
       FOLLOW_UP_TASKS_V1_FEATURE,
       // Ends a follow-up by its id before its first check, and reads one task by its session; static.
@@ -11832,14 +11682,6 @@ export class Daemon {
       // What each platform module declares for itself (§7.4).
       ...this.platformModules.registrationFeatures()
     ]
-  }
-
-  private meetingJoinCapable(): boolean {
-    return (
-      !this.k8s &&
-      this.cpClient?.supportsServerFeature?.(MEETINGS_FEATURE) === true &&
-      this.localMeetings.unavailable() === undefined
-    )
   }
 
   private bootstrapUpgradeCapable(): boolean {
@@ -14119,10 +13961,9 @@ export class Daemon {
         thread
       })
     ]
-    // Meetings: the service's tools toward a CP that advertises it (google-meeting-service.md §8.1), else the first build's (meeting-notetaker.md §5); execution re-checks.
-    tools = this.meetingServiceServed()
-      ? [...tools, ...this.meetingServiceTools.listed({ agentId: agent.id, thread }, at.sessionKey ?? '')]
-      : [...tools, ...meetingToolsFor(this.meetings.offered(agent.id), { thread })]
+    // Meetings: the service's tools toward a CP that advertises it (google-meeting-service.md §8.1); execution re-checks.
+    if (this.meetingServiceServed())
+      tools = [...tools, ...this.meetingServiceTools.listed({ agentId: agent.id, thread }, at.sessionKey ?? '')]
     // The agent's own crons toward a CP that serves them, changed only at the settings level (§4.13); execution re-checks.
     tools = [
       ...tools,
@@ -14140,8 +13981,7 @@ export class Daemon {
         this.cpClient?.supportsArtifactShares?.() === true,
         this.cpClient?.supportsArtifactDelete?.() === true,
         this.cpClient?.supportsArtifactSharing?.() === true,
-        this.cpClient?.supportsArtifactFolders?.() === true,
-        this.cpClient?.supportsArtifactRecordings?.() === true
+        this.cpClient?.supportsArtifactFolders?.() === true
       )
     ]
     // §14.2 brokers: a host's tools ride with any repository the agent holds there, and the clamped lease still authorizes each call.
@@ -14788,12 +14628,6 @@ export class Daemon {
       await this.reminders.sweep().catch((err) => this.log.warn(`reminder sweep failed: ${formatErr(err)}`))
       await this.sweepComeBacks().catch((err) => this.log.warn(`follow-up come-back sweep failed: ${formatErr(err)}`))
       void this.notesWatch.sweep().catch((err) => this.log.warn(`notes sweep failed: ${formatErr(err)}`))
-      // A meeting's notes and their link, retried here (meeting-notetaker.md §6).
-      void this.meetingNotes.sweep().catch((err) => this.log.warn(`meeting notes sweep failed: ${formatErr(err)}`))
-      // Notes too old to run are given up here, and their recordings with them.
-      await this.sweepMeetingRecordings().catch((err) =>
-        this.log.warn(`meetings: recording sweep failed: ${formatErr(err)}`)
-      )
       // Rounds a restart or a handover cut, while their question is fresh (google-meeting-service.md §8.5).
       await this.callRounds
         .resume()
@@ -14824,48 +14658,11 @@ export class Daemon {
   private get notesRuns(): NotesRuns {
     this.notesRunsService ??= new NotesRuns({
       platformOf: (integrationId) => this.integrationConfigById(integrationId)?.platform,
-      meetingPlatform: (job) => this.meetingNotesPlatform(job.meeting),
-      meetingTranscript: {
-        transcript: (meetingId, before, limit) => this.store.meetings.transcript(meetingId, before, limit)
-      },
-      // A recording over the transfer limit can never be attached, so the run does not promise it.
-      meetingRecording: (job) => {
-        const size = this.meetingRecordingServed() ? this.meetingRecordings.size(job.meeting.meetingId) : undefined
-        return size !== undefined && size <= (this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES)
-      },
       dispatch: (agentId, msg, onSessionReady) =>
         this.dispatch(agentId, msg, undefined, undefined, undefined, { onSessionReady }),
       newId: () => randomUUID()
     })
     return this.notesRunsService
-  }
-
-  /** Whether the Control Plane files a meeting's recording with its notes (meeting-notetaker.md §6). */
-  private meetingRecordingServed(): boolean {
-    return this.cpClient?.supportsServerFeature?.(NOTES_MEETING_RECORDING_FEATURE) === true
-  }
-
-  /** The recording a meeting's notes run publishes beside its file, capped at the deployment's file-transfer limit. */
-  private async meetingNotesRecording(ctx: SessionContext) {
-    if (!isNotesCoordinate(ctx.thread) || !this.meetingRecordingServed()) return undefined
-    const sessionId = await this.outwardSessionIdOf(ctx)
-    const run = sessionId ? this.notesRuns.runOf(sessionId) : undefined
-    if (run?.kind !== 'meeting') return undefined
-    const meetingId = run.job.meeting.meetingId
-    const read = this.meetingRecordings.read(meetingId, this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES)
-    if (!read) return undefined
-    if ('tooLarge' in read) {
-      this.log.warn(
-        `meetings: ${meetingId} recording is ${read.tooLarge} bytes, over the file limit; notes go without it`
-      )
-      return undefined
-    }
-    return {
-      path: MEETING_RECORDING_PATH,
-      mediaType: MEETING_RECORDING_MEDIA_TYPE,
-      bytes: read.bytes,
-      without: { from: MEETING_NO_TRANSCRIPT_LINE, to: MEETING_NO_RECORDING_LINE }
-    }
   }
 
   /** Forget the meeting service's tickets and remembered meetings past their lifetime, at most hourly. */
@@ -14874,42 +14671,6 @@ export class Daemon {
     if (now - this.meetingServiceSweptAt < 60 * 60_000) return
     this.meetingServiceSweptAt = now
     await this.meetingEvents.prune(now - MEETING_REMEMBERED_MS)
-  }
-
-  /** Delete recordings no live or owed meeting needs: at startup, then at most hourly on the check sweep. */
-  private async sweepMeetingRecordings(): Promise<void> {
-    const now = this.clock.now()
-    if (now - this.meetingRecordingsSweptAt < 60 * 60_000) return
-    this.meetingRecordingsSweptAt = now
-    await this.meetingRecordings.sweep((meetingId) =>
-      this.store.meetings.keepsRecording(meetingId, now - MEETING_NOTES_MAX_AGE_MS)
-    )
-  }
-
-  /** The platform a meeting's notes run is reported on: the starting conversation's chat platform, the requester's, else the legacy headless default. */
-  private async meetingNotesPlatform(meeting: MeetingRecord): Promise<string> {
-    const session = await this.store.getSession(meeting.sessionKey).catch(() => undefined)
-    if (session?.platform && originKindOf(session.platform) === 'chat') return session.platform
-    // An invite's conversation may have no session yet (§7).
-    const invite = await this.store.meetingInvites.byMeeting(meeting.agentId, meeting.meetingId).catch(() => undefined)
-    if (invite && originKindOf(invite.conversation.platform) === 'chat') return invite.conversation.platform
-    // A console-started meeting has no chat platform; headless runs without one report as `slack`, as a target-less schedule does.
-    return meeting.requester?.kind === 'member' ? meeting.requester.platform : 'slack'
-  }
-
-  /** A meeting this daemon holds, for the console's transcript read (meeting-notetaker.md §6); undefined for any other. */
-  private async meetingTranscriptSource(agentId: string, meetingId: string) {
-    if (!this.agents.has(agentId)) return undefined
-    const meeting = await this.store.meetings.get(agentId, meetingId)
-    if (!meeting) return undefined
-    const zone = meeting.requester
-      ? await this.personTimeZone(agentId, meeting.requester).catch(() => undefined)
-      : undefined
-    return {
-      state: meeting.state,
-      title: meetingNotesTitle(meeting, zone),
-      read: (before: number | undefined, limit: number) => this.store.meetings.transcript(meetingId, before, limit)
-    }
   }
 
   /** The Notes watch (notes.md §4.1), built on first use over the live store; it looks on the check sweep, every five minutes per bot. */
@@ -15992,15 +15753,6 @@ export class Daemon {
     })
   }
 
-  /** A meeting's notice, its failure (§3) or its notes' link (§6), as a durable system turn of the session that started it; false when it cannot take it now. */
-  private async dispatchMeetingNotice(record: MeetingRecord, text: string, kind: string): Promise<boolean> {
-    const invite = () => this.store.meetingInvites.byMeeting(record.agentId, record.meetingId)
-    const deliveryId = `meeting:${record.meetingId}:${kind}`
-    const owner = record.requester ? meetingOwnerTrigger(record.requester) : undefined
-    const target = { ...record, ...(owner ? { owner } : {}) }
-    return await this.dispatchMeetingTurn(target, deliveryId, text, invite)
-  }
-
   /** Tell an invite's conversation that its join was refused (meeting-notetaker.md §7). */
   private async dispatchInviteNotice(invite: MeetingInviteRow, text: string): Promise<boolean> {
     const id = createHash('sha256').update(`${invite.agentId}\u0000${invite.uid}`).digest('hex').slice(0, 32)
@@ -16010,7 +15762,7 @@ export class Daemon {
     return await this.dispatchMeetingTurn(target, deliveryId, text, async () => invite)
   }
 
-  /** Whether the CP advertises the meeting service (google-meeting-service.md §8.1); the first build's tools stand in otherwise. */
+  /** Whether the CP advertises the meeting service (google-meeting-service.md §8.1). */
   private meetingServiceServed(): boolean {
     return this.cpClient?.supportsServerFeature?.(MEETING_SERVICE_FEATURE) === true
   }
@@ -16672,18 +16424,6 @@ export class Daemon {
       this.log.warn(`meetings: ${msg.msgId} of ${agentId} could not be kept: ${formatErr(err)}`)
       return false
     }
-  }
-
-  /** A display name for a meeting's requester: from the live turn's own message, else the platform's profile. */
-  private async askerName(ctx: SessionContext, asker: ReadAsker): Promise<string | undefined> {
-    const live = this.activeGateEntries.get(this.sessionKeyOf(ctx))
-    const messages = live ? [live.msg, ...(live.foldedMessages ?? []).map((m) => m.msg)] : []
-    const own = messages.find((m) => m.source === 'user' && m.sender.id === asker.userId && m.sender.name?.trim())
-    if (own?.sender.name) return own.sender.name.trim()
-    if (asker.kind !== 'member') return undefined
-    const conn = this.connForIntegration(asker.integrationId)
-    const facet = this.turnSurfaces.exact(asker.platform)?.capabilityCards
-    return conn && facet ? await facet.nameOf(conn, asker.userId) : undefined
   }
 
   /** The people a settled request's reminder speaks for, when it started this live turn (§4.7.3). */
@@ -18185,7 +17925,6 @@ export class Daemon {
       forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
       sharingServed: () => this.cpClient?.supportsArtifactSharing?.() === true,
       foldersServed: () => this.cpClient?.supportsArtifactFolders?.() === true,
-      recordingsServed: () => this.cpClient?.supportsArtifactRecordings?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
       organizationConversation: async (ctx) => {
         const place = this.memoryPlaceOf(
@@ -18208,9 +17947,8 @@ export class Daemon {
         const begun = await client()
           .beginArtifactPublish(req, this.orgForAgent(req.agentId))
           .catch((err: unknown) => {
-            // A refusal of the recording is retried without it, so only that retry's answer decides.
             const recording = req.manifest.files.some((file) => file.role === 'recording')
-            if (err instanceof WireError && err.details?.reason === 'notes-format' && !recording)
+            if (err instanceof WireError && err.details?.reason === 'notes-format')
               this.notesRuns.noteRefused(req.sessionId)
             if (err instanceof WireError && err.details?.reason === 'not-found')
               this.notesRuns.noteGone(req.sessionId, req.artifactId)
@@ -18270,13 +18008,11 @@ export class Daemon {
       listFolders: (req) => client().listArtifactFolders(req, this.orgForAgent(req.agentId)),
       network: () => this.transferNetwork(),
       maxFileBytes: () => Math.min(ARTIFACT_MAX_BYTES, this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES),
-      maxRecordingBytes: () => this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES,
       normalizePath: async (ctx, path) => {
         const file = await this.sessionFileOf(ctx, path)
         return file ? sessionFileName(file.area, file.path) : path
       },
       source: (ctx, path) => this.artifactSource(ctx, path),
-      recording: (ctx) => this.meetingNotesRecording(ctx),
       recordCard: (ctx, text) => this.recordArtifactCard(ctx, text),
       writeOutputs: async (ctx, dirName, fill) => {
         const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
@@ -36834,10 +36570,6 @@ export class Daemon {
       void this.webchatMcpRevocations.drainWebchatMcpRevocations()
     }
     await this.dreamRunner().reclaimDreams(agentIds)
-    // A lapsed member's meetings ended with it (meeting-notetaker.md §5).
-    await this.meetings
-      .reclaim(agentIds)
-      .catch((err) => this.log.warn(`meetings: reclaiming meetings failed: ${formatErr(err)}`))
     // The former holder may never have seen dreaming turned off.
     for (const id of agentIds) if (!dreamingPolicyOf(this.agents.get(id))?.enabled) this.retireDreamStaging(id)
   }
@@ -37756,7 +37488,6 @@ export class Daemon {
       childSessionStatusProbe: (probe) => this.collab.childSessionStatusProbe(probe),
       resolveSharedImage: (req) => this.resolveSharedImage(req),
       connectionForIntegration: (integrationId) => this.anyConnForIntegration(integrationId),
-      meetingTranscriptSource: (agentId, meetingId) => this.meetingTranscriptSource(agentId, meetingId),
       dispatchPullRequestFeedback: (req) => this.dispatchPullRequestFeedback(req),
       dispatchMeetingEvent: (req) => this.meetingEvents.handle(req),
       meetingUpcoming: async (agentId) =>
@@ -39245,12 +38976,7 @@ export class Daemon {
     }
     // Every turn has left; drop the bounded replay windows they were streaming through.
     this.webchatTransport.dispose()
-    // Leave live meetings while the CP and relays are still reachable (meeting-notetaker.md §5).
     this.meetingInvites.stop()
-    await this.meetings.stop().catch((err) => this.log.warn(`meetings: stop failed: ${formatErr(err)}`))
-    await this.localMeetings
-      .close()
-      .catch((err) => this.log.warn(`meetings: closing local joins failed: ${formatErr(err)}`))
     // Revoke live remote MCP grants while the CP transport is still up — after
     // cpClient.stop() the revoke frames have no transport. A failure here is
     // already queued durably in the grant ledger (and any rows this pass could

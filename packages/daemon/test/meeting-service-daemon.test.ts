@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  MEETINGS_FEATURE,
   MEETING_DIRECT_JOIN_FEATURE,
   MEETING_AGENT_TOOL_NAMES,
   MEETING_NOTES_PANEL_FEATURE,
@@ -94,7 +93,7 @@ async function boot(opts: { features: readonly string[]; spec?: AgentMeetingsSpe
 
 describe('the meeting service in a running daemon', () => {
   it('advertises the feature, and lists the join, its state and the way out toward a CP that advertises it', async () => {
-    const { daemon, d, names } = await boot({ features: [MEETING_SERVICE_FEATURE, MEETINGS_FEATURE], spec: SPEC })
+    const { daemon, d, names } = await boot({ features: [MEETING_SERVICE_FEATURE], spec: SPEC })
     try {
       expect(d.registrationFeatures()).toContain(MEETING_SERVICE_FEATURE)
       expect(await names()).toEqual(['joinMeeting', 'getMeeting', 'leaveMeeting'])
@@ -120,11 +119,10 @@ describe('the meeting service in a running daemon', () => {
     }
   })
 
-  it('keeps the first build’s tools toward a CP without the service', async () => {
-    const { daemon, d, names } = await boot({ features: [MEETINGS_FEATURE], spec: SPEC })
+  it('lists none toward a CP without the service', async () => {
+    const { daemon, names } = await boot({ features: [], spec: SPEC })
     try {
-      await d.meetings.credential('bot-a')
-      expect(await names()).toEqual(['joinMeeting', 'getMeeting', 'leaveMeeting'])
+      expect(await names()).toEqual([])
     } finally {
       await daemon.stop()
     }
@@ -254,6 +252,13 @@ describe('the conversation that asked for a meeting is told', () => {
     const [, message, integrationId] = inner.dispatch.mock.calls[0] as [string, NormalizedMessage, string]
     expect(integrationId).toBe('int-email')
     expect(message).toMatchObject({ platform: 'email', channel: 'group:m1@corp.example.test', source: 'system' })
+  })
+
+  it('that an invite’s join was refused, in the conversation the invite arrived in (§13)', async () => {
+    const inner = harness({ session: false })
+    await expect(inner.dispatchInviteNotice({ ...invite, uid: 'event-1@example.test' }, 'refused')).resolves.toBe(true)
+    const [, message] = inner.dispatch.mock.calls[0] as [string, NormalizedMessage]
+    expect(message).toMatchObject({ platform: 'email', channel: 'group:m1@corp.example.test', text: 'refused' })
   })
 
   it('in one mail that the notes are finished, and nowhere else (§8.5)', async () => {

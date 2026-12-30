@@ -5,7 +5,6 @@ import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { MeetingAudioCapture, opusenc, PulseServer, pulseDir, systemTools } from '@agentconnect.md/meeting'
 import {
   COMPUTER_DESKTOPS_MAX,
   type ComputerAdminPromptMode,
@@ -23,9 +22,6 @@ import { DevtoolsEndpoints, type DevtoolsEndpoint } from './browser/devtools-end
 import { isGoogleChrome } from './browser/devtools-launch.js'
 import { DevtoolsTier, tierGrant, type TierGrant } from './browser/devtools-tier.js'
 import { chosenBrowser, onImage } from './browser/launcher.js'
-import { MeetingManager } from './meeting/manager.js'
-import { meetingLaunch } from './meeting/support.js'
-import { meetingAware } from './meeting/tools.js'
 import { CommandLine, commandLineSupported, narrowedCommandLine, type CommandLineAccess } from './command-line.js'
 import { askYes, installable, offerDesktopInstall, runInherited } from './linux/desktops-install.js'
 import { describeDesktops, desktopsNotice, probeDesktopSupport, type DesktopSupport } from './linux/desktops-support.js'
@@ -700,8 +696,6 @@ function startCpChannel(options: {
   formFill?: boolean
   // The desktops whose browser has a checked DevTools endpoint (§5.8).
   devtools?: () => string[]
-  // `computer-meeting-v1` is served: Linux with Chrome, Xvfb, PulseAudio and opusenc (meeting-notetaker.md §4.1).
-  meeting?: boolean
   onPolicy?: (policy: ComputerPolicy) => void
   // Linux: the per-agent desktops, whose status the heartbeat reports and whose leases the CP pushes (§3.9).
   desktops?: () => DesktopManager | undefined
@@ -764,7 +758,6 @@ function startCpChannel(options: {
                   egress: options.egress !== undefined,
                   commandLine: options.commandLine === true,
                   formFill: options.formFill === true,
-                  meeting: options.meeting === true,
                   devtools: options.devtools?.() ?? []
                 }),
                 doctor: doctorReport(
@@ -1192,21 +1185,6 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
           log
         })
       : undefined
-  // Meetings run on a browser and display of their own, never a desktop, and outlive each MCP request (§4.1).
-  const launchMeeting = () => meetingLaunch({ skip: () => desktopBrowserPlan(dir, MAIN_DESKTOP).skip })
-  // One PulseAudio server of the daemon's own on a private socket, started with the first meeting (§4.3).
-  const pulse = new PulseServer({ dir: pulseDir(dir), log })
-  const encode = opusenc(systemTools)
-  const meetings = new MeetingManager({
-    launch: launchMeeting,
-    halted: () => live.computer?.haltReason() ?? authority.refusal(),
-    audit: auditSinks(fileAuditSink(join(dir, 'audit.log')), ...(auditReport ? [auditReport.sink] : [])),
-    log,
-    audio: (meetingId) =>
-      new MeetingAudioCapture(meetingId, { server: pulse, encode, log: (line) => log(`meeting ${meetingId}: ${line}`) })
-  })
-  const meetingSupport = launchMeeting()
-  log(`meetings: ${meetingSupport.unsupported ?? 'this Computer can join'}`)
   const { driver, computer } = buildComputer(
     dir,
     config,
@@ -1223,11 +1201,7 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
     screenshotStore?.stash,
     adminPromptHelper ? { source: adminPromptHelper, mode: () => config.adminPrompts } : undefined,
     undefined,
-    // A pause, a console Stop or lost authority also ends every meeting (§4.1).
-    (reason) => {
-      commandLine?.halt(reason)
-      void meetings.stopAll(reason)
-    },
+    (reason) => commandLine?.halt(reason),
     { onOwnerPause: (reason) => live.desktops?.pauseAll(reason), onOwnerResume: () => live.desktops?.resumeAll() }
   )
   live.computer = computer
@@ -1530,7 +1504,7 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
       policy: live.policy,
       configTier: devtools?.grant()?.granted === true
     })
-  const createAgentMcpServer = (principal: McpPrincipal): McpServer => {
+  const createMcpServer = (principal: McpPrincipal): McpServer => {
     const { client, viewOnly, agent, commandLineGrant: granted } = principal
     // An agent's calls go to its own desktop while per-agent desktops are on; a local client token counts as one agent.
     const key = agent ? agent.agentId : `client:${client}`
@@ -1576,8 +1550,6 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
         : {})
     })
   }
-  // A meeting token reaches its meeting's tools and nothing else.
-  const createMcpServer = meetingAware(createAgentMcpServer, meetings)
   const server = await startHttpServer({
     host: config.host,
     port: config.port,
@@ -1626,7 +1598,6 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
     egress,
     commandLine: commandLine !== undefined,
     formFill: formFill !== undefined,
-    meeting: meetingSupport.unsupported === undefined,
     liveChecks: () => [...(formFill ? [formFill.endpoint.check()] : []), ...devtoolsChecks()],
     ...(devtools ? { devtools: () => devtools.verified() } : {}),
     onPolicy: (policy) => {
@@ -1677,10 +1648,7 @@ async function run(dir: string, initial: DaemonConfig, clientName: string): Prom
     if (stopping) return
     stopping = true
     log('shutting down')
-    const meetingsLeft = meetings.close()
     computer.pause('daemon shutting down')
-    await meetingsLeft
-    await pulse.close()
     auditReport?.stop()
     screenshotStore?.stop()
     await auditReport?.flush()

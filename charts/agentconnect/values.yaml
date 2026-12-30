@@ -176,7 +176,7 @@ features:
   repositoryDecision: false
   # Capability requests: agents ask for a setting or tool they lack and people complete it in the console; set false to turn the server side off.
   capabilityRequests: true
-  # The meeting notetaker (meeting-notetaker.md §8.1): the console's Meetings surfaces and the Control Plane's MEETINGS_ENABLED.
+  # Google Meeting (google-meeting-service.md): the console's meeting notes and the Control Plane's MEETINGS_ENABLED; joining needs meetingService too.
   meetings: false
   # Voice input in the composer (webchat-voice-input.md §5): the console's microphone and the pool's WEBCHAT_VOICE_ENABLED.
   voiceInput: false

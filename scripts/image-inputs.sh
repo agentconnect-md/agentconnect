@@ -7,8 +7,8 @@ EE_CONTROL_PLANE_IMAGE_PACKAGES="$CONTROL_PLANE_IMAGE_PACKAGES packages/ee-contr
 WEB_IMAGE_PACKAGES="packages/web packages/protocol"
 RELAY_IMAGE_PACKAGES="packages/relay packages/activation-policy packages/message packages/protocol packages/connection packages/observability"
 MEETING_SERVICE_IMAGE_PACKAGES="packages/meeting-service packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store"
-DAEMON_IMAGE_PACKAGES="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store packages/meeting"
-COMPUTER_IMAGE_PACKAGES="packages/computer packages/protocol packages/connection packages/meeting"
+DAEMON_IMAGE_PACKAGES="packages/daemon packages/activation-policy packages/message packages/protocol packages/connection packages/observability packages/k8s-client packages/object-store"
+COMPUTER_IMAGE_PACKAGES="packages/computer packages/protocol packages/connection"
 MEETING_IMAGE_PACKAGES="packages/meeting packages/protocol packages/connection"
 
 # Files that reach every image whole; of scripts/, only the root `prepare` hook can run during an image's install.

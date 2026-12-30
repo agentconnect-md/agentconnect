@@ -82,18 +82,20 @@ describe('the transcript timeline', () => {
     ...(speaker ? { speaker } : {}),
     text
   })
-  const shape = (pages: Parameters<typeof transcriptTimeline>[0]) =>
-    transcriptTimeline(pages).map((d) => [
+  const shape = (page: Parameters<typeof transcriptTimeline>[0]) =>
+    transcriptTimeline(page).map((d) => [
       d.day,
       ...d.items.map((i) => (i.type === 'gap' ? 'gap' : `${i.segment.speaker ?? '?'}:${i.segment.seq}`))
     ])
 
-  it('lays newest-first pages out oldest first, one item per segment, grouped by day', () => {
-    const pages = [
-      { segments: [seg(4, at(2026, 12, 2, 0, 1), 'Bo'), seg(3, at(2026, 12, 1, 23, 59), 'Ada')], nextCursor: 'n' },
-      { segments: [seg(2, at(2026, 12, 1, 23, 59), 'Ada'), seg(1, at(2026, 12, 1, 23, 58))] }
+  it('lays a transcript out oldest first, one item per segment, grouped by day', () => {
+    const segments = [
+      seg(4, at(2026, 12, 2, 0, 1), 'Bo'),
+      seg(3, at(2026, 12, 1, 23, 59), 'Ada'),
+      seg(2, at(2026, 12, 1, 23, 59), 'Ada'),
+      seg(1, at(2026, 12, 1, 23, 58))
     ]
-    expect(shape(pages)).toEqual([
+    expect(shape({ segments, gaps: [] })).toEqual([
       ['2026-12-01', '?:1', 'Ada:2', 'Ada:3'],
       ['2026-12-02', 'Bo:4']
     ])
@@ -101,12 +103,14 @@ describe('the transcript timeline', () => {
 
   it('marks each gap once where it starts, and drops repeats and silence', () => {
     const gap = { from: at(2026, 12, 1, 10, 5).toISOString(), to: at(2026, 12, 1, 10, 7).toISOString() }
-    const pages = [
-      { segments: [seg(9, at(2026, 12, 1, 10, 7), 'Ada'), seg(8, at(2026, 12, 1, 10, 6), 'Ada', '  ')], gaps: [gap] },
-      { segments: [seg(2, at(2026, 12, 1, 10, 2), 'Ada'), seg(1, at(2026, 12, 1, 10, 0), 'Ada')], gaps: [gap] },
-      { segments: [seg(1, at(2026, 12, 1, 10, 0), 'Ada')] }
+    const segments = [
+      seg(1, at(2026, 12, 1, 10, 0), 'Ada'),
+      seg(1, at(2026, 12, 1, 10, 0), 'Ada'),
+      seg(2, at(2026, 12, 1, 10, 2), 'Ada'),
+      seg(8, at(2026, 12, 1, 10, 6), 'Ada', '  '),
+      seg(9, at(2026, 12, 1, 10, 7), 'Ada')
     ]
-    expect(shape(pages)).toEqual([['2026-12-01', 'Ada:1', 'Ada:2', 'gap', 'Ada:9']])
+    expect(shape({ segments, gaps: [gap, gap] })).toEqual([['2026-12-01', 'Ada:1', 'Ada:2', 'gap', 'Ada:9']])
   })
 
   it('reads a whole file from the meeting’s start, unnamed speech and gaps included', () => {
@@ -121,7 +125,7 @@ describe('the transcript timeline', () => {
     expect(page.gaps).toEqual([
       { from: at(2026, 12, 1, 10, 1).toISOString(), to: at(2026, 12, 1, 10, 2).toISOString() }
     ])
-    expect(shape([page])).toEqual([['2026-12-01', 'Ada:0', 'gap', '?:2']])
+    expect(shape(page)).toEqual([['2026-12-01', 'Ada:0', 'gap', '?:2']])
   })
 })
 

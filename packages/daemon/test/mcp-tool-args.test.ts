@@ -9,13 +9,12 @@ import { READ_TASK_TOOL, STOP_TASK_TOOL, UPDATE_TASK_TOOL } from '../src/mcp/ops
 import { GETTING_TO_KNOW_TOOL } from '../src/mcp/ops/getting-to-know.js'
 import { CODE_HOST_RESEARCH_TOOLS } from '../src/mcp/ops/code-host-research.js'
 import { CAPABILITY_REQUEST_TOOLS } from '../src/mcp/ops/capability-requests.js'
-import { MEETING_TOOLS } from '../src/mcp/ops/meetings.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
 import {
   ARTIFACT_DELETE_TOOLS,
   ARTIFACT_FOLDER_TOOLS,
   ARTIFACT_TOOLS,
-  publishArtifactTool,
+  PUBLISH_ARTIFACT_FOLDER_TOOL,
   SHARE_ARTIFACT_ACCESS_TOOL,
   SHARE_ARTIFACT_TOOL,
   UNSHARE_ARTIFACT_TOOL
@@ -182,15 +181,14 @@ const advertised: ToolDescriptor[] = [
   STOP_TASK_TOOL,
   UPDATE_TASK_TOOL,
   ...CAPABILITY_REQUEST_TOOLS,
-  ...MEETING_TOOLS,
   ...AGENT_CRON_TOOLS,
   ...ARTIFACT_TOOLS,
   // One validator serves both share tools: links toward an older Control Plane, general access toward a newer one (D45).
   shareToolsTogether(SHARE_ARTIFACT_TOOL, SHARE_ARTIFACT_ACCESS_TOOL),
   UNSHARE_ARTIFACT_TOOL,
   ...ARTIFACT_DELETE_TOOLS,
-  // The widest publish tool, with `folderId` and `recordings`, and the folder tools (artifacts.md §15, google-meeting-service.md §7.3).
-  publishArtifactTool(true, true),
+  // The widest publish tool, with `folderId`, and the folder tools (artifacts.md §15).
+  PUBLISH_ARTIFACT_FOLDER_TOOL,
   ...ARTIFACT_FOLDER_TOOLS,
   NOTES_HISTORY_TOOL,
   // Built per session from its system skills; the widest form carries every name.

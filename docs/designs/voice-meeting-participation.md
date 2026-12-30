@@ -1,17 +1,19 @@
 # Voice Meeting Participation
 
-> **Status:** Draft — a research assessment with a phased plan; nothing here is
+> **Status:** Draft — a research assessment with a phased plan. Its first phase was built
+> as another design ([google-meeting-service.md](google-meeting-service.md)); nothing else here is
 > implemented. It answers [issue #2361](https://github.com/agentconnect-md/agentconnect/issues/2361)
 > ("be able to talk or group meet in voice with agent"). File/line references describe
 > the shipped machinery as of 2026-09-28; platform facts in §3 were checked against
 > vendor documentation on the same date and are the part of this document most likely
 > to go stale.
 >
-> **Phase 1 (§6.2) is designed concretely in [meeting-notetaker.md](meeting-notetaker.md)**,
-> which decides it where the two differ: the daemon or a Computer runs the browser itself
-> (replacing §5.5 and §6.7's no-browser rule), text comes from audio rather than captions, the
-> result is Notes rather than the channel record (§5.3, §6.2 items 2 and 4), and owners and
-> attending members read a meeting. §6.6 and §9 still describe the later phases.
+> **Phase 1 (§6.2) is built as [google-meeting-service.md](google-meeting-service.md)**,
+> which decides it where the two differ: a standalone service runs the browsers in sandbox pods
+> (another shape of §5.5's runner), text comes from audio rather than captions, and the
+> result is Notes rather than the channel record (§5.3, §6.2 items 2 and 4). An earlier design, in
+> which the daemon or a Computer joined, was removed ([meeting-notetaker.md](meeting-notetaker.md)).
+> §6.6 and §9 still describe the later phases.
 >
 > **Questions on Google Meet are designed in
 > [google-meeting-service.md](google-meeting-service.md) §8.5**, which decides them where the two
