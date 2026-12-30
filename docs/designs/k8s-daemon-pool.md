@@ -168,6 +168,26 @@ on one probe claim. Probe claims carry a dedicated label and a 15-minute expiry;
 the orphan reconciler (§4) collects an expired one, so a missed teardown cannot
 retain a Sandbox and volume forever.
 
+**An operator can reserve a warm pool for named agents.** Sandboxes come from one
+shared warm pool, so they share its pod template and ServiceAccount.
+`AC_K8S_AGENT_WARM_POOLS` maps further pools in the sandbox namespace to agent ids,
+as JSON: `{"error-audit-pool": ["<agent id>"]}`. Those agents and their session pods
+claim from that pool, and so run as its ServiceAccount, which is how one agent gets a
+cloud identity of its own. The chart does not render these pools; set the variable
+through `daemonPool.extraEnv` and create each template beside the chart's, with the
+same shim, workspace and `agentconnect.md/sandbox` label, and a runtime image that
+offers the same runtimes, since only the shared pool's image is probed. It is
+deployment configuration and not an agent setting, because whoever can edit an agent
+must not be able to give it another identity. A malformed value stops the member at
+startup.
+
+A claim outlives the assignment, and its pod keeps the identity of the pool that made
+it. A member therefore refuses to wake or dial a sandbox whose claim names another
+pool when either pool is dedicated. The operator moves the agent by deleting its claims
+(`kubectl delete sandboxclaim -l agentconnect.md/agent=<agent id>`), which deletes their
+workspaces too. When the last agent leaves a pool, keep the pool listed with an empty
+list until its claims are gone: a pool that is not listed is not known to be dedicated.
+
 **One member per runtime image actually probes.** The probe describes the image the
 pool's SandboxTemplate pins, not the member asking, so members elect through the
 shared store: a claim keyed on the image reference, and the winner publishes its

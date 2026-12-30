@@ -14,6 +14,7 @@ import {
   type SandboxApi
 } from './sandbox-api.js'
 import { SandboxLease } from './sandbox-lease.js'
+import { agentWarmPools, type AgentWarmPools, type DedicatedWarmPools } from './agent-warm-pools.js'
 import { LaunchRegistry, type LaunchGenerations } from '../remote/launch-registry.js'
 import { ChannelBinder } from '../remote/channel-binder.js'
 import { RemoteShimDriver } from '../remote/shim-driver.js'
@@ -43,6 +44,8 @@ export interface K8sDriverDeps {
   orgForAgent: (agentId: string) => string | undefined
   /** Pool the claim references; v1beta1 requires one, and a cold pool is `replicas: 0`. */
   warmPoolName: string
+  /** Pools reserved for named agents, each with its own pod template and service account. */
+  dedicatedWarmPools?: DedicatedWarmPools
   /** Where a launch's generation comes from — never a process-local counter, see `LaunchRegistry`. */
   generations: LaunchGenerations
   servesAgent?: (agentId: string) => boolean
@@ -91,6 +94,7 @@ export class K8sDriver implements SpawnDriver {
   private readonly binder: ChannelBinder<SandboxLaunch>
   private readonly shim: RemoteShimDriver<SandboxLaunch>
   private readonly clock: Clock
+  private readonly pools: AgentWarmPools
   /** So a Role without `patch` on claims says so once, not on every admission it degrades. */
   private stampRefusalReported = false
   /** So a Role without `list` on Sandboxes says so once, not on every sweep that looks for untracked pods. */
@@ -98,6 +102,7 @@ export class K8sDriver implements SpawnDriver {
 
   constructor(private readonly deps: K8sDriverDeps) {
     this.clock = deps.clock ?? systemClock
+    this.pools = agentWarmPools(deps.warmPoolName, deps.dedicatedWarmPools)
     this.metrics = deps.metrics ?? noopClusterMetrics
     this.registry = new LaunchRegistry({
       generations: deps.generations,
@@ -106,13 +111,15 @@ export class K8sDriver implements SpawnDriver {
     })
     this.lease = new SandboxLease({
       api: deps.api,
-      warmPoolName: deps.warmPoolName,
+      warmPoolFor: (launch) => this.pools.poolFor(launch.agentId),
       isCurrent: (launch) => this.ownedLaunch(launch.subject) === launch,
       log: deps.log,
       metrics: this.metrics
     })
     const endpoints = sandboxEndpointProvider({
       lease: this.lease,
+      assertPool: (launch) =>
+        this.pools.assertClaimPool(launch.agentId, launch.warmPoolName, this.claimName(launch.subject)),
       awaitReady: (sandboxName) => awaitReady(sandboxName, this.waits),
       onNotFound: (launch) => this.checkMissingLaunch(launch)
     })
@@ -209,7 +216,7 @@ export class K8sDriver implements SpawnDriver {
         labels: { ...labels, ...claimMetadata?.labels }
       },
       spec: {
-        warmPoolRef: { name: this.deps.warmPoolName },
+        warmPoolRef: { name: this.pools.poolFor(agentId) },
         additionalPodMetadata: { labels }
       }
     })
@@ -227,16 +234,19 @@ export class K8sDriver implements SpawnDriver {
     if (!sandboxUid) throw new Error(`sandbox ${sandboxName} has no metadata.uid to bind against`)
     const claimUid = ensured.claim.metadata?.uid ?? sandboxUid
     this.registry.assertStillServed(subject, releasedAt)
-    return this.recordLaunch(subject, sandboxUid, sandboxName, claimUid)
+    return this.recordLaunch(subject, sandboxUid, sandboxName, claimUid, ensured.claim)
   }
 
   private async recordLaunch(
     subject: SandboxSubject,
     sandboxUid: string,
     sandboxName: string,
-    claimUid: string
+    claimUid: string,
+    claim: SandboxClaim
   ): Promise<SandboxLaunch> {
-    const launch = await this.registry.recordLaunch(subject, sandboxUid, { sandboxName, claimUid }, (launch) =>
+    const warmPoolName = claim.spec?.warmPoolRef?.name
+    const binding = { sandboxName, claimUid, ...(warmPoolName ? { warmPoolName } : {}) }
+    const launch = await this.registry.recordLaunch(subject, sandboxUid, binding, (launch) =>
       this.deps.api.fenceSandbox(sandboxName, launch)
     )
     const disconnected = this.disconnected.get(subject)
@@ -326,7 +336,7 @@ export class K8sDriver implements SpawnDriver {
       if (!(await this.fenceLaunch(subject))) throw new Error(`could not fence claim ${this.claimName(subject)}`)
       this.registry.assertStillServed(subject, releasedAt)
       this.deps.log.info(`cluster: sandbox ${subject} taken over with sandbox ${sandboxName} running`)
-      return this.recordLaunch(subject, sandboxUid, sandboxName, claimUid ?? sandboxUid)
+      return this.recordLaunch(subject, sandboxUid, sandboxName, claimUid ?? sandboxUid, claim)
     })
   }
 
@@ -454,7 +464,7 @@ export class K8sDriver implements SpawnDriver {
       throw new Error(`sandbox ${subject} claim ${name} could not be marked in use — not resuming onto it`)
     }
     this.registry.assertStillServed(subject, releasedAt)
-    return await this.recordLaunch(subject, sandboxUid, sandboxName, claimUid)
+    return await this.recordLaunch(subject, sandboxUid, sandboxName, claimUid, claim)
   }
 
   // Whether the pod that should hold this subject's channel is up — what tells an unbound channel apart

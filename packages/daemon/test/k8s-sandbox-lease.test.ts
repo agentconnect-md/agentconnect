@@ -48,7 +48,7 @@ function fakeApi(mode: OperatingMode = 'Running') {
 }
 
 function lease(api: SandboxApi, isCurrent: (launch: SandboxLaunch) => boolean = () => true) {
-  return new SandboxLease({ api, isCurrent, warmPoolName: 'pool', log, metrics: noopClusterMetrics })
+  return new SandboxLease({ api, isCurrent, warmPoolFor: () => 'pool', log, metrics: noopClusterMetrics })
 }
 
 describe('sandbox lease holds', () => {

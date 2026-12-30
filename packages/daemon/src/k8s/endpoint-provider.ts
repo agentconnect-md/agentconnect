@@ -7,10 +7,14 @@ import { K8sApiError } from '@agentconnect.md/k8s-client'
 export interface SandboxLaunch extends Launch {
   sandboxName: string
   claimUid: string
+  /** The warm pool the claim names, which fixed the pod's template and service account. */
+  warmPoolName?: string
 }
 
 export interface SandboxEndpointProviderDeps {
   lease: SandboxLease
+  /** Throws when the launch's sandbox came from a pool its agent is not assigned to. */
+  assertPool: (launch: SandboxLaunch) => void
   /** Wait for the launch's Sandbox to report Ready and name its pod. */
   awaitReady: (sandboxName: string) => Promise<{ podName: string; podIp: string }>
   onNotFound: (launch: SandboxLaunch) => Promise<void>
@@ -22,6 +26,8 @@ export function sandboxEndpointProvider(deps: SandboxEndpointProviderDeps): Shim
     retain: (launch) => deps.lease.retain(launch),
     release: (launch) => deps.lease.release(launch),
     async resolve(launch, timer) {
+      // Before the wake, so a pod with another pool's identity is never resumed or dialled.
+      deps.assertPool(launch)
       // Resume before waiting because suspension deleted the pod and readiness cannot arrive first.
       const modeBeforeWake = await deps.lease.queueMode(launch, 'Running').catch(async (err: unknown) => {
         if (err instanceof K8sApiError && err.isNotFound) await deps.onNotFound(launch)
