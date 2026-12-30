@@ -4539,7 +4539,7 @@ marks as removed or replaced is no longer in the code.
 
 **Migration.** One pull request removed the old path, once the new one worked on a test deployment.
 Keeping the daemon join as a fallback would have meant two join paths, two audio paths and two
-tool sets. Three things follow:
+tool sets. Four things follow:
 
 - With `MEETINGS_ENABLED` and no meeting service configured, a deployment has no meetings.
 - Notes of a meeting from the first design still open, without a transcript beside them, since only
@@ -4547,6 +4547,7 @@ tool sets. Three things follow:
 - The daemon's tables `meeting`, `meeting_transcript` and `meeting_notes` stay for now, empty on a
   new store. An older member of a pool reads them during a rollout. The next change of that store's
   schema, in a later release than the removal, drops them.
+- Call recordings that the first design left in a daemon's data directory are deleted when the daemon starts.
 
 ## 20. Milestones
 

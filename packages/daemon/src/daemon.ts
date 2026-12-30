@@ -7587,6 +7587,10 @@ export class Daemon {
   /** Phase 30 — durable inbox replay, the startup retention pass and dream crash recovery. */
   private async replayDurableWork(): Promise<void> {
     await this.replayInbox()
+    // Call recordings that a release which joined meetings itself left here: nothing reads them, and no session's deletion reaches them.
+    await rm(join(this.root, 'meetings'), { recursive: true, force: true }).catch((err) =>
+      this.log.warn(`meetings: old recordings could not be removed: ${formatErr(err)}`)
+    )
     // Invites scheduled before the restart are joined from their rows (meeting-notetaker.md §7).
     this.meetingInvites.start()
     // After the inbox replay, whose receipts tell recovery which verdicts were already admitted.
