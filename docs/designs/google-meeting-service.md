@@ -1263,11 +1263,12 @@ comes back only when it is known that nobody did:
 - Controls that vanish without such words end the meeting too, on Meet's own page, on its home page, on any other
   page and on one that does not answer: the page leaves open whether the bot was removed. Only Google's sign-in
   page is a lost call (§5.5).
-- When a call goes, its sound stops first, by about 10 seconds in what was seen. While every sound track is gone, for 30 seconds
-  at most, the page is looked at every 250 ms instead of every 2 seconds, so that ending words shown briefly are seen.
+- When a call goes, its sound stops first, by about 10 seconds in the calls lost so far, or at the same moment. The runner notices
+  within 350 ms that every sound track is gone, looks at the page at once, and then every 250 ms instead of every 2 seconds, for
+  30 seconds at most, so that ending words shown briefly are seen.
 - On a rejoin, somebody who refuses the bot at the door means the same as one who removes it: the
   meeting ends as `removed`.
-- _Accepted:_ a removal whose words show for less than that, right before the tab goes to Google's sign-in page, reads as a
+- _Accepted:_ a removal whose words show for less than about 350 ms, right before the tab goes to Google's sign-in page, reads as a
   lost call, and the bot asks to come back once more. This has not been seen.
 - Each different page seen as a call goes is logged as `call-page`: the origin and path, or only `meeting` on the meeting's
   own page, which of Meet's known words show, and the buttons in the words of Meet's controls.

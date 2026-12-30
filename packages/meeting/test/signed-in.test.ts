@@ -1318,6 +1318,29 @@ describe('a signed-in call that goes (§5.5, §7.4)', () => {
     }
   })
 
+  it('is over when the sound stops only as Meet says so, at any moment between two looks at the page', async () => {
+    for (let offset = 0; offset < 2000; offset += 100) {
+      const base = signedInScenes()
+      const said = {
+        url: MEET,
+        text: "You've been removed from the meeting",
+        controls: [],
+        after: { ms: 500, next: 'lost' }
+      }
+      const call = { ...base.call!, url: MEET, after: { ms: 30_000 + offset, next: 'gone' } }
+      const ref: { page?: () => FakePage } = {}
+      const h = setup(signedInScenes({ call, gone: said, lost: LOST }), {
+        soundGone: () => {
+          // The page moves on by its clock only when read, so it is asked where it is.
+          void ref.page?.().location()
+          return ref.page?.().scene !== 'call'
+        }
+      })
+      ref.page = h.page
+      expect(await h.join.ended).toMatchObject({ state: 'ended', detail: "You've been removed" })
+    }
+  })
+
   it('is over, not lost, wherever the page leaves open what happened', async () => {
     const open: Scenes = {
       meet: { url: MEET, text: 'Something else', controls: [] },

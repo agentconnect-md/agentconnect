@@ -201,6 +201,8 @@ const CALL_TICK_MS = 2000
 const CALL_GONE_TICKS = 8
 /** How often the page is looked at once its sound is gone, and for how long: a lost call's last words may show only briefly. */
 const LAST_LOOK_TICK_MS = 250
+// How often the wait between two ticks asks whether the sound is gone, which reads no page.
+const SOUND_TICK_MS = 100
 export const LAST_LOOK_MS = 30_000
 /** Different pages logged as a call goes, at most. */
 const CALL_PAGES_LOGGED = 20
@@ -1460,15 +1462,19 @@ class JoinRunner implements MeetingJoin {
     let soundGoneAt: number | undefined
     // Waits for the next tick; with the page's sound gone it looks for the words a call ends with meanwhile (§5.5).
     const rest = async (): Promise<void> => {
-      const from = this.clock.now()
-      soundGoneAt = this.options.soundGone?.() ? (soundGoneAt ?? from) : undefined
-      if (soundGoneAt === undefined || from - soundGoneAt >= LAST_LOOK_MS)
-        return this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
-      while (!this.leaving && !page.closed && !lastWords && this.clock.now() - from < CALL_TICK_MS) {
-        await this.clock.sleep(LAST_LOOK_TICK_MS, this.stopping.signal)
-        const snapshot = await page.snapshot()
-        lastWords = snapshot ? ENDED.exec(snapshot.text)?.[0] : undefined
-        await this.noteCallPage(page, snapshot)
+      const { soundGone } = this.options
+      if (!soundGone) return this.clock.sleep(CALL_TICK_MS, this.stopping.signal)
+      const until = this.clock.now() + CALL_TICK_MS
+      while (!this.leaving && !page.closed && !lastWords && this.clock.now() < until) {
+        const now = this.clock.now()
+        soundGoneAt = soundGone() ? (soundGoneAt ?? now) : undefined
+        const looking = soundGoneAt !== undefined && now - soundGoneAt < LAST_LOOK_MS
+        if (looking) {
+          const snapshot = await page.snapshot()
+          lastWords = snapshot ? ENDED.exec(snapshot.text)?.[0] : undefined
+          await this.noteCallPage(page, snapshot)
+        }
+        if (!lastWords) await this.clock.sleep(looking ? LAST_LOOK_TICK_MS : SOUND_TICK_MS, this.stopping.signal)
       }
     }
     // The controls are gone and Meet said nothing: only a tab that stands on Google's sign-in page is a lost call, never a page that leaves it open (§7.4).
