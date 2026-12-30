@@ -47,7 +47,9 @@ export const ComputerChannelTokenClaims = z
     ice: z.array(ComputerIceServer).max(COMPUTER_ICE_SERVERS_MAX).optional(),
     stun: z.array(ComputerStunUrl).max(COMPUTER_STUN_URLS_MAX).optional(),
     // `view` only, behind `computer-desktops-v1`: the one desktop it may watch (§3.9); absent, the main desktop.
-    dsk: ComputerDesktopId.optional()
+    dsk: ComputerDesktopId.optional(),
+    // An older CP's token for one meeting's tools, which are gone: refused, since without the claim it would reach the desktop.
+    mtg: z.never().optional()
   })
   // Unknown claims are stripped, not refused, so a later additive claim does not lock out older desktops.
   .strip()
