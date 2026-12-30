@@ -54,6 +54,7 @@ import { renderWorkPage, workBookmarkTitle, workPageThreads, workPageTitle } fro
 import { SLACK_CODE_CHANNEL_CONTEXT, SLACK_CONVERSATION_CONTEXT } from '../platforms/slack/standing-context.js'
 import { CodeTasksViews, SLACK_TASKS_VIEW_KEY, type CodeTasksSnapshot } from '../platforms/slack/code-tasks.js'
 import type {
+  EditPostOptions,
   PlatformFileInfo,
   SendIdentity,
   UploadAnchor,
@@ -2256,14 +2257,17 @@ export class SlackConnection implements PlatformConnection {
     ts: string,
     text: string,
     chrome = false,
-    agentAuthorId?: string
+    agentAuthorId?: string,
+    trailingBlocks: unknown[] = []
   ): Promise<boolean> {
     return this.queue.enqueue(async () => {
       try {
+        const body = markdownBlock(text)
         await this.app.client.chat.update({
           channel,
           ts,
-          ...markdownBlock(text),
+          ...body,
+          blocks: [...body.blocks, ...trailingBlocks],
           ...slackMessageMetadata({ chrome, agentAuthorId })
         })
         return true
@@ -2272,6 +2276,11 @@ export class SlackConnection implements PlatformConnection {
         return false
       }
     })
+  }
+
+  /** The gateway's `editPost`: re-stamps the author id, since chat.update drops metadata it is not given. */
+  async editPost(channel: string, ts: string, text: string, options?: EditPostOptions): Promise<boolean> {
+    return await this.updateMessage(channel, ts, text, false, options?.agentAuthorId, options?.trailingBlocks)
   }
 
   /** Post blocks verbatim with a notification fallback and no unfurls; return the ts for later edits. */
@@ -2687,6 +2696,11 @@ export class SlackConnection implements PlatformConnection {
         }
       })
       .catch(() => {})
+  }
+
+  /** The gateway's `deletePost`. */
+  async deletePost(channel: string, ts: string): Promise<boolean> {
+    return await this.deleteMessage(channel, ts)
   }
 
   /** Delete one of this app's own messages. Used when chronological re-anchoring

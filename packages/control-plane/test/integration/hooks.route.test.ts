@@ -200,6 +200,27 @@ describe('hooks REST — CRUD, ingress gating, secret echo, runs, audit', () => 
     expect(tooLong.statusCode).toBe(400)
   })
 
+  it('stores reply-in-anchor off by default, keeps it across a PUT that omits it, and turns it off', async () => {
+    const agentId = await placedAgent()
+    await seedRelay()
+    const a = app()
+    const create = (payload: Record<string, unknown>) => a.app.inject({ method: 'POST', url: `${ORG}/hooks`, payload })
+    const update = (id: string, payload: Record<string, unknown>) =>
+      a.app.inject({ method: 'PUT', url: `${ORG}/hooks/${id}`, payload: { kind: 'webhook', agentId, ...payload } })
+
+    const plain = await create(body(agentId, { hmac: false }))
+    const created = await create(body(agentId, { hmac: false, name: 'in-post', replyInAnchor: true }))
+    const { id } = created.json() as { id: string }
+    const kept = await update(id, { name: 'renamed' })
+    const off = await update(id, { name: 'renamed', replyInAnchor: false })
+
+    expect(plain.json()).toMatchObject({ replyInAnchor: false })
+    expect(created.statusCode).toBe(200)
+    expect(created.json()).toMatchObject({ replyInAnchor: true })
+    expect(kept.json()).toMatchObject({ name: 'renamed', replyInAnchor: true })
+    expect(off.json()).toMatchObject({ replyInAnchor: false })
+  })
+
   it('DELETE /hooks/:id removes it (cascading secret + runs); unknown id → 404', async () => {
     const agentId = await placedAgent()
     await seedRelay()

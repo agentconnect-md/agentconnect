@@ -204,6 +204,7 @@ import { BuiltinBadge } from '@/components/console/BuiltinBadge'
 import { NotFound } from '@/components/console/NotFound'
 import { TrustedUsersField, type TrustedUsersFlush } from '@/components/console/TrustedUsersField'
 import { Button, Icon } from '@/components/ui'
+import { ReplyShowsField, canReplyInAnchor } from '@/components/console/ReplyShowsField'
 import { agentFilterPlacement, coordinatorFilterLabel, useCoordinatorFilterProviders } from '@/lib/coordinator-filter'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
@@ -3961,6 +3962,8 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
   const [draft, setDraft] = useState(hook.instructions ?? '')
   const [target, setTarget] = useState<Target>(storedTarget(hook))
   const targetOptions = useTargetOptions(hook.agentId ?? '')
+  const [replyInAnchor, setReplyInAnchor] = useState(hook.replyInAnchor ?? false)
+  const offerReplyInAnchor = canReplyInAnchor(target, targetOptions)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
@@ -3968,7 +3971,13 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
     setSaving(true)
     setErr(null)
     try {
-      onDone(await updateWebhook(hook, { instructions: draft, ...targetInput(target, targetOptions) }))
+      onDone(
+        await updateWebhook(hook, {
+          instructions: draft,
+          ...targetInput(target, targetOptions),
+          replyInAnchor: offerReplyInAnchor && replyInAnchor
+        })
+      )
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setSaving(false)
@@ -3993,6 +4002,7 @@ function WebhookInstructionsPanel({ hook, onDone }: { hook: HookDto; onDone: (up
         hint={t('webhookTargetHint')}
         className="mt-3"
       />
+      {offerReplyInAnchor && <ReplyShowsField value={replyInAnchor} onChange={setReplyInAnchor} className="mt-3" />}
       {err && <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       <div className="mt-2 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => onDone()}>

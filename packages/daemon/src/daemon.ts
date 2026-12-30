@@ -1657,6 +1657,7 @@ import {
 import { TurnOutputRegistry, type TurnAcknowledgement, type TurnAcknowledgementEnd } from './platforms/turn-output.js'
 import { boundedDiagnostic, formatErr, startFailureDetail } from './daemon/text.js'
 import { BackgroundExecs, noteOpenChange, noteOpenExec } from './daemon/background-execs.js'
+import { showOutcomeInAnchor, type AnchorGateway, type RunOutcome, type ThreadPost } from './daemon/reply-in-anchor.js'
 import { HostPasses } from './daemon/host-passes.js'
 import { isBuiltinSystemToolCall, rememberToolCall, type ApprovalRequestParts } from './daemon/tool-classification.js'
 import { activityThreadOf, buildTurnPlan, type TurnPlan } from './daemon/turn-plan.js'
@@ -28156,7 +28157,9 @@ export class Daemon {
       workBoundary: new WorkBoundary(),
       chrome: {},
       reply: {
-        ...(callMeta?.coordinatorTaskInput || entry.meetingRound ? { taskResult: new FinalReplyCollector() } : {}),
+        ...(callMeta?.coordinatorTaskInput || entry.meetingRound || entry.msg.replyInAnchor
+          ? { taskResult: new FinalReplyCollector() }
+          : {}),
         text: '',
         attemptText: '',
         attemptAnswerUpdates: [],
@@ -29227,6 +29230,35 @@ export class Daemon {
     }
   }
 
+  /** A schedule's or webhook's fire set to show its run in its anchor gets that post edited to how the turn ended. */
+  private async showRunInAnchor(entry: QueueEntry, outcome: RunOutcome): Promise<ThreadPost | undefined> {
+    // A folded-in message means the turn is no longer the fire's alone.
+    if (!entry.msg.replyInAnchor || entry.foldedMessages?.length) return undefined
+    const integrationId = entry.integrationId ?? this.agents.get(entry.agentId)?.integrations[0]?.id
+    const gateway = integrationId === undefined ? undefined : this.gatewayForIntegration(integrationId)
+    return await showOutcomeInAnchor(gateway as AnchorGateway | undefined, entry.msg, entry.agentId, outcome, this.log)
+  }
+
+  /** The turn's last thread message, with the reply footer it owns and whether the response addresses anyone. */
+  private lastThreadPost(p: Pending, post: { ts: string; text: string }): ThreadPost {
+    const ownsFooter = p.reply.lastReply?.ts === post.ts && p.reply.lastReply.footerKey !== undefined
+    const addressesAnyone = (p.reply.closedRouting ?? p.reply.finalRouting)?.addressedAnyone === true
+    return {
+      ...post,
+      ...(ownsFooter && p.attribution ? { footer: p.attribution.blocks } : {}),
+      ...(addressesAnyone ? { addressesAnyone } : {})
+    }
+  }
+
+  /** Once the answer moved to the anchor, the anchor holds its footer; it carries no closing routing, so none is kept. */
+  private trackMovedAnswer(p: Pending, anchor: string, moved: ThreadPost): void {
+    const footerKey = p.reply.lastReply?.footerKey
+    p.reply.lastResponse = { ts: anchor, text: moved.text }
+    p.reply.lastReply = { ts: anchor, text: moved.text, ...(moved.footer && footerKey ? { footerKey } : {}) }
+    delete p.reply.finalStamped
+    delete p.reply.closedRouting
+  }
+
   /** Enqueue the platform's final render actions. A continuation turn ALSO flushes them — its
    *  reply posts to the origin thread under the ordinary output rules (§5.2 dual sinks). */
   private async flushPlatformFinals(
@@ -29304,6 +29336,14 @@ export class Daemon {
     // through the core surface does not inherit its platform's closure, and a platform
     // that cannot amend a sent message simply registers none.
     await this.turnSurfaces.exact(p.plan.platform)?.closeResponse?.(p)
+    if (p.outputSuppressed === undefined && stopReason !== 'cancelled') {
+      const moved = await this.showRunInAnchor(entry, {
+        kind: 'answered',
+        answer: p.reply.taskResult?.answerAfterWork() ?? '',
+        ...(p.reply.lastResponse ? { lastThreadPost: this.lastThreadPost(p, p.reply.lastResponse) } : {})
+      })
+      if (moved && msg.transcriptTs) this.trackMovedAnswer(p, msg.transcriptTs, moved)
+    }
     // Continuation `done` fires only now, behind the platform apply/finalization
     // boundary, so both sinks settle as ONE ordered turn: the console cannot admit
     // a next turn (whose mirror posts immediately) ahead of this reply's flush.
@@ -29493,6 +29533,7 @@ export class Daemon {
       this.clearTurnActivity(run) // clear "is thinking…"
       try {
         await p.signals.applyChain
+        await this.showRunInAnchor(entry, { kind: 'failed', notice })
       } finally {
         // Continuation closes the browser stream only after the platform failure
         // actions drain (or terminally fail) — never before, so the sinks stay ordered.
@@ -37807,6 +37848,9 @@ export class Daemon {
     safetyReviewLane?: string,
     existingThread?: string
   ): Promise<AnchorTriggerResult> {
+    // Only a posted anchor can show the run's reply, so the flag is restored only once one is.
+    const { replyInAnchor, ...unanchored } = msg
+    msg = unanchored
     // An archived conversation has no session (wecom-conversation-archive.md §1), so a fire aimed at one starts none.
     const aimedAt = target?.channel ?? msg.channel
     if (this.archivedConversation(agentId, msg.platform, aimedAt)) {
@@ -37974,6 +38018,7 @@ export class Daemon {
               channel: target.channel,
               thread,
               transcriptTs: ts,
+              ...(replyInAnchor ? { replyInAnchor, anchorTitle: anchorText.trim().split('\n', 1)[0] } : {}),
               ...(targetThreadUrl ? { threadUrl: targetThreadUrl } : {})
             }
           }

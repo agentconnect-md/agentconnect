@@ -453,6 +453,7 @@ export function registerHookIngress(app: FastifyInstance, deps: HookIngressDeps)
           },
           ...(rule.webhook.instructions !== undefined ? { instructions: rule.webhook.instructions } : {}),
           ...(rule.target ? { target: rule.target } : {}),
+          ...(rule.webhook.replyInAnchor ? { replyInAnchor: true } : {}),
           ...(targetThread !== undefined ? { targetThread } : {})
         }
 
