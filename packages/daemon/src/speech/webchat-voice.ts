@@ -28,14 +28,14 @@ export interface WebchatVoiceConfig {
   orgSecondsPerHour: number
 }
 
-/** The operator's switch and budgets, read once at start. Off unless `WEBCHAT_VOICE_ENABLED` says otherwise (§5); a budget of 0 answers every call `limited`. */
+/** The operator's switch and budgets, read once at start. On unless `WEBCHAT_VOICE_ENABLED` turns it off (§5); a budget of 0 answers every call `limited`. */
 export function webchatVoiceConfig(env: NodeJS.ProcessEnv = process.env): WebchatVoiceConfig {
   const seconds = (value: string | undefined, fallback: number): number => {
     const n = Number(value?.trim())
     return value?.trim() && Number.isFinite(n) && n >= 0 ? n : fallback
   }
   return {
-    enabled: ['1', 'true'].includes(env.WEBCHAT_VOICE_ENABLED?.trim().toLowerCase() ?? ''),
+    enabled: !['0', 'false', 'no', 'off'].includes(env.WEBCHAT_VOICE_ENABLED?.trim().toLowerCase() ?? ''),
     userSecondsPerHour: seconds(env.WEBCHAT_VOICE_USER_SECONDS_PER_HOUR, VOICE_USER_SECONDS_PER_HOUR),
     orgSecondsPerHour: seconds(env.WEBCHAT_VOICE_ORG_SECONDS_PER_HOUR, VOICE_ORG_SECONDS_PER_HOUR)
   }

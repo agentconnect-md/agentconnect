@@ -163,16 +163,17 @@ end
     feature_flags.call(YAML.load_stream(rendered_flag).compact).include?(flag)
 end
 
-# The voiceInput knob is one switch for the console flag and the pool's WEBCHAT_VOICE_ENABLED, which extraEnv may not set beside it.
-abort('features.voiceInput must be off by default') if feature_flags.call(documents).include?('voice-input') || env.key?('WEBCHAT_VOICE_ENABLED')
-rendered_voice, error_voice, status_voice = Open3.capture3(*command, '--set', 'features.voiceInput=true')
-abort("helm template with features.voiceInput=true failed:\n#{error_voice}") unless status_voice.success?
+# Voice input is on by default, where a member needs no variable; the voiceInput knob turns it off on the pool with WEBCHAT_VOICE_ENABLED, which extraEnv may not set beside it.
+abort('features.voiceInput must be on by default, with no variable on the pool') if env.key?('WEBCHAT_VOICE_ENABLED')
+rendered_voice, error_voice, status_voice = Open3.capture3(*command, '--set', 'features.voiceInput=false')
+abort("helm template with features.voiceInput=false failed:\n#{error_voice}") unless status_voice.success?
 voice_documents = YAML.load_stream(rendered_voice).compact
-abort('features.voiceInput=true must put voice-input in FEATURE_FLAGS') unless feature_flags.call(voice_documents).include?('voice-input')
 voice_member = voice_documents.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-daemon-pool' }
 voice_env = voice_member.dig('spec', 'template', 'spec', 'containers').find { |item| item['name'] == 'daemon-pool' }
                         .fetch('env').to_h { |item| [item.fetch('name'), item['value']] }
-abort('features.voiceInput=true must set WEBCHAT_VOICE_ENABLED on the pool') unless voice_env['WEBCHAT_VOICE_ENABLED'] == 'true'
+abort('features.voiceInput=false must turn WEBCHAT_VOICE_ENABLED off on the pool') unless voice_env['WEBCHAT_VOICE_ENABLED'] == 'false'
+# The console has no flag for it: the button follows the daemon's feature and the organization's setting.
+abort('voice-input must not be a console flag') if [documents, voice_documents].any? { |docs| feature_flags.call(docs).include?('voice-input') }
 _, refused_voice, refused_voice_status = Open3.capture3(*command, '--set', 'daemonPool.extraEnv.WEBCHAT_VOICE_ENABLED=1')
 abort('daemonPool.extraEnv.WEBCHAT_VOICE_ENABLED must be refused') if refused_voice_status.success?
 abort("refusal for WEBCHAT_VOICE_ENABLED must say why:\n#{refused_voice}") unless refused_voice.include?('features.voiceInput')

@@ -24,7 +24,6 @@ import { AgentIconPicker } from '@/components/console/AgentIconPicker'
 import { useModal } from '@/components/console/ModalProvider'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
-import { featureFlagEnabled } from '@/lib/feature-flags'
 import { initialsFrom } from '@/lib/auth'
 import {
   ApiError,
@@ -943,8 +942,8 @@ export default function SettingsView() {
             }}
           />
 
-          {/* Shown where the deployment offers voice input; an older Control Plane holds no budget, so it has nothing to set. */}
-          {featureFlagEnabled('voice-input') && activeOrg?.voiceInputDefaultSecondsPerHour !== undefined && (
+          {/* An older Control Plane holds no budget, so there is nothing here to set. */}
+          {activeOrg?.voiceInputDefaultSecondsPerHour !== undefined && (
             <VoiceInputCard
               key={activeOrg.id}
               orgId={activeOrg.id}

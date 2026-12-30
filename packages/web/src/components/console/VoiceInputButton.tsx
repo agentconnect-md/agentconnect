@@ -8,7 +8,6 @@ import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { fetchProviderKeys } from '@/lib/api'
-import { featureFlagEnabled } from '@/lib/feature-flags'
 import { isImeKey } from '@/lib/ime'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
@@ -194,9 +193,8 @@ export function VoiceInputButton({
   const snapshot = useVoiceSnapshot(voice)
   const { getPgRelayFeatures, pgTranscribe } = usePlayground()
   const { activeOrg } = useOrgs()
-  // The relay is asked only where the deployment offers voice input and the daemon already serves it.
-  const offered = featureFlagEnabled('voice-input')
-  const served = offered && daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
+  // The relay is asked only where the daemon already serves voice input.
+  const served = daemonFeatures?.includes(WEBCHAT_VOICE_FEATURE) === true
   // Before its conversation is open such a composer cannot ask the relay, which then answers the first clip itself.
   const known = served && sessionId ? getPgRelayFeatures(sessionId) : undefined
   const relayFeatures = known ?? (served && openSession ? PRESUMED_RELAY : undefined)
@@ -209,16 +207,14 @@ export function VoiceInputButton({
   const { data: providerKeys } = useSWR(capable ? consoleKeys.providerKeys(activeOrg?.id) : null, ([, id]) =>
     fetchProviderKeys(id)
   )
-  const available =
-    offered &&
-    voiceInputAvailable({
-      daemonFeatures,
-      relayFeatures,
-      canRecord,
-      providerKeys,
-      organizationOff: voiceInputOff(activeOrg),
-      markedUnavailable: sessionId !== undefined && (refused === sessionId || voiceMarkedUnavailable(sessionId))
-    })
+  const available = voiceInputAvailable({
+    daemonFeatures,
+    relayFeatures,
+    canRecord,
+    providerKeys,
+    organizationOff: voiceInputOff(activeOrg),
+    markedUnavailable: sessionId !== undefined && (refused === sessionId || voiceMarkedUnavailable(sessionId))
+  })
 
   // The last insert until the page has put the caret after it: a background page runs no animation frame, and the next phrase must still follow this one.
   const placing = useRef<{ before: string; value: string; caret: number } | null>(null)
