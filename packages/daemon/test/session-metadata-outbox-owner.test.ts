@@ -169,15 +169,31 @@ describe('session metadata names its classification by the logical session', () 
     await w.store.close()
   })
 
-  it('keeps a name learnt before the client exists in the outbox until it connects', async () => {
+  it.each([undefined, 'CONNECTING', 'REGISTERING', 'CLOSED'])(
+    'keeps a name learnt while the client cannot send (%s) in the outbox until it is ready',
+    async (state) => {
+      const w = await world()
+      await w.store.setDisplayName('C1', 'renamed', 1)
+      const client = vi.spyOn(w.host, 'cpClient').mockReturnValue(state ? ({ ...w.cp, state } as never) : undefined)
+      await w.outbox.emitSessionMetadataSnapshotsForDisplayName('C1')
+      expect((await w.events()).size).toBe(0)
+      client.mockRestore()
+      const seen = await w.events()
+      expect([...seen.keys()]).toEqual([w.channel.outward])
+      expect(seen.get(w.channel.outward)).toMatchObject({ phase: 'plan', channelName: 'renamed' })
+      w.outbox.dispose()
+      await w.store.close()
+    }
+  )
+
+  it('sends a name learnt over a ready client live, queueing nothing for an inactive session', async () => {
     const w = await world()
+    const emitEventSession = vi.fn()
+    Object.assign(w.cp, { emitEventSession })
     await w.store.setDisplayName('C1', 'renamed', 1)
-    const connected = vi.spyOn(w.host, 'cpClient').mockReturnValue(undefined)
     await w.outbox.emitSessionMetadataSnapshotsForDisplayName('C1')
-    connected.mockRestore()
-    const seen = await w.events()
-    expect([...seen.keys()]).toEqual([w.channel.outward])
-    expect(seen.get(w.channel.outward)).toMatchObject({ phase: 'plan', channelName: 'renamed' })
+    expect(emitEventSession).toHaveBeenCalledOnce()
+    expect((await w.events()).size).toBe(0)
     w.outbox.dispose()
     await w.store.close()
   })

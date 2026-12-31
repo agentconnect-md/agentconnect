@@ -498,6 +498,12 @@ export class SessionMetadataOutbox {
     )
   }
 
+  /** Whether a live event leaves now: the client drops one in any other state. */
+  private canSendLive(): boolean {
+    const state = this.host.cpClient()?.state
+    return state === 'READY' || state === 'DRAINING'
+  }
+
   /** Re-emit the sessions a newly learned name labels; a name kept for one bot labels only that bot's sessions. */
   async emitSessionMetadataSnapshotsForDisplayName(id: string, transportScope?: string): Promise<void> {
     if (!this.host.cpClient() && !this.host.controlPlaneConfigured()) return
@@ -511,8 +517,8 @@ export class SessionMetadataOutbox {
         sessionKey: row.key,
         agentId: row.agentId,
         phase: 'plan',
-        // Before the client exists there is no live send to carry the name, so the outbox keeps it until one connects.
-        ordered: !this.host.cpClient(),
+        // Without a ready client there is no live send to carry the name, so the outbox keeps it until there is one.
+        ordered: !this.canSendLive(),
         platform: row.platform as SessionKey['platform'],
         channel: row.channel,
         thread: row.thread
