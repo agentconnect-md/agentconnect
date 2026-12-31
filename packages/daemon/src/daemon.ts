@@ -24172,25 +24172,28 @@ export class Daemon {
 
   private sandboxSkillHost(): SandboxSkillHost {
     return {
-      cfg: () => this.cfg,
       log: () => this.log,
       clock: () => this.clock,
-      root: () => this.root,
       store: () => this.store,
-      agents: () => this.agents,
-      runtimeCatalog: () => this.runtimeCatalog,
+      daemonId: () => this.cfg.daemonId,
+      skillInstallsDir: () => join(this.root, 'skill-installs'),
       workspaces: () => this.workspaces,
-      cpClient: () => this.cpClient,
-      duties: () => this.duties,
-      dutyCoordinator: () => this.dutyCoordinator,
-      k8sPlane: () => this.k8sPlane,
-      localExecutor: () => this.localExecutor,
+      skillsAgentIdFor: (runtime) => this.runtimeCatalog.entries[runtime]?.skillsAgentId,
+      dutyForAgent: (agentId) => this.duties.dutyForAgent(agentId),
+      dutyEnforced: () => this.dutyCoordinator.dutyEnforced(),
+      vmEnvironmentFor: (agentId, cwd) => {
+        const loaded = this.agents.get(agentId)
+        if (!loaded) throw new Error('skill preparation agent is unavailable')
+        return this.microsandboxContext(loaded, cwd).environment
+      },
       localVms: () => this.localVms(),
-      microsandboxContext: (agent, cwd) => this.microsandboxContext(agent, cwd),
-      credentialProxy: () => this.credentialProxy,
-      managedSkillCache: () => this.managedSkillCache,
+      vmSessionFor: (environmentId) => this.localExecutor?.sessionFor(environmentId),
+      managedSkills: async (agent) => (await this.managedSkillCache?.resolve(agent)) ?? [],
       gitSkillSources: () => this.gitSkillSources,
-      gitSkillRefs: () => this.gitSkillRefs,
+      trackedGitSkillCommit: (entry, agentId) => this.gitSkillRefs?.(entry, agentId) ?? Promise.resolve(null),
+      reportSkillStatus: (status) => this.cpClient?.emitAgentSkillStatus?.(status),
+      k8sPlane: () => this.k8sPlane,
+      credentialProxy: () => this.credentialProxy?.proxy,
       gitSkillRefPlans: () => this.gitSkillRefPlans,
       skillCachePlan: () => this.skillCachePlan
     }

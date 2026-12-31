@@ -806,7 +806,7 @@ Auditing `packages/daemon/src/skills/skill-install-ledger.ts` and `packages/daem
 
 Auditing `packages/daemon/src/daemon.ts:9466-9525`:
 
-- **Current redundant RPC:** In `reconcileSandboxSkills`, `clusterSkillSupportRequired` only guards whether to throw when `!client` or `!skillsAgentId`. On normal pods where both `client` and `skillsAgentId` exist (such as `claude-acp` or `codex-acp`), even when there are no desired skills (`desiredSources === 0`) and `priorLedger` is empty, execution still calls `reconcileSandboxSkillSet` -> `ClusterSkillCoordinator.reconcile`, performing an empty network `begin -> reconcile` RPC round trip.
+- **Current redundant RPC:** In `reconcileSandboxSkills`, `clusterSkillSupportRequired` only guards whether to throw when `!client` or `!skillsAgentId`. On normal pods where both `client` and `skillsAgentId` exist (such as `claude-acp` or `codex-acp`), even when there are no desired skills (`desiredSources === 0`) and `priorLedger` is empty, execution still calls `reconcileSandboxSkillSources` -> `ClusterSkillCoordinator.reconcile`, performing an empty network `begin -> reconcile` RPC round trip.
 - **Short-circuit and legacy volume cleanup**:
   At `daemon.ts:9466`, filter out migrated preset Git sources first and short-circuit when both desired sources and prior ledger roots are empty:
   ```typescript
@@ -822,7 +822,7 @@ Auditing `packages/daemon/src/daemon.ts:9466-9525`:
   - **Fresh pods / sessions without custom skills**: `desiredSources === 0 && priorRootsCount === 0` is `true`, so `reconcileSandboxSkills` returns immediately (**0 shim RPCs and 0 in-pod `skills` CLI invocations**).
   - **Persistent pod volumes or VMs that previously installed `builtin:agentconnect-images` or `agentconnect-skill`**:
     - On the first preparation after upgrade, `priorLedger.roots` is non-empty (`priorRootsCount > 0`), so it does **not** short-circuit;
-    - When `client` and `skillsAgentId` are available, it runs `reconcileSandboxSkillSet` once with `effectiveGitSkills: []`, `managed: []`, and `dreamed: []`, instructing the shim's `ClusterSkillHandler` to uninstall the old built-in roots recorded in `priorLedger.roots` and update `cluster_skill_ledger` to `roots: []`;
+    - When `client` and `skillsAgentId` are available, it runs `reconcileSandboxSkillSources` once with `effectiveGitSkills: []`, `managed: []`, and `dreamed: []`, instructing the shim's `ClusterSkillHandler` to uninstall the old built-in roots recorded in `priorLedger.roots` and update `cluster_skill_ledger` to `roots: []`;
     - If the agent switched to a runtime with `skillsAgentId: null` (such as `antigravity-acp`), `supportRequired` already excludes `builtin:` and migrated roots from `priorRoots`, so startup proceeds without error;
     - From the second preparation onward, `priorRootsCount === 0`, entering the zero-RPC fast path permanently.
 
