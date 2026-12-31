@@ -805,13 +805,15 @@ describe('Daemon session lifecycle (#118)', () => {
       ) => run({ hasCapability: () => true, generation: 1, isAttached: () => true })) as never)
       vi.spyOn(d, 'microsandboxContext').mockReturnValue({ environment })
       vi.spyOn(d.store, 'clusterSkillLedger').mockResolvedValue({ revision: 1, ledger: { roots: [] } })
-      const prepare = vi.spyOn(d, 'reconcileSandboxSkills').mockResolvedValue({ roots: [] })
+      const prepare = vi.spyOn(d.sandboxSkills, 'reconcileSandboxSkills').mockResolvedValue({ roots: [] })
       const fence = vi
         .spyOn(d.store, 'projectDutyWriteFence')
         .mockRejectedValueOnce(new Error('store busy'))
         .mockResolvedValue(true)
-      await expect(d.reconcileMicrosandboxSkills(agent, agent.workspace.path)).rejects.toThrow('store busy')
-      await expect(d.reconcileMicrosandboxSkills(agent, agent.workspace.path)).resolves.toEqual([
+      await expect(d.sandboxSkills.reconcileMicrosandboxSkills(agent, agent.workspace.path)).rejects.toThrow(
+        'store busy'
+      )
+      await expect(d.sandboxSkills.reconcileMicrosandboxSkills(agent, agent.workspace.path)).resolves.toEqual([
         '.agentconnect/cluster-skill-state'
       ])
       expect(fence).toHaveBeenCalledTimes(2)
@@ -845,13 +847,13 @@ describe('Daemon session lifecycle (#118)', () => {
       const ledgers = new Map([[deviceIncarnation, { revision: 3, ledger: kept }]])
       vi.spyOn(d.store, 'clusterSkillLedger').mockImplementation((async (_id: string, key: string) =>
         ledgers.get(key)) as never)
-      const prepare = vi.spyOn(d, 'reconcileSandboxSkills').mockResolvedValue(kept)
-      await d.reconcileMicrosandboxSkills(agent, agent.workspace.path)
+      const prepare = vi.spyOn(d.sandboxSkills, 'reconcileSandboxSkills').mockResolvedValue(kept)
+      await d.sandboxSkills.reconcileMicrosandboxSkills(agent, agent.workspace.path)
       expect(prepare.mock.calls[0]![1]).toMatchObject({ workspaceIncarnation: incarnation, initialLedger: kept })
 
       // Once a ledger is kept under the stable key, the old one is no longer consulted.
       ledgers.set(incarnation, { revision: 1, ledger: { roots: [] } })
-      await d.reconcileMicrosandboxSkills(agent, agent.workspace.path)
+      await d.sandboxSkills.reconcileMicrosandboxSkills(agent, agent.workspace.path)
       expect((prepare.mock.calls[1]![1] as { initialLedger?: unknown }).initialLedger).toBeUndefined()
     } finally {
       await daemon.stop()
@@ -885,7 +887,7 @@ describe('Daemon session lifecycle (#118)', () => {
       const ledgers = new Map([[cwdWorkspaceIncarnation('workspace:device', cwd), { revision: 2, ledger: kept }]])
       vi.spyOn(d.store, 'clusterSkillLedger').mockImplementation((async (_id: string, key: string) =>
         ledgers.get(key)) as never)
-      const prepare = vi.spyOn(d, 'reconcileSandboxSkills').mockResolvedValue(kept)
+      const prepare = vi.spyOn(d.sandboxSkills, 'reconcileSandboxSkills').mockResolvedValue(kept)
       expect(await d.runAgentWorkspacePreparation(agent, { sessionKey: KEY, isolation: 'session' })).toBe(cwd)
       expect(prepare.mock.calls[0]![1]).toMatchObject({
         workspaceIncarnation: cwdWorkspaceIncarnation('workspace:stable', cwd),
@@ -935,7 +937,7 @@ describe('Daemon session lifecycle (#118)', () => {
       }
 
       // A fresh sandbox whose only source is the preset readSkill now serves.
-      expect(await d.reconcileSandboxSkills(agent, peer)).toBeUndefined()
+      expect(await d.sandboxSkills.reconcileSandboxSkills(agent, peer)).toBeUndefined()
       expect(begin).not.toHaveBeenCalled()
       expect(reconcile).not.toHaveBeenCalled()
 
@@ -949,10 +951,10 @@ describe('Daemon session lifecycle (#118)', () => {
           ]
         }
       })
-      await d.reconcileSandboxSkills(agent, peer)
+      await d.sandboxSkills.reconcileSandboxSkills(agent, peer)
       expect(reconcile).toHaveBeenCalledOnce()
       expect(reconcile.mock.calls[0]![0].sources).toEqual([])
-      await d.reconcileSandboxSkills(agent, peer)
+      await d.sandboxSkills.reconcileSandboxSkills(agent, peer)
       expect(reconcile).toHaveBeenCalledOnce()
 
       // A runtime without skill support starts over legacy roots rather than refusing.
@@ -961,7 +963,7 @@ describe('Daemon session lifecycle (#118)', () => {
         revision: 3,
         ledger: { roots: [root('.claude/skills/agentconnect-create-team', `agent:0:${'c'.repeat(64)}:x`, 'agent')] }
       })
-      await expect(d.reconcileSandboxSkills(agent, peer)).resolves.toBeUndefined()
+      await expect(d.sandboxSkills.reconcileSandboxSkills(agent, peer)).resolves.toBeUndefined()
       expect(reconcile).toHaveBeenCalledOnce()
       expect(begin).not.toHaveBeenCalled()
     } finally {
