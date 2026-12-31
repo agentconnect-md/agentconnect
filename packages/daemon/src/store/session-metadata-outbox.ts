@@ -500,7 +500,7 @@ export class SessionMetadataOutbox {
 
   /** Re-emit the sessions a newly learned name labels; a name kept for one bot labels only that bot's sessions. */
   async emitSessionMetadataSnapshotsForDisplayName(id: string, transportScope?: string): Promise<void> {
-    if (!this.host.cpClient()) return
+    if (!this.host.cpClient() && !this.host.controlPlaneConfigured()) return
     // Only the rows this name labels: every name a restarted daemon relearns would otherwise read all of them.
     for (const row of await this.host.store().listSessionsLabelledBy(id)) {
       if (!row.acpSessionId) continue
@@ -511,6 +511,8 @@ export class SessionMetadataOutbox {
         sessionKey: row.key,
         agentId: row.agentId,
         phase: 'plan',
+        // Before the client exists there is no live send to carry the name, so the outbox keeps it until one connects.
+        ordered: !this.host.cpClient(),
         platform: row.platform as SessionKey['platform'],
         channel: row.channel,
         thread: row.thread

@@ -77,7 +77,7 @@ async function world() {
     await outbox.drainSessionMetadataSnapshots()
     return new Map(sync.mock.calls.map(([event]) => [event.sessionId, event]))
   }
-  return { database, agent, store, outbox, sync, cp, dm, channel, classify, start, events }
+  return { database, agent, host, store, outbox, sync, cp, dm, channel, classify, start, events }
 }
 
 describe('session metadata names its classification by the logical session', () => {
@@ -165,6 +165,19 @@ describe('session metadata names its classification by the logical session', () 
     expect([...seen.keys()].sort()).toEqual([w.dm.outward, w.channel.outward].sort())
     expect(seen.get(w.dm.outward)).toMatchObject({ conversationKind: 'dm', directDestination: true })
     expect(seen.get(w.channel.outward)?.conversationKind).toBe('channel')
+    w.outbox.dispose()
+    await w.store.close()
+  })
+
+  it('keeps a name learnt before the client exists in the outbox until it connects', async () => {
+    const w = await world()
+    await w.store.setDisplayName('C1', 'renamed', 1)
+    const connected = vi.spyOn(w.host, 'cpClient').mockReturnValue(undefined)
+    await w.outbox.emitSessionMetadataSnapshotsForDisplayName('C1')
+    connected.mockRestore()
+    const seen = await w.events()
+    expect([...seen.keys()]).toEqual([w.channel.outward])
+    expect(seen.get(w.channel.outward)).toMatchObject({ phase: 'plan', channelName: 'renamed' })
     w.outbox.dispose()
     await w.store.close()
   })
