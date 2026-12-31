@@ -68,7 +68,8 @@ export async function startAgentInPod(
 ) {
   const files = writeAgentFiles(skills, { controlPlane: { enabled: false } })
   const options = await podOptions({
-    ...(podHasIdentity ? { workspaceIncarnationFor: () => 'workspace:a', shimGenerationFor: () => 1 } : {}),
+    shimGenerationFor: () => 1,
+    ...(podHasIdentity ? { workspaceIncarnationFor: () => 'workspace:a' } : {}),
     ...(imageTakesSkills ? { skillClientFor: () => ({}) } : {})
   })
   const daemon = await startDaemon(files.root, options, runtimeTakesSkills ? 'claude-code' : null)

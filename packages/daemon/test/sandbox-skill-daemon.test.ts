@@ -58,7 +58,8 @@ describe('an agent in a pod does not start without its configured skill', () => 
   const skills = { managedSkills: [MANAGED_SKILL] }
 
   it('when the pod reports no workspace identity', async () => {
-    const agent = await startAgentInPod(skills, { podHasIdentity: false })
+    // With no skill support either, this error can only come from the missing identity.
+    const agent = await startAgentInPod(skills, { podHasIdentity: false, imageTakesSkills: false })
 
     const reply = agent.send('hello')
 
