@@ -307,6 +307,15 @@ describe('refusing AV1 (§7.6)', () => {
     pc.remoteDescription = { sdp: ['v=0', line('0', 'AV1', 'rtx'), line('1', 'AV1', 'VP9')].join('\r\n') }
     await pc.createAnswer()
     expect(lines.map((l) => l.prefs)).toEqual([[], NO_AV1])
+
+    // The same where the page chose an order, which holds again for the next offer.
+    const chosen = codecs('AV1', 'VP9', 'rtx')
+    for (const each of lines) each.setCodecPreferences(chosen)
+    await pc.createAnswer()
+    expect(lines.map((l) => l.prefs)).toEqual([chosen, codecs('VP9', 'rtx')])
+    pc.remoteDescription = { sdp: ['v=0', line('0', 'AV1', 'VP9')].join('\r\n') }
+    await pc.createAnswer()
+    expect(lines[0]!.prefs).toEqual(codecs('VP9', 'rtx'))
   })
 
   it('passes a finished description on untouched, and never fails a call of Meet', async () => {

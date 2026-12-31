@@ -122,7 +122,7 @@ export const screenScript = (name: string): string => String.raw`(() => {
   // Many phones and Macs cannot play AV1, so it is left out of what this browser says it can receive; if Meet sends it anyway, it is recorded all the same.
   const refuseAv1 = (Peer) => {
     const Receiver = window.RTCRtpReceiver, line = window.RTCRtpTransceiver.prototype, peer = Peer.prototype;
-    const capabilities = Receiver.getCapabilities, prefer = line.setCodecPreferences, chosen = new WeakSet();
+    const capabilities = Receiver.getCapabilities, prefer = line.setCodecPreferences, chosen = new WeakMap();
     const others = (codecs) => codecs.filter((c) => !/^video\/av1$/i.test(c.mimeType));
     const playable = (codecs) => codecs.some((c) => /^video\/(vp8|vp9|h264|h265)$/i.test(c.mimeType));
     // A line has one list for both directions, so one that sends a picture is left alone.
@@ -144,18 +144,18 @@ export const screenScript = (name: string): string => String.raw`(() => {
         if (receives(this) && playable(others(codecs))) args[0] = others(codecs);
       } catch (e) {}
       const done = prefer.apply(this, args);
-      // An empty list gives the choice back to the browser.
-      if (codecs && codecs.length) chosen.add(this);
+      // Kept with AV1, for an offer of nothing else; an empty list gives the choice back to the browser.
+      if (codecs && codecs.length) chosen.set(this, codecs);
       else chosen.delete(this);
       return done;
     };
     const settle = (pc) => {
       try {
-        const list = others(capabilities.call(Receiver, 'video').codecs);
-        if (!playable(list)) return;
+        const all = capabilities.call(Receiver, 'video').codecs;
         for (const t of pc.getTransceivers()) {
           try {
-            if (!chosen.has(t) && receives(t)) prefer.call(t, onlyAv1(pc, t) ? [] : list);
+            const list = others(chosen.get(t) || all);
+            if (receives(t) && playable(list)) prefer.call(t, onlyAv1(pc, t) ? chosen.get(t) || [] : list);
           } catch (e) {}
         }
       } catch (e) {}
