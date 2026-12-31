@@ -4831,6 +4831,36 @@ describe('Daemon session retention GC (#485)', () => {
       }
     })
 
+    it('judges a reclaimed session again while its directory is on this disk, as another daemon sharing the store stamped it', async () => {
+      const clock = new FakeClock()
+      const daemon = new Daemon({
+        slackAppFactory: fakeSlackAppFactory(),
+        root: scaffold({}, { retention: '90d', workspaceRetention: '7d' }),
+        hostFactory: () => quietHost() as any,
+        clock
+      })
+      await daemon.start()
+      await sweepRetention(daemon)
+      fakeMicrosandbox(daemon)
+      const cleanup = vi.spyOn(daemon as any, 'cleanupSessionWorktree')
+      try {
+        await seedSession(daemon, 'elsewhere', 'closed', clock.now())
+        clock.advance(8 * DAY)
+        await sweepRetention(daemon)
+        expect(cleanup).toHaveBeenCalledTimes(1)
+        expect((await (daemon as any).store.getSession('elsewhere')).workspaceReclaimedAt).toBe(clock.now())
+
+        // The other daemon's copy of the directory: the stamp alone no longer skips it.
+        const agentDir: string = (daemon as any).agents.get('bot-a').dir
+        mkdirSync(join(agentDir, 'sessions', sessionKeyDirName('elsewhere'), 'workspace'), { recursive: true })
+        clock.advance(DAY)
+        await sweepRetention(daemon)
+        expect(cleanup).toHaveBeenCalledTimes(2)
+      } finally {
+        await daemon.stop()
+      }
+    })
+
     it('judges a session again after new activity, and keeps a workspace holding work with its sandbox', async () => {
       const clock = new FakeClock()
       const daemon = new Daemon({
