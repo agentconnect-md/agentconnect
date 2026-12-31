@@ -378,7 +378,9 @@ export class Screens {
       sure: match.sure,
       listed: !!match.share,
       w: size?.w,
-      h: size?.h
+      h: size?.h,
+      // Meet may still send AV1, which many phones and Macs cannot play.
+      codec: size?.codec
     })
   }
 
