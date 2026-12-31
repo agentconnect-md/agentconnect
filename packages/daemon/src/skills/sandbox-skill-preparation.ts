@@ -1,9 +1,7 @@
 // Skills for an agent that runs in a sandbox: a pod of the pool, a session placed on an executor, or a local VM.
 import { createHash, randomUUID } from 'node:crypto'
 import type { AgentSkillEntry } from '@agentconnect.md/protocol'
-import type { Clock } from '@agentconnect.md/connection'
 import type { Agent } from '../agents/agent-schema.js'
-import type { CpClient } from '../cp/client.js'
 import type { LocalExecutor } from '../execution/local-executor.js'
 import type { SandboxSubject } from '../k8s/sandbox-identity.js'
 import type { K8sRuntimePlane } from '../k8s/runtime-plane.js'
@@ -16,7 +14,6 @@ import type { WorkspaceManager } from '../workspace/workspace-manager.js'
 import type { GitSkillSourceCache } from './git-skill-source-cache.js'
 import type { LocalSkillSource } from './install-skills.js'
 import type { SkillSourceFailureEntry } from './skill-source-failure.js'
-import { formatErr } from '../daemon/text.js'
 import { microsandboxSkillTarget } from '../microsandbox/shim.js'
 import {
   BUILTIN_SKILL_KEY_PREFIX,
@@ -24,19 +21,24 @@ import {
   isMigratedBuiltinGitSkillSource,
   reserveBuiltinSkills
 } from './builtin-skills.js'
-import { ClusterSkillCoordinator, clusterSkillSupportRequired } from './cluster-skill-coordinator.js'
+import {
+  ClusterSkillCoordinator,
+  clusterSkillSupportRequired,
+  type ClusterSkillJournalStore
+} from './cluster-skill-coordinator.js'
 import { acceptedDreamSkillSources } from './dream-skills.js'
-import { inPodSkillDeps, type InPodSkillHost } from './in-pod-skill-deps.js'
+import { inPodSkillDeps, type InPodSkillHost, type PodSkillPlane } from './in-pod-skill-deps.js'
 import { legacySandboxSkillLedger } from './sandbox-skill-ledger.js'
 import { reconcileSandboxSkillSources, type SandboxSkillReconcileDeps } from './sandbox-skill-reconcile.js'
 import { acquireGitSkillSource } from './skill-git-source.js'
 import { cwdWorkspaceIncarnation } from './workspace-incarnation.js'
 
-/** The daemon state the reconciler reads, always at the time of use: most of it is set after construction. */
+/** The daemon state skill preparation reads, always at the time of use: most of it is set after construction. */
 export interface SandboxSkillHost extends InPodSkillHost {
   log(): Logger
-  clock(): Clock
-  store(): LocalStore
+  store(): ClusterSkillJournalStore &
+    Pick<LocalStore, 'clusterSkillLedger' | 'nextSandboxGeneration' | 'projectDutyWriteFence'>
+  k8sPlane(): (SkillPlane & PodSkillPlane) | undefined
   daemonId(): string | undefined
   /** Where a daemon that installed skills from the host kept its install ledgers. */
   skillInstallsDir(): string
@@ -56,7 +58,7 @@ export interface SandboxSkillHost extends InPodSkillHost {
   gitSkillSources(): Pick<GitSkillSourceCache, 'resolve'> | undefined
   /** The commit a tracking Git skill ref points at now, or null when unknown. */
   trackedGitSkillCommit(entry: AgentSkillEntry, agentId: string): Promise<string | null>
-  reportSkillStatus(status: Parameters<CpClient['emitAgentSkillStatus']>[0]): void
+  reportSkillSourceFailures(agentId: string, failed: SkillSourceFailureEntry[]): void
 }
 
 /** The term under which a duty holder writes a group's ledgers. */
@@ -87,8 +89,8 @@ interface SandboxPeer {
   pod?: SandboxSubject
 }
 
-/** Installs and retires the skills of agents that run in a sandbox, each through that sandbox's shim. */
-export class SandboxSkillReconciler {
+/** Prepares the skills of each sandbox launch: its shim, its ledger key and the authority to write, then one reconcile. */
+export class SandboxSkillPreparation {
   private readonly localAuthorities = new Map<string, Promise<LocalAuthority>>()
 
   constructor(private readonly host: SandboxSkillHost) {}
@@ -150,20 +152,6 @@ export class SandboxSkillReconciler {
       })
       return [...(ledger?.roots.map((root) => root.path) ?? []), '.agentconnect/cluster-skill-state']
     })
-  }
-
-  /** The commit a tracking Git skill ref points at now, or null when unknown (the installed commit then stands). */
-  trackedGitSkillCommit(entry: AgentSkillEntry, agent: Agent): Promise<string | null> {
-    return this.host.trackedGitSkillCommit(entry, agent.id)
-  }
-
-  /** D→C `agent/skill-status` after a completed skill reconcile: names and codes only, best-effort (source-cache.md §11). */
-  reportSkillSourceFailures(agentId: string, failed: SkillSourceFailureEntry[]): void {
-    try {
-      this.host.reportSkillStatus({ agentId, failed, ts: new Date(this.host.clock().now()).toISOString() })
-    } catch (err) {
-      this.host.log().warn(`skills: source status for "${agentId}" not reported: ${formatErr(err)}`)
-    }
   }
 
   /** Bring one launch's skills in line with the agent's; throws rather than start an agent without a skill it configures. */
@@ -233,7 +221,7 @@ export class SandboxSkillReconciler {
     return {
       store: this.host.store(),
       log: this.host.log(),
-      trackedCommit: (entry) => this.trackedGitSkillCommit(entry, agent),
+      trackedCommit: (entry) => this.host.trackedGitSkillCommit(entry, agent.id),
       acquire: (entry, plannedCommit, destination) => {
         const cache = this.host.gitSkillSources()
         if (cache) return cache.resolve(entry, plannedCommit, credential)
@@ -241,7 +229,7 @@ export class SandboxSkillReconciler {
         return acquireGitSkillSource(pinned, { ...credential, destination })
       },
       ...(client.gitInPod && pod ? { inPod: inPodSkillDeps(this.host, agent, pod) } : {}),
-      reportSourceFailures: (failures) => this.reportSkillSourceFailures(agent.id, failures)
+      reportSourceFailures: (failures) => this.host.reportSkillSourceFailures(agent.id, failures)
     }
   }
 

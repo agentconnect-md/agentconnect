@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSkillEntry } from '@agentconnect.md/protocol'
 import type { Agent } from '../src/agents/agent-schema.js'
+import type { GitRunner } from '../src/workspace/git-runner.js'
 import { inPodSkillDeps, type InPodSkillHost } from '../src/skills/in-pod-skill-deps.js'
 
 const COMMIT = 'a'.repeat(40)
 const POD = 'agent-a/pod'
 
 /** A daemon with none of the optional parts started, except what a test names. */
-function host(parts: Record<string, unknown> = {}): InPodSkillHost {
+function host(parts: Partial<InPodSkillHost> = {}): InPodSkillHost {
   return {
     workspaces: () => ({ managedCredentialProvider: () => 'github' }),
     k8sPlane: () => undefined,
@@ -15,7 +16,7 @@ function host(parts: Record<string, unknown> = {}): InPodSkillHost {
     gitSkillRefPlans: () => undefined,
     skillCachePlan: () => undefined,
     ...parts
-  } as InPodSkillHost
+  }
 }
 
 const agent = (workspace: Record<string, unknown> = {}) =>
@@ -30,12 +31,14 @@ const skill = (source: string, rest: Partial<AgentSkillEntry> = {}): AgentSkillE
 
 describe('naming the commit of a Git Source', () => {
   it("uses the daemon's own resolution, for this agent", async () => {
-    const plan = async (_entry: AgentSkillEntry, agentId: string) => ({ ok: true, commit: COMMIT, agentId })
-    const deps = inPodSkillDeps(host({ gitSkillRefPlans: () => plan }), agent(), POD)
+    const plan = { ok: true as const, commit: COMMIT, pinned: false, credentialed: true }
+    const resolve = async (_entry: AgentSkillEntry, agentId: string) =>
+      agentId === 'agent-a' ? plan : { ok: false as const }
+    const deps = inPodSkillDeps(host({ gitSkillRefPlans: () => resolve }), agent(), POD)
 
     const resolved = await deps.resolve(skill('acme/skills'))
 
-    expect(resolved).toEqual({ ok: true, commit: COMMIT, agentId: 'agent-a' })
+    expect(resolved).toEqual(plan)
   })
 
   it('names none before the daemon can resolve refs', async () => {
@@ -47,7 +50,9 @@ describe('naming the commit of a Git Source', () => {
   })
 
   it('lets a pod with a Git runner resolve a Source itself', async () => {
-    const plane = { podGitRunner: (subject: string) => (subject === POD ? {} : undefined) }
+    // A pinned commit is taken as given, so the runner is never used.
+    const runner = {} as GitRunner
+    const plane = { podGitRunner: (subject: string) => (subject === POD ? runner : undefined) }
     const deps = inPodSkillDeps(host({ k8sPlane: () => plane }), agent(), POD)
 
     const resolved = await deps.resolveInPod?.(skill('https://git.example.test/acme/skills.git', { ref: COMMIT }))
@@ -136,7 +141,7 @@ describe('cache plans', () => {
 describe('a public Source stays on the daemon', () => {
   const gitWorkspace = { mode: 'git-repo', gitRepo: 'https://github.com/Acme/Workspace.git' }
   const additional = (provider: string) => ({ additionalRepos: [{ provider, repoFullName: 'Acme/Extra' }] })
-  const otherProvider = { workspaces: () => ({ managedCredentialProvider: () => 'gitlab' }) }
+  const otherProvider = { workspaces: () => ({ managedCredentialProvider: () => 'gitlab' as const }) }
 
   it.each([
     ["it is the agent's workspace repository", gitWorkspace, 'acme/workspace'],

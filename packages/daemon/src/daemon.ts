@@ -949,7 +949,7 @@ import {
   type SkillRefPlan
 } from './skills/skill-ref-resolution.js'
 import { configureInstanceSkillReads } from './skills/instance-skill-source.js'
-import { SandboxSkillReconciler, type SandboxSkillHost } from './skills/sandbox-skill-reconciler.js'
+import { SandboxSkillPreparation, type SandboxSkillHost } from './skills/sandbox-skill-preparation.js'
 import type { SkillSourceFailureEntry } from './skills/skill-source-failure.js'
 import {
   OutputConverger,
@@ -2595,8 +2595,8 @@ export class Daemon {
   // Grant admission, install, and the platform convergence a duty change needs — the timing-critical
   // half of the lease path, with its own in-flight state (cp/duty-coordinator.ts).
   private readonly dutyCoordinator = new DutyCoordinator(this.dutyHost())
-  // Skills installed in pods, placed sessions and VMs, with the write authority of a daemon that holds no duty (skills/sandbox-skill-reconciler.ts).
-  private readonly sandboxSkills = new SandboxSkillReconciler(this.sandboxSkillHost())
+  // Skills installed in pods, placed sessions and VMs, with the write authority of a daemon that holds no duty (skills/sandbox-skill-preparation.ts).
+  private readonly sandboxSkills = new SandboxSkillPreparation(this.sandboxSkillHost())
   // Chat members' editor verdicts on synced integrations, asked of the CP and cached briefly (agents/chat-actor.ts).
   private readonly chatActors = new ChatActors({
     ask: async (agentId, integrationId, userId) => await this.askChatActor(agentId, integrationId, userId),
@@ -9916,10 +9916,9 @@ export class Daemon {
       managedSkills: async (value: Agent) => (await this.managedSkillCache?.resolve(value)) ?? [],
       skillsStateDir: join(this.root, 'skill-installs'),
       skillsAgentId: this.runtimeCatalog.entries[agent.runtime]?.skillsAgentId ?? null,
-      resolveGitSkillRef: (entry: AgentSkillEntrySchema, value: Agent) =>
-        this.sandboxSkills.trackedGitSkillCommit(entry, value),
+      resolveGitSkillRef: (entry: AgentSkillEntrySchema, value: Agent) => this.trackedGitSkillCommit(entry, value.id),
       reportSkillSourceFailures: (value: Agent, failures: SkillSourceFailureEntry[]) =>
-        this.sandboxSkills.reportSkillSourceFailures(value.id, failures)
+        this.reportSkillSourceFailures(value.id, failures)
     }
     // §11: the session a per-session host serves gets its own clones, never a worktree of the primary.
     return request
@@ -10026,6 +10025,20 @@ export class Daemon {
             ? proxy.mcpGrantTunnelRoutes(agentId)
             : []
     return routes.length > 0 ? { routes, ca: this.credentialProxy.ca.certPem } : undefined
+  }
+
+  /** D→C `agent/skill-status` after a completed skill reconcile: names and codes only, best-effort (source-cache.md §11). */
+  private reportSkillSourceFailures(agentId: string, failed: SkillSourceFailureEntry[]): void {
+    try {
+      this.cpClient?.emitAgentSkillStatus?.({ agentId, failed, ts: new Date(this.clock.now()).toISOString() })
+    } catch (err) {
+      this.log.warn(`skills: source status for "${agentId}" not reported: ${formatErr(err)}`)
+    }
+  }
+
+  /** The commit a tracking Git skill ref points at now, or null when unknown (the installed commit then stands). */
+  private trackedGitSkillCommit(entry: AgentSkillEntrySchema, agentId: string): Promise<string | null> {
+    return this.gitSkillRefs?.(entry, agentId) ?? Promise.resolve(null)
   }
 
   /**
@@ -24173,7 +24186,6 @@ export class Daemon {
   private sandboxSkillHost(): SandboxSkillHost {
     return {
       log: () => this.log,
-      clock: () => this.clock,
       store: () => this.store,
       daemonId: () => this.cfg.daemonId,
       skillInstallsDir: () => join(this.root, 'skill-installs'),
@@ -24190,8 +24202,8 @@ export class Daemon {
       vmSessionFor: (environmentId) => this.localExecutor?.sessionFor(environmentId),
       managedSkills: async (agent) => (await this.managedSkillCache?.resolve(agent)) ?? [],
       gitSkillSources: () => this.gitSkillSources,
-      trackedGitSkillCommit: (entry, agentId) => this.gitSkillRefs?.(entry, agentId) ?? Promise.resolve(null),
-      reportSkillStatus: (status) => this.cpClient?.emitAgentSkillStatus?.(status),
+      trackedGitSkillCommit: (entry, agentId) => this.trackedGitSkillCommit(entry, agentId),
+      reportSkillSourceFailures: (agentId, failed) => this.reportSkillSourceFailures(agentId, failed),
       k8sPlane: () => this.k8sPlane,
       credentialProxy: () => this.credentialProxy?.proxy,
       gitSkillRefPlans: () => this.gitSkillRefPlans,

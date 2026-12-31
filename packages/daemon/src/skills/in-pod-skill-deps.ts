@@ -17,11 +17,14 @@ import { isCredentialedSkillSource, type SkillRefPlan } from './skill-ref-resolu
 // One pod-local skill ref listing, the same bound the daemon's own ref naming has.
 const POD_SKILL_REF_TIMEOUT_MS = 10_000
 
+/** What the in-pod path asks of the pool's plane. */
+export type PodSkillPlane = Pick<K8sRuntimePlane, 'podGitRunner' | 'codehostRouting'>
+
 /** The daemon state the in-pod path reads, each absent until that part of the daemon has started. */
 export interface InPodSkillHost {
   workspaces(): Pick<WorkspaceManager, 'managedCredentialProvider'>
-  k8sPlane(): K8sRuntimePlane | undefined
-  credentialProxy(): CredentialProxy | undefined
+  k8sPlane(): PodSkillPlane | undefined
+  credentialProxy(): Pick<CredentialProxy, 'skillPlaceholderFor' | 'skillTunnelRoutes'> | undefined
   gitSkillRefPlans(): ((entry: AgentSkillEntry, agentId: string) => Promise<SkillRefPlan>) | undefined
   skillCachePlan(): ReturnType<typeof createSkillCachePlanner> | undefined
 }
