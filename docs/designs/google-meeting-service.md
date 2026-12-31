@@ -1606,10 +1606,24 @@ There is no limit on how many are recorded. Two at once cost no sound (below), a
 all video stops.
 
 **How it is recorded.** The page script gives the received stream to a `MediaRecorder` that keeps Meet's own
-encoding (AV1 or VP9, in WebM), so nothing is encoded again and text stays as sharp as Meet sent it. The
+encoding (in WebM), so nothing is encoded again and text stays as sharp as Meet sent it. The
 runner drains it as it drains the page's other data, and asks for full pictures at most once a minute, since
 each request reaches the presenter's browser. The screen of the display is never captured, so the browser's
 address bar with the meeting's link, the chat and the faces cannot be in the file.
+
+**No AV1** (the owner, 2026-12-31). iPhones before the 15 Pro and Macs before the M3 cannot play it, and VP9 plays on every
+device the app supports. So in a meeting that may record shared screens, the page script leaves AV1 out of what the
+browser says it can receive: out of the list that Meet's page reads, and out of each video line that only receives. Audio, what the browser sends and
+the entries for retransmission stay. Where Meet offers nothing but AV1 on a line, or sends it anyway, it is received and
+recorded as before.
+
+- Meet should then send VP9, or VP8, and both are kept as they come. H.264 and H.265 do not fit in WebM, so the browser encodes
+  only those again, as VP9, which costs sharpness and processor time.
+- One recorder holds one encoding. When Meet changes it during a share, the file ends and a new one of the same share
+  begins; a second change in the same share counts as a recorder that failed twice (below).
+- Whether Meet obeys is **not proven**. `screen-started` logs the encoding that arrives.
+- The files get larger, and the presenter's browser may have to send VP9 where it sent AV1.
+- There is no switch for this alone; `meetingService.screenRecording.enabled` turns it off together with the recording.
 
 **The large page.** Meet sends a share no larger than its place in the page. While any share is being
 recorded the page is given a size of 2720x1530, through DevTools and without a larger display, and
@@ -1655,7 +1669,7 @@ screen is above the player, in step with it and without sound of its own.
 - Every recording has the console's own controls, since the browser's give no place for these stretches: one row with
   play, the time, the volume, the speed and the download, and the bar below it over the full width. The volume's slider opens
   on hover or keyboard focus. A phone gets only a mute button for the volume, since it has keys for it.
-- Safari plays AV1 only on Apple devices with a decoder for it. On the others the picture says that it cannot be
+- Safari plays AV1, which older recordings have, only on Apple devices with a decoder for it. On the others the picture says that it cannot be
   played, and the file can be downloaded.
 - The picture is moved when it is more than a second away from the sound, and otherwise catches up by its speed.
 
@@ -4510,6 +4524,7 @@ On live Meet, on the test deployment, with the owner's agreement:
 - a command typed in an ordinary meeting of a signed-in bot: the log says whether the channel, the pop-up or both
   had it (§7.6);
 - the line of each share, and how long a dropped share is away when it comes back by itself;
+- the encoding in `screen-started` is not AV1, and the picture and the others in the call are as before;
 - text of 14 pixels readable on the large page; all the sound played with 2 cores; playback in Safari.
 
 **A join at a later time** (§14.1):
