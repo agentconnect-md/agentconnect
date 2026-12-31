@@ -704,7 +704,7 @@ Consistent with §4.1 (`builtinSkillSources()` returning `[]`), two call sites c
    // After (remove builtinSkillSources()):
    managedSkills: async (value: Agent) => (await this.managedSkillCache?.resolve(value)) ?? [],
    ```
-2. **`reconcileSandboxSkills` (`packages/daemon/src/daemon.ts:9499-9524`, K8s Sandbox Pod / VM path)**:
+2. **`reconcileSandboxSkills` (`packages/daemon/src/skills/sandbox-skill-reconciler.ts`, K8s Sandbox Pod / VM path)**:
    Remove `const builtins = await builtinSkillSources()` and the `withBuiltins` retry wrapper, running a single reconcile over `reserveBuiltinSkills([...managed, ...dreamed], ...)`.
 3. **Accepted behavior on bridge-less runtimes (`sessionMcpServers: 'unsupported'`)**:
    - As recorded in §3.3.1, runtimes with `sessionMcpServers: 'unsupported'` (`openclaw`) do not attach the daemon MCP bridge (`daemon.ts:6327`) and therefore cannot use `shareFile`, `agentconnect-admin`, or `readSkill`. We do not maintain a separate disk-installation path for the four built-in system skills on `openclaw`.
@@ -767,7 +767,7 @@ export function isMigratedBuiltinGitSkillSource(entry: {
 
 - **Filter injection points**:
   1. `packages/daemon/src/skills/install-skills.ts:203` (inside `installSkillsLocked` when iterating `wireGitSources`): if `isMigratedBuiltinGitSkillSource(parsed.data)` is `true`, `continue` immediately (excluding it from `gitSources`, making zero GitHub API calls, and reporting no `sourceFailures`).
-  2. `packages/daemon/src/skills/sandbox-skill-reconcile.ts:120` (filtering `input.skills` in `reconcileSandboxSkillSources`) and `packages/daemon/src/daemon.ts:9466` (computing `effectiveGitSkills` in `reconcileSandboxSkills`): filter with `!isMigratedBuiltinGitSkillSource(entry)`.
+  2. `packages/daemon/src/skills/sandbox-skill-reconcile.ts:120` (filtering `input.skills` in `reconcileSandboxSkillSources`) and `packages/daemon/src/skills/sandbox-skill-reconciler.ts` (computing `effectiveGitSkills` in `reconcileSandboxSkills`): filter with `!isMigratedBuiltinGitSkillSource(entry)`.
 
 ### 6.3 `reserveBuiltinSkills` name-collision protection and custom fork semantics
 

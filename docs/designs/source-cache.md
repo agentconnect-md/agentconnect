@@ -95,7 +95,7 @@ Non-goals:
 | Git in the pod gets credentials on demand from the daemon through the `agent` tunnel; nothing long-lived | `shim/git-credential.ts`, `shim/tunnel.ts` (`agent`, `mcp`)                             |
 | GitHub and GitLab scoped tokens are already minted by the CP                                             | `gitlab/gitcred.service.ts`, `cp/agent-channel-server.ts`                               |
 | The runtime image bundles `skills@1.5.21`; the shim runs it in a per-source offline cell                 | `shim/skill-handler.ts`, `skills/skills-cli-cell.ts`                                    |
-| Cluster skill ledgers are keyed by (agent, SandboxClaim UID)                                             | `daemon.ts` `reconcileClusterSkills`, `local-store.ts`                                  |
+| Cluster skill ledgers are keyed by (agent, SandboxClaim UID)                                             | `skills/sandbox-skill-reconciler.ts` `reconcileClusterSkills`, `local-store.ts`         |
 | The pool's durable store is the data-plane Postgres                                                      | [cloud-data-plane-postgres.md](cloud-data-plane-postgres.md)                            |
 | Skill preview already degrades to `resolvable:false` (whole-source enablement only)                      | `control-plane/src/http/routes/skill-sources.ts`                                        |
 
