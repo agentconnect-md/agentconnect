@@ -135,6 +135,7 @@
     "secrets:shred": "tsx --env-file-if-exists=../../.env src/secrets/shred-cli.ts",
     "start": "node dist/index.js",
     "test": "pnpm run test:unit && pnpm run test:int",
+    "test:coverage": "vitest run --coverage.enabled",
     "test:int": "vitest run --project integration",
     "test:unit": "vitest run --project unit",
     "test:watch": "vitest",

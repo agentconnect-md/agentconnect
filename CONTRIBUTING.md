@@ -26,6 +26,16 @@ pnpm --filter @agentconnect.md/control-plane dev
 pnpm --filter @agentconnect.md/web dev
 ```
 
+The daemon, control-plane and web packages have a `test:coverage` script. Pass the
+source to report on and, optionally, the tests to run:
+
+```bash
+pnpm --filter @agentconnect.md/daemon test:coverage --coverage.include='src/skills/**' test/sandbox-skill-reconcile.test.ts
+```
+
+Use `--coverage.include` so files that no test loads are listed too. The HTML report
+is written to the package's git-ignored `coverage/` folder. Coverage does not gate CI.
+
 `pnpm build` builds every package once in dependency order. A package's `build`
 command includes its workspace dependencies; `build:package` only compiles that
 package and is used when the caller already selects the complete dependency closure.
