@@ -58,6 +58,7 @@ const INTEGRATION: IntegrationRecord = {
   status: 'active',
   createdAt: new Date('2026-01-01T00:00:00Z')
 }
+const OTHER_AGENT = AgentId('77777777-7777-4777-8777-777777777778')
 const SECRET = { botToken: 'xoxb-abc', appToken: 'xapp-def', signingSecret: null }
 
 /** A socket-transport bot row — the direct-mode fork the projector applies. Only
@@ -708,7 +709,7 @@ describe('By decision projection (decisions.md §7.1)', () => {
       INTEGRATION,
       bot({ transport: 'http' }),
       SECRET,
-      rows(),
+      rows().map((row) => ({ ...row, agentId: INTEGRATION.agentId })),
       RESTRICTED
     )
     expect(gated?.core.bindRules).toContainEqual({ channel: 'C1', match: { kind: 'decision' } })
@@ -718,7 +719,13 @@ describe('By decision projection (decisions.md §7.1)', () => {
 
 describe('shared-bot router projection on member specs (decisions.md §7.1)', () => {
   const router = { type: 'shared_bot_routing' as const }
-  const routing = { decisionId: 'd1', enabled: true, needsReview: false, botShared: true }
+  const routing = {
+    decisionId: 'd1',
+    enabled: true,
+    needsReview: false,
+    botShared: true,
+    targetAgentIds: [INTEGRATION.agentId]
+  }
   const routedRow = (channelId: string, over: Partial<IntegrationChannelRecord> = {}): IntegrationChannelRecord => ({
     ...channel(channelId, 'mention'),
     trigger: 'decision',
@@ -759,6 +766,55 @@ describe('shared-bot router projection on member specs (decisions.md §7.1)', ()
       RESTRICTED
     )
     expect(gated?.core.bindRules).toEqual([{ channel: 'R1', match: { kind: 'decision' } }])
+  })
+
+  it('gives a gated member no rule where the routing names only other agents and it is not the owner', async () => {
+    const gated = await httpIntegrationToSpec(
+      PLATFORMS,
+      NO_SESSION_SYNC,
+      INTEGRATION,
+      bot({ transport: 'http' }),
+      SECRET,
+      [routedRow('R1', { decisionRouting: { ...routing, targetAgentIds: [OTHER_AGENT] } })],
+      RESTRICTED
+    )
+    expect(gated?.core.bindRules).toEqual([])
+  })
+})
+
+describe('a shared bot’s gated member rules (resource-visibility.md §14.3)', () => {
+  const owned = (row: IntegrationChannelRecord, agentId: AgentId | null): IntegrationChannelRecord => ({
+    ...row,
+    agentId
+  })
+  const rows = () => [
+    owned(channel('C1', 'mention'), INTEGRATION.agentId),
+    owned(channel('C2', 'mention'), OTHER_AGENT),
+    owned(channel('C3', 'any'), null),
+    owned(channel('D1', 'any', 'im'), null)
+  ]
+
+  it('cover the conversations it owns, never one whose trigger its row only repeats', async () => {
+    const spec = await httpIntegrationToSpec(
+      PLATFORMS,
+      NO_SESSION_SYNC,
+      INTEGRATION,
+      bot({ transport: 'http' }),
+      SECRET,
+      rows(),
+      RESTRICTED
+    )
+    expect(spec?.core.bindRules).toEqual([{ channel: 'C1', match: { kind: 'mention' } }])
+  })
+
+  it('leave a direct bot, whose rows name no owner, with every enabled conversation', async () => {
+    const spec = await specOf(
+      INTEGRATION,
+      SECRET,
+      rows().map((row) => owned(row, null)),
+      RESTRICTED
+    )
+    expect(spec.core.bindRules.map((rule) => rule.channel)).toEqual(['C1', 'C2', 'C3', 'D1'])
   })
 })
 

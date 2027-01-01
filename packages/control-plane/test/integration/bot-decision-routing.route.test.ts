@@ -252,6 +252,33 @@ describe('PUT /bots/:id/decision-routing', () => {
     })
   })
 
+  it('ships a restricted member rules only where it owns the conversation or the router can select it (§14.3)', async () => {
+    const { botId, a, b } = await seedBot()
+    await prisma.agent.update({
+      where: { id: b.agentId },
+      data: { visibility: 'restricted', sharedWith: [DEFAULT_OWNER_ID] }
+    })
+    const { app, spy } = appWith()
+    const decisionId = await createDecision(app)
+    const rulesAfter = async (target: string) => {
+      const res = await put(app, botId, {
+        config: routingConfig(decisionId, a.agentId, target),
+        channelIds: ['C1'],
+        removals: []
+      })
+      expect(res.statusCode, res.body).toBe(200)
+      const granted: string[] = []
+      for (const id of ['C1', 'C2', 'C3', 'D1'])
+        if (await app.deps.httpBot.memberGranted(botId, b.integrationId, id)) granted.push(id)
+      const rules = spy.upserts.filter(({ u }) => u.integrationId === b.integrationId).at(-1)!.u.core.bindRules
+      expect(rules.map((rule) => rule.channel)).toEqual(granted)
+      return rules
+    }
+    // Every row of this member repeats the first install's trigger; the router alone grants it C1.
+    expect(await rulesAfter(b.agentId)).toEqual([{ channel: 'C1', match: { kind: 'decision' } }])
+    expect(await rulesAfter(a.agentId)).toEqual([])
+  })
+
   it('refuses additions while current daemons lack decision-routing-v1, but pauses and config saves succeed', async () => {
     const { botId, a, b } = await seedBot()
     const { app } = appWith({ daemon: CURRENT })

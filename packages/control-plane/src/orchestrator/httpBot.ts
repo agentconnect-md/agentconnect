@@ -68,6 +68,7 @@ import { ControlSender, NoConnection } from './outbound.js'
 import {
   blockedBotSenderEntries,
   defaultMemberOf,
+  isConversationGated,
   isGatedAgent,
   httpIntegrationToSpec,
   placedMembers
@@ -234,6 +235,21 @@ export function conversationOwnerRow(
         rows.find((row) => row.integrationId === owner.id) ??
         rows[0])
     : undefined
+}
+
+/** Whether a relay session key (`channel/thread`) names this channel; compared whole, since a channel id may itself contain '/'. */
+const inChannel =
+  (sessionKey: string) =>
+  (channelId: string): boolean =>
+    sessionKey === channelId || sessionKey.startsWith(`${channelId}/`)
+
+/** Whether a member holds a grant in a conversation: a route scoped there, its default seat, or a By decision routing that can select it. */
+function holdsGrant(table: Compiled, agentId: string, here: (channelId: string) => boolean): boolean {
+  return (
+    table.routes.some((route) => route.agentId === agentId && !!route.scope?.channel && here(route.scope.channel)) ||
+    table.conversationDefaults.some((seat) => seat.agentId === agentId && here(seat.channel)) ||
+    table.routedConversations.some((c) => here(c.channel) && c.targetAgentIds?.includes(agentId) === true)
+  )
 }
 
 /** How long relays hold the room-opening window when no report closes it (§14.10); a crashed creation then falls back to the Off default. */
@@ -642,6 +658,7 @@ export class HttpBotOrchestrator {
    * thread to the same agent. The CP is the single writer.
    */
   async recordThreadAssign(m: RcThreadAssign): Promise<void> {
+    if (!(await this.threadReportAllowed(m))) return
     await this.threads.upsert(BotId(m.botId), m.sessionKey, AgentId(m.agentId), DaemonId(m.daemonId))
     await this.threads.upsertParticipant(BotId(m.botId), m.sessionKey, AgentId(m.agentId), DaemonId(m.daemonId))
     this.broadcast((ch) =>
@@ -651,6 +668,7 @@ export class HttpBotOrchestrator {
 
   /** Persist and broadcast one room member without changing single-owner affinity. */
   async recordThreadParticipant(m: RcThreadParticipant): Promise<void> {
+    if (!(await this.threadReportAllowed(m))) return
     await this.threads.upsertParticipant(BotId(m.botId), m.sessionKey, AgentId(m.agentId), DaemonId(m.daemonId))
     this.broadcast((ch) =>
       ch.send('rc/participant-assign', {
@@ -675,17 +693,17 @@ export class HttpBotOrchestrator {
    *  Participants stay out of it: a stop is delivered to the one holder, never fanned. */
   async lookupThread(m: RcThreadLookup): Promise<RcThreadLookupOk> {
     if (m.mode === 'stop') return this.lookupBoundThread(m)
-    const channel = m.sessionKey.slice(0, Math.max(m.sessionKey.indexOf('/'), 0)) || m.sessionKey
+    const allowed = this.threadTargetCheck(m.botId, m.sessionKey)
     const participants = (
       await Promise.all(
         (await this.threads.participants(BotId(m.botId), m.sessionKey)).map(async (participant) =>
-          (await this.threadTargetAllowed(m.botId, channel, participant.agentId)) ? participant : null
+          (await allowed(participant.agentId)) ? participant : null
         )
       )
     ).filter((participant): participant is NonNullable<typeof participant> => participant !== null)
     const t = await this.threads.get(BotId(m.botId), m.sessionKey)
     if (t) {
-      if (!(await this.threadTargetAllowed(m.botId, channel, t.agentId))) {
+      if (!(await allowed(t.agentId))) {
         return { botId: m.botId, sessionKey: m.sessionKey, target: null, participants }
       }
       return {
@@ -715,7 +733,8 @@ export class HttpBotOrchestrator {
       }
       // The session names the agent; the member serving it is resolved live, so this fallback
       // covers a pool agent — whose row names no machine — as well as a machine-placed one.
-      const target = owner && !ambiguous ? await this.threadOwnerTarget(m.botId, channel, owner.agentId) : null
+      const target =
+        owner && !ambiguous && (await allowed(owner.agentId)) ? await this.threadOwnerTarget(owner.agentId) : null
       if (target) {
         return {
           botId: m.botId,
@@ -785,34 +804,36 @@ export class HttpBotOrchestrator {
     })
   }
 
-  /** The addressable target for a thread owner, or null when the gate refuses it or nothing is
-   *  routable. `routableDaemon` and not `servingDaemon`: this seeds relay ingress affinity, so a
-   *  member that holds the agent but has not yet reported it must not be named. */
-  private async threadOwnerTarget(
-    botId: string,
-    channel: string,
-    agentId: string
-  ): Promise<{ agentId: string; daemonId: string } | null> {
-    if (!(await this.threadTargetAllowed(botId, channel, agentId))) return null
+  /** The addressable target for an allowed thread owner; `routableDaemon`, since relay affinity must not name a member that has not yet reported the agent. */
+  private async threadOwnerTarget(agentId: string): Promise<{ agentId: string; daemonId: string } | null> {
     const agent = await this.agents.getUnscoped(AgentId(agentId))
     if (!agent) return null
     const daemonId = await this.placement.routableDaemon({ ...agent, id: agent.id })
     return daemonId ? { agentId, daemonId } : null
   }
 
-  /** §14 conversation-gating check for the thread-lookup backstop: a non-gated
-   *  target is always allowed; a gated target needs its install's row for this
-   *  conversation to be enabled (trigger ≠ off). Fail-closed on missing rows. */
-  private async threadTargetAllowed(botId: string, channel: string, agentId: string): Promise<boolean> {
-    const agent = await this.agents.getUnscoped(AgentId(agentId))
-    if (!agent) return false
-    if (!isGatedAgent(agent)) return true
-    const installs = await this.integrations.listForBot(BotId(botId))
-    const install = installs.find((i) => i.agentId === agentId)
-    if (!install) return false
-    const rows = await this.channels.listForBot(BotId(botId))
-    const row = rows.find((c) => c.integrationId === install.id && c.channelId === channel)
-    return !!row && row.trigger !== 'off'
+  /** §14 gate for the agents one thread names: a gated one needs a grant in the compiled table, read at most once; a missing agent or bot is refused. */
+  private threadTargetCheck(botId: string, sessionKey: string): (agentId: string) => Promise<boolean> {
+    let bot: Promise<BotRecord | null> | undefined
+    let table: Promise<Compiled | null> | undefined
+    return async (agentId) => {
+      const agent = await this.agents.getUnscoped(AgentId(agentId))
+      const row = agent ? await (bot ??= this.bots.getUnscoped(BotId(botId))) : null
+      if (!agent || !row) return false
+      if (!isConversationGated(agent, row.platform)) return true
+      const compiled = await (table ??= this.grantTable(row))
+      return compiled !== null && holdsGrant(compiled, agentId, inChannel(sessionKey))
+    }
+  }
+
+  /** Whether a relay's thread report may be stored: one naming a gated agent without a grant there is dropped. */
+  private async threadReportAllowed(m: RcThreadAssign | RcThreadParticipant): Promise<boolean> {
+    if (await this.threadTargetCheck(m.botId, m.sessionKey)(m.agentId)) return true
+    this.log.warn(
+      { botId: m.botId, agentId: m.agentId, sessionKey: m.sessionKey },
+      'http-bot: thread report for an agent not enabled in the conversation — ignored'
+    )
+    return false
   }
 
   /** Is at least one relay connected right now? The install-time gate: an HTTP
@@ -977,16 +998,14 @@ export class HttpBotOrchestrator {
   /** §14.10: whether a member holds a grant in a conversation as the compiled table states it — a route scoped there, the conversation's default seat, or a By decision routing that can select it. A row's trigger is replicated across siblings and says nothing. */
   async memberGranted(botId: string, integrationId: string, channelId: string): Promise<boolean> {
     const bot = await this.bots.getUnscoped(BotId(botId))
-    if (bot?.transport !== 'http') return false
-    const installs = await this.integrations.listForBot(bot.id)
-    const agentId = installs.find((install) => install.id === integrationId)?.agentId
-    const table = agentId ? await this.plan(bot, installs) : null
-    if (!agentId || !table) return false
-    return (
-      table.routes.some((route) => route.agentId === agentId && route.scope?.channel === channelId) ||
-      table.conversationDefaults.some((seat) => seat.channel === channelId && seat.agentId === agentId) ||
-      table.routedConversations.some((c) => c.channel === channelId && c.targetAgentIds?.includes(agentId) === true)
-    )
+    const table = bot ? await this.grantTable(bot) : null
+    const agentId = table?.placed.find((member) => member.integration.id === integrationId)?.integration.agentId
+    return !!table && !!agentId && holdsGrant(table, agentId, (id) => id === channelId)
+  }
+
+  /** The compiled table a grant is read from, without the compile's writes; null for a bot no relay hosts. */
+  private async grantTable(bot: BotRecord): Promise<Compiled | null> {
+    return bot.transport === 'http' ? this.plan(bot, await this.integrations.listForBot(bot.id)) : null
   }
 
   /** §14.10: a member is about to make a room of its own, so relays hold an unplaced message in a room this bot owns instead of refusing it or handing it to another agent; false where nothing needs settling. */

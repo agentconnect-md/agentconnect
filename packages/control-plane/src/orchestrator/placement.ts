@@ -67,7 +67,8 @@ import {
   decisionGateState,
   decisionRoutingState,
   enabledDecisionGates,
-  heldDecisionChannels
+  heldDecisionChannels,
+  isRoutedChannel
 } from './decisionBundle.js'
 import { servedAgents, type ServedAgents } from './servedAgents.js'
 import { mcpDefsForAgents, type McpDefinitionDeps } from './agentDefinitions.js'
@@ -275,6 +276,13 @@ function gatedBindRules(channels: IntegrationChannelRecord[]): IntegrationBindRu
   return out
 }
 
+/** The rows a shared bot's member holds a grant in, as the relay table compiles it: it owns the conversation, or that conversation's routing can select it. A sibling's row repeats the owner's trigger and grants nothing. */
+function grantedChannels(agentId: string, channels: IntegrationChannelRecord[]): IntegrationChannelRecord[] {
+  return channels.filter(
+    (c) => c.agentId === agentId || (isRoutedChannel(c) && c.decisionRouting?.targetAgentIds.includes(agentId) === true)
+  )
+}
+
 /**
  * The Off conversations of an UNGATED integration — its `mutedChannels` fence.
  *
@@ -438,7 +446,7 @@ export async function httpIntegrationToSpec(
   const httpCore = {
     mode: 'shared' as const,
     // Non-gated ships no bind rules by design: the relay route is the candidate and the daemon holds by the bundle.
-    bindRules: gated ? gatedBindRules(channels) : [],
+    bindRules: gated ? gatedBindRules(grantedChannels(i.agentId, channels)) : [],
     mutedChannels: [...mutedChannelIds(channels, gated), ...(gated ? [] : heldDecisionChannels(channels))],
     gated,
     sessionModes: sessionModeEntries(channels, forcedAppendKinds(i, owner), owner?.coordinatorDisabled === true),

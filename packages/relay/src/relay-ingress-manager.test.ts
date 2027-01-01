@@ -217,6 +217,121 @@ describe('RelayIngressManager HTTP Slack session actions', () => {
     )
   })
 
+  // resource-visibility.md §14.3: a Slack pick never enables a restricted agent; only a Console editor does.
+  describe('a pick of a conversation-gated agent', () => {
+    const scoped = (agentId: string, daemonId: string, integrationId: string, channel: string) => ({
+      agentId,
+      daemonId,
+      integrationId,
+      scope: { channel },
+      match: { kind: 'mention' as const }
+    })
+    const mixed = (): BotAssignment => ({
+      ...assignment(),
+      botUserId: 'UBOT',
+      members: [
+        { daemonId: DAEMON_ID, agentIds: [AGENT_ID] },
+        { daemonId: OTHER_DAEMON_ID, agentIds: [OTHER_AGENT_ID] }
+      ],
+      agents: [
+        { agentId: AGENT_ID, name: 'Agent', daemonId: DAEMON_ID, integrationId: INTEGRATION_ID },
+        { agentId: OTHER_AGENT_ID, name: 'Private', daemonId: OTHER_DAEMON_ID, integrationId: OTHER_INTEGRATION_ID }
+      ],
+      routes: [
+        scoped(AGENT_ID, DAEMON_ID, INTEGRATION_ID, 'C123'),
+        scoped(OTHER_AGENT_ID, OTHER_DAEMON_ID, OTHER_INTEGRATION_ID, 'C456')
+      ],
+      gatedAgentIds: [OTHER_AGENT_ID]
+    })
+    const rig = async (a: BotAssignment) => {
+      const delivered: string[] = []
+      const daemon = {
+        supports: () => true,
+        sendMsg: async (m: RdMsgIm) => {
+          delivered.push(m.agentId)
+          return { msgId: m.msgId, accepted: true }
+        }
+      } as unknown as RelayDaemonConnection
+      const setChannelAgent = vi.fn()
+      const reportThreadAssign = vi.fn(() => true)
+      const manager = new RelayIngressManager(deps({ getDaemon: () => daemon, setChannelAgent, reportThreadAssign }))
+      const { router, forward } = internalsOf(manager)
+      router.upsert(a)
+      const host = (
+        manager as unknown as { hostFor(id: string): import('./platforms/contract.js').RelayIngressHost }
+      ).hostFor(BOT_ID)
+      const ingest = slackIngressPlugin.buildIngest(a, host)!
+      const pick = (channelId: string, agentId: string) =>
+        ingest.handleInteraction({
+          type: 'view_submission',
+          user: { id: 'UANYONE' },
+          view: {
+            callback_id: 'ac_shared_channel_config',
+            private_metadata: JSON.stringify({ v: 1, channelId, threadTs: 'T1' }),
+            state: { values: { agent_block: { agent_select: { selected_option: { value: agentId } } } } }
+          }
+        })
+      const mention = async (channel: string, thread: string) => {
+        delivered.length = 0
+        await forward(BOT_ID, {
+          msgId: `slack:${channel}:${thread}`,
+          traceId: 't',
+          source: 'user',
+          platform: 'slack',
+          channel,
+          thread,
+          sender: { id: 'U1', isBot: false },
+          text: '<@UBOT> hello',
+          mentionedBots: ['UBOT'],
+          isDm: false
+        })
+        return [...delivered]
+      }
+      return { router, pick, mention, setChannelAgent, reportThreadAssign }
+    }
+
+    it('leaves the channel with its owner and only tells the CP, which records the row Off', async () => {
+      const r = await rig(mixed())
+      await r.pick('C123', OTHER_AGENT_ID)
+      expect(r.setChannelAgent).toHaveBeenCalledWith(BOT_ID, 'C123', OTHER_AGENT_ID)
+      expect(r.reportThreadAssign).not.toHaveBeenCalled()
+      expect(r.router.peekAffinity(BOT_ID, 'C123/T1')).toBeUndefined()
+      expect(r.router.channelOwner(BOT_ID, 'C123')).toBe(AGENT_ID)
+      expect(await r.mention('C123', 'T1')).toEqual([AGENT_ID])
+      expect(await r.mention('C123', 'T2')).toEqual([AGENT_ID])
+    })
+
+    it('forwards the pick of a gated agent enabled nowhere too', async () => {
+      const a = mixed()
+      a.routes = a.routes.filter((route) => route.agentId !== OTHER_AGENT_ID)
+      const r = await rig(a)
+      await r.pick('C123', OTHER_AGENT_ID)
+      expect(r.setChannelAgent).toHaveBeenCalledWith(BOT_ID, 'C123', OTHER_AGENT_ID)
+      expect(r.reportThreadAssign).not.toHaveBeenCalled()
+      expect(r.router.channelOwner(BOT_ID, 'C123')).toBe(AGENT_ID)
+    })
+
+    it('still binds the thread where an editor enabled the agent, or the routing can select it', async () => {
+      const enabled = await rig(mixed())
+      await enabled.pick('C456', OTHER_AGENT_ID)
+      expect(enabled.reportThreadAssign).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionKey: 'C456/T1', agentId: OTHER_AGENT_ID })
+      )
+      expect(await enabled.mention('C456', 'T1')).toEqual([OTHER_AGENT_ID])
+
+      const routed = await rig({
+        ...mixed(),
+        routedConversations: [
+          { channel: 'C123', decisionId: 'dec-1', evaluationDaemonId: DAEMON_ID, targetAgentIds: [OTHER_AGENT_ID] }
+        ]
+      })
+      await routed.pick('C123', OTHER_AGENT_ID)
+      expect(routed.reportThreadAssign).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionKey: 'C123/T1', agentId: OTHER_AGENT_ID })
+      )
+    })
+  })
+
   it('forwards to the exact current agent+integration with a stable redelivery msgId', () => {
     const sendMsg = vi.fn(async (msg: RdMsgPlatformAction): Promise<RdAck> => ({ msgId: msg.msgId, accepted: true }))
     const daemon = { sendMsg } as unknown as RelayDaemonConnection
