@@ -1859,8 +1859,9 @@ export class ConnectionReconciler {
       // The snapshot already carries names — cache them for session read-back too.
       for (const c of channels) {
         if (!c.name) continue
-        await this.host.store().setDisplayName(c.id, c.name, Date.now())
-        await this.host.emitSessionMetadataSnapshotsForDisplayName(c.id)
+        // Every connect lists every channel, so only a changed name re-emits the sessions it labels.
+        if (await this.host.store().setDisplayName(c.id, c.name, Date.now()))
+          await this.host.emitSessionMetadataSnapshotsForDisplayName(c.id)
       }
       const snapshots = this.host.channelSnapshots()
       const bindings = isMattermost ? (this.host.bindings().mattermost ?? []) : this.host.bindings().slack

@@ -5939,15 +5939,18 @@ export class Daemon {
     })
   }
 
+  /** Save a learnt name and, only when it changed, re-emit the sessions it labels: a save without the re-emit hides the change from every later one. */
+  private async learnDisplayName(id: string, name: string, transportScope?: string): Promise<void> {
+    if (await this.store.setDisplayName(id, name, Date.now(), transportScope))
+      await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id, transportScope)
+  }
+
   /** Phase 20 — off-hot-path display-name/channel-name resolution, cached into the store and re-emitted to the CP. */
   private buildNameResolvers(): void {
     // Off-hot-path Slack id → display-name resolution, cached into the store so
     // session read-back can label channels/senders without a live Slack call.
     this.nameResolver = new SlackNameResolver(
-      async (id, name) => {
-        await this.store.setDisplayName(id, name, Date.now())
-        await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id)
-      },
+      (id, name) => this.learnDisplayName(id, name),
       this.log,
       Date.now,
       async (conn, id, avatarUrl) => {
@@ -5958,8 +5961,7 @@ export class Daemon {
     // Same cache-then-emit sink for Discord/Telegram/Feishu channel and user names.
     this.channelNameResolver = new ChannelNameResolver(
       async (id, name, transportScope) => {
-        await this.store.setDisplayName(id, name, Date.now(), transportScope)
-        await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id, transportScope)
+        await this.learnDisplayName(id, name, transportScope)
         // A new name also refreshes the observed-channel snapshot, so the console shows it instead of the raw id.
         await this.observedChannelsSync.refreshObservedChannels()
       },
@@ -14581,7 +14583,7 @@ export class Daemon {
       .catch(() => undefined)
     const name = info?.name?.trim()
     if (name && info?.isIm !== true && !(info && 'isMpim' in info && info.isMpim === true))
-      await this.store.setDisplayName(channel, name, this.clock.now()).catch(() => undefined)
+      await this.learnDisplayName(channel, name).catch(() => undefined)
     return info
   }
 
@@ -23620,7 +23622,7 @@ export class Daemon {
     })
     const transportScope = this.transportScopeForIntegrationIds(this.srcIntegrationIds(conn))
     for (const reply of replies) {
-      if (reply.senderName) await this.store.setDisplayName(reply.sender, reply.senderName, this.clock.now())
+      if (reply.senderName) await this.learnDisplayName(reply.sender, reply.senderName)
       // A bot whose post names none is looked up off this path, as live ingress does.
       else if (reply.isBot && typeof conn.getBotProfile === 'function')
         this.nameResolver?.noteMessage(conn as SlackConnection, { channel, sender: { id: reply.sender, isBot: true } })

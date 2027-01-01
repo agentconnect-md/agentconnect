@@ -243,8 +243,8 @@ export class ObservedChannelsSync {
     if (chats.length === 0) return
     for (const chat of chats) {
       if (!chat.name) continue
-      await this.host.store().setDisplayName(chat.id, chat.name, Date.now())
-      await this.host.emitSessionMetadataSnapshotsForDisplayName(chat.id)
+      if (await this.host.store().setDisplayName(chat.id, chat.name, Date.now()))
+        await this.host.emitSessionMetadataSnapshotsForDisplayName(chat.id)
     }
     const snapshots = this.host.channelSnapshots()
     for (const integrationId of integrationIds) {

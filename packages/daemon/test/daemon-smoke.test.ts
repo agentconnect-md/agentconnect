@@ -1896,6 +1896,28 @@ describe('Daemon (no Slack, injected ACP host)', () => {
     await daemon.stop()
   })
 
+  it('re-emits the sessions a name labels when a channel lookup or thread history learns a changed one', async () => {
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold() })
+    await daemon.start()
+    const d = daemon as any
+    const emitted: string[] = []
+    vi.spyOn(d.sessionMetadataOutbox, 'emitSessionMetadataSnapshotsForDisplayName').mockImplementation(
+      async (id: any) => void emitted.push(id)
+    )
+    const conn = {
+      getChannelInfo: async (id: string) => ({ id, name: 'deploys' }),
+      getThreadReplies: async () => [{ sender: 'U1', senderName: 'Dana Reyes', ts: '300.1', text: 'hi' }]
+    }
+    vi.spyOn(d, 'gatewayForIntegration').mockReturnValue(conn)
+    vi.spyOn(d, 'replyConnFor').mockReturnValue(conn)
+    for (let i = 0; i < 2; i++) {
+      await d.placeInfo('int-1', 'C1')
+      await d.fetchThreadHistory('bot-a', 'C1', '300.1')
+    }
+    expect(emitted).toEqual(['C1', 'U1'])
+    await daemon.stop()
+  })
+
   it('pending map is cleaned up when host.prompt throws', async () => {
     const root = scaffold()
     const fakeHost = {
