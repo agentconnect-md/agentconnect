@@ -35,8 +35,10 @@ const copy = `export const Probe = () => (
 `
 
 const sizeLimits = JSON.parse(readFileSync(join(root, 'oxlint-size-limits.json'), 'utf8'))
-const FILE_LIMIT = sizeLimits['max-lines'].limit
-const FUNCTION_LIMIT = sizeLimits['max-lines-per-function'].limit
+const { limit: FILE_LIMIT, headroom: FILE_HEADROOM } = sizeLimits['max-lines']
+const { limit: FUNCTION_LIMIT, headroom: FUNCTION_HEADROOM } = sizeLimits['max-lines-per-function']
+const FILE_RECORD = FILE_LIMIT + 200
+const FUNCTION_RECORD = FUNCTION_LIMIT + 200
 const lines = (count) => '// line\n'.repeat(count)
 const fn = (count) => `export function probe() {\n${lines(count - 2)}}\n`
 
@@ -48,13 +50,13 @@ before(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'ac-lint-guards-')))
   copyFileSync(join(root, 'oxlint.config.mts'), join(dir, 'oxlint.config.mts'))
   sizeLimits['max-lines'].recorded = {
-    'packages/daemon/src/at-record.ts': FILE_LIMIT + 200,
-    'packages/web/src/app/(console)/[slug]/at-record.ts': FILE_LIMIT + 200,
-    'packages/daemon/src/over-record.ts': FILE_LIMIT + 200
+    'packages/daemon/src/at-headroom.ts': FILE_RECORD,
+    'packages/web/src/app/(console)/[slug]/at-headroom.ts': FILE_RECORD,
+    'packages/daemon/src/over-headroom.ts': FILE_RECORD
   }
   sizeLimits['max-lines-per-function'].recorded = {
-    'packages/daemon/src/fn-at-record.ts': FUNCTION_LIMIT + 200,
-    'packages/daemon/src/fn-over-record.ts': FUNCTION_LIMIT + 200
+    'packages/daemon/src/fn-at-headroom.ts': FUNCTION_RECORD,
+    'packages/daemon/src/fn-over-headroom.ts': FUNCTION_RECORD
   }
   writeFileSync(join(dir, 'oxlint-size-limits.json'), JSON.stringify(sizeLimits))
   symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'junction')
@@ -69,13 +71,13 @@ before(() => {
     [`${WEB}/app/Probe.tsx`]: copy,
     'packages/daemon/src/at-limit.ts': lines(FILE_LIMIT),
     'packages/daemon/src/over-limit.ts': lines(FILE_LIMIT + 1),
-    'packages/daemon/src/at-record.ts': lines(FILE_LIMIT + 200),
-    'packages/web/src/app/(console)/[slug]/at-record.ts': lines(FILE_LIMIT + 200),
-    'packages/daemon/src/over-record.ts': lines(FILE_LIMIT + 201),
+    'packages/daemon/src/at-headroom.ts': lines(FILE_RECORD + FILE_HEADROOM),
+    'packages/web/src/app/(console)/[slug]/at-headroom.ts': lines(FILE_RECORD + FILE_HEADROOM),
+    'packages/daemon/src/over-headroom.ts': lines(FILE_RECORD + FILE_HEADROOM + 1),
     'packages/daemon/src/fn-at-limit.ts': fn(FUNCTION_LIMIT),
     'packages/daemon/src/fn-over-limit.ts': fn(FUNCTION_LIMIT + 1),
-    'packages/daemon/src/fn-at-record.ts': fn(FUNCTION_LIMIT + 200),
-    'packages/daemon/src/fn-over-record.ts': fn(FUNCTION_LIMIT + 201),
+    'packages/daemon/src/fn-at-headroom.ts': fn(FUNCTION_RECORD + FUNCTION_HEADROOM),
+    'packages/daemon/src/fn-over-headroom.ts': fn(FUNCTION_RECORD + FUNCTION_HEADROOM + 1),
     'packages/daemon/src/long.test.ts': lines(FILE_LIMIT + 1),
     'packages/daemon/test/long.ts': lines(FILE_LIMIT + 1)
   }
@@ -113,11 +115,11 @@ test('hardcoded JSX copy is reported outside the allowlisted trees', () => {
   }
 })
 
-test('a source file or function over its limit or recorded size is an error', () => {
+test('a source file or function over its limit, or past the headroom on its recorded size, is an error', () => {
   assert.deepEqual(sizeReports.sort(), [
+    'error eslint(max-lines) packages/daemon/src/over-headroom.ts',
     'error eslint(max-lines) packages/daemon/src/over-limit.ts',
-    'error eslint(max-lines) packages/daemon/src/over-record.ts',
-    'error eslint(max-lines-per-function) packages/daemon/src/fn-over-limit.ts',
-    'error eslint(max-lines-per-function) packages/daemon/src/fn-over-record.ts'
+    'error eslint(max-lines-per-function) packages/daemon/src/fn-over-headroom.ts',
+    'error eslint(max-lines-per-function) packages/daemon/src/fn-over-limit.ts'
   ])
 })

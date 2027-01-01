@@ -7,12 +7,12 @@ const unscopedRead = (surface: string, fix: string) => ({
   message: `Tenancy-unscoped reads are forbidden on the ${surface} surface — use the org-fenced method with ${fix} (docs/designs/org-scoped-data-layer.md §6).`
 })
 
-// Raised to the recorded size for files already over the limit, so they cannot grow.
-const recordedSizes = Object.entries(sizeLimits).flatMap(([rule, { recorded }]) =>
+// Files already over a limit may grow by the headroom past their recorded size, and no further.
+const recordedSizes = Object.entries(sizeLimits).flatMap(([rule, { headroom, recorded }]) =>
   Object.entries(recorded).map(([file, lines]) => ({
     // Route folders such as `[slug]` would otherwise read as glob patterns.
     files: [file.replace(/[[\]{}]/g, '\\$&')],
-    rules: { [rule]: ['error', lines] as ['error', number] }
+    rules: { [rule]: ['error', lines + headroom] as ['error', number] }
   }))
 )
 

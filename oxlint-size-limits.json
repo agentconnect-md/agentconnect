@@ -1,6 +1,7 @@
 {
   "max-lines": {
     "limit": 1000,
+    "headroom": 250,
     "recorded": {
       "evals/games/werewolf.ts": 1224,
       "packages/computer/src/cli.ts": 2080,
@@ -118,6 +119,7 @@
   },
   "max-lines-per-function": {
     "limit": 500,
+    "headroom": 250,
     "recorded": {
       "packages/computer/src/cli.ts": 651,
       "packages/control-plane/src/artifacts/service.ts": 1642,

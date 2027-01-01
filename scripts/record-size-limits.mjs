@@ -10,7 +10,7 @@ const all = process.argv.includes('--all')
 const original = readFileSync(path, 'utf8')
 const limits = JSON.parse(original)
 const write = (recorded) => {
-  const next = Object.entries(limits).map(([rule, { limit }]) => [rule, { limit, recorded: recorded[rule] }])
+  const next = Object.entries(limits).map(([rule, entry]) => [rule, { ...entry, recorded: recorded[rule] }])
   writeFileSync(path, `${JSON.stringify(Object.fromEntries(next), null, 2)}\n`)
 }
 
