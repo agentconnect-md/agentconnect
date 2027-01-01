@@ -32,7 +32,7 @@ export default defineConfig({
     'packages/control-plane/prisma/migrations/**'
   ],
   rules: {
-    // Size caps: after shrinking a recorded file run `node scripts/record-size-limits.mjs`, never `--all` to admit growth.
+    // Size caps: after shrinking a recorded file run `node scripts/record-size-limits.mjs`; never raise a recorded size.
     'max-lines': ['error', sizeLimits['max-lines'].limit],
     'max-lines-per-function': ['error', sizeLimits['max-lines-per-function'].limit],
     'no-array-constructor': 'error',
@@ -59,7 +59,8 @@ export default defineConfig({
     'typescript/triple-slash-reference': 'error'
   },
   overrides: [
-    ...recordedSizes,
+    // `scripts/record-size-limits.mjs` sets this to see real sizes.
+    ...(process.env.IGNORE_RECORDED_SIZES ? [] : recordedSizes),
     {
       // Size caps cover source only.
       files: ['**/*.{test,spec}.*', '**/{test,fixtures,testing,__mocks__}/**'],

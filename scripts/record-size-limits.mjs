@@ -1,44 +1,51 @@
 #!/usr/bin/env node
-// Re-records `oxlint-size-limits.json`: lowers and drops entries by default, `--all` also raises and adds them.
+// Lowers the sizes in `oxlint-size-limits.json` to match files that have shrunk. Never raises or adds one.
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
-const path = join(root, 'oxlint-size-limits.json')
-const all = process.argv.includes('--all')
-const original = readFileSync(path, 'utf8')
-const limits = JSON.parse(original)
-const write = (recorded) => {
-  const next = Object.entries(limits).map(([rule, entry]) => [rule, { ...entry, recorded: recorded[rule] }])
-  writeFileSync(path, `${JSON.stringify(Object.fromEntries(next), null, 2)}\n`)
+const limitsPath = join(root, 'oxlint-size-limits.json')
+
+/** Every size report Oxlint gives when it ignores the recorded sizes. */
+function findOversized() {
+  const oxlint = join(root, 'node_modules', 'oxlint', 'bin', 'oxlint')
+  const { stdout } = spawnSync(process.execPath, [oxlint, '--format', 'json', '.'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, IGNORE_RECORDED_SIZES: '1' },
+    maxBuffer: 256 * 1024 * 1024
+  })
+  const { diagnostics } = JSON.parse(stdout)
+
+  // A file that does not parse gets no size report, so it would look as if it had shrunk.
+  const syntaxError = diagnostics.find(({ code }) => !code)
+  if (syntaxError) throw new Error(`${syntaxError.filename}: ${syntaxError.message}`)
+
+  return diagnostics
+    .filter(({ code }) => code.startsWith('eslint(max-lines'))
+    .map(({ code, filename, message }) => ({
+      rule: code.slice('eslint('.length, -1),
+      file: filename.replaceAll('\\', '/'),
+      lines: Number(message.match(/\((\d+)\)/)[1])
+    }))
 }
 
-const sizes = Object.fromEntries(Object.keys(limits).map((rule) => [rule, {}]))
-try {
-  // With nothing recorded, Oxlint reports the real size of everything over a limit.
-  write(sizes)
-  const bin = join(root, 'node_modules', 'oxlint', 'bin', 'oxlint')
-  const run = spawnSync(process.execPath, [bin, '-f', 'json', '.'], { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 28 })
-  for (const { code, filename, message } of JSON.parse(run.stdout).diagnostics) {
-    // A file that does not parse reports no size, which would drop its entry.
-    if (!code) throw new Error(`${filename}: ${message}`)
-    const rule = /^eslint\((.+)\)$/.exec(code)?.[1]
-    if (!Object.hasOwn(sizes, rule)) continue
-    const file = filename.replaceAll('\\', '/')
-    const lines = Number(/\((\d+)\)/.exec(message)[1])
-    sizes[rule][file] = Math.max(lines, sizes[rule][file] ?? 0)
-  }
-  const recorded = {}
-  for (const [rule, found] of Object.entries(sizes)) {
-    const old = limits[rule].recorded
-    const kept = Object.entries(found).filter(([file]) => all || Object.hasOwn(old, file))
-    recorded[rule] = Object.fromEntries(
-      kept.map(([file, lines]) => [file, all ? lines : Math.min(lines, old[file])]).sort(([a], [b]) => (a < b ? -1 : 1))
-    )
-  }
-  write(recorded)
-} catch (error) {
-  writeFileSync(path, original)
-  throw error
+/** The largest size reported for a file, or 0 when it is now within the limit. */
+function currentSize(oversized, rule, file) {
+  const sizes = oversized.filter((report) => report.rule === rule && report.file === file).map(({ lines }) => lines)
+  return Math.max(0, ...sizes)
 }
+
+const limits = JSON.parse(readFileSync(limitsPath, 'utf8'))
+const oversized = findOversized()
+
+for (const [rule, { recorded }] of Object.entries(limits)) {
+  for (const file of Object.keys(recorded)) {
+    const size = currentSize(oversized, rule, file)
+    if (size === 0) delete recorded[file]
+    else if (size < recorded[file]) recorded[file] = size
+  }
+}
+
+writeFileSync(limitsPath, `${JSON.stringify(limits, null, 2)}\n`)
