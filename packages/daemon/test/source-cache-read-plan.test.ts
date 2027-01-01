@@ -81,6 +81,7 @@ function harness(
   const touches: Array<{ orgId: string; key: string; at: number }> = []
   const signed: string[] = []
   const authorized: Agent[] = []
+  const additional: unknown[] = []
   const outcomes: SourceCacheReadOutcome[] = []
   const warnings: string[] = []
   const store = {
@@ -110,8 +111,9 @@ function harness(
         }
       }
     },
-    authorize: async (a) => {
+    authorize: async (a, repository) => {
       authorized.push(a)
+      additional.push(repository)
       const decision = opts.decision ?? { ok: false, reason: 'anonymous', detail: 'no_credential' }
       if (decision instanceof Error) throw decision
       return decision
@@ -146,7 +148,7 @@ function harness(
     plan: async (r: WorkspaceBundleRequest) => (await cachePlanner.plan(r)).bundle,
     record: cachePlanner.record
   }
-  return { planner, cachePlanner, rows, reads, touches, signed, authorized, outcomes, warnings, seed }
+  return { planner, cachePlanner, rows, reads, touches, signed, authorized, outcomes, warnings, seed, additional }
 }
 
 const request = (a: Agent, shape: SourceCacheShape = 'blobless', cloneUrl = URL_HTTPS): WorkspaceBundleRequest => ({
@@ -370,5 +372,25 @@ describe('the Source Cache workspace read planner', () => {
     expect(
       (await harness({ storeError: new Error('down') }).cachePlanner.plan(request(agent()))).target
     ).toBeUndefined()
+  })
+
+  it('keys a repository beside the primary under its own id, whatever credential the primary has', async () => {
+    const beside = { provider: 'github' as const, externalId: '42', path: 'acme/app' }
+    const asked = {
+      ...request(agent(), 'blobless', 'https://github.com/acme/app.git'),
+      additional: beside
+    }
+    const h = harness({ decision: githubDecision })
+    const { target } = h.seed({ repoClass: 'cred', repo: 'github:42' })
+    const plan = await h.cachePlanner.plan(asked)
+    expect(plan.bundle).toMatchObject({ bundleKey: target, repoClass: 'cred' })
+    expect(plan.target).toMatchObject({ repoClass: 'cred', repoId: 'github:42' })
+    expect(h.additional).toEqual([{ ...beside, cloneUrl: 'https://github.com/acme/app.git', branch: 'main' }])
+
+    // Refused means nothing at all: no read, no signature and nowhere to write.
+    const refused = harness({ decision: { ok: false, reason: 'access_denied', detail: 'x' } })
+    refused.seed({ repoClass: 'cred', repo: 'github:42' })
+    expect(await refused.cachePlanner.plan(asked)).toEqual({})
+    expect(refused.signed).toEqual([])
   })
 })

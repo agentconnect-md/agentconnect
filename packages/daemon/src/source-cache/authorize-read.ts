@@ -29,8 +29,21 @@ export type CredentialedCacheReadDecision =
     }
   | { ok: false; reason: ResolveRefFailureReason | 'anonymous'; detail: string }
 
-/** Authorizes a cred read of the agent's primary workspace only; the token ask is that workspace's own credential. */
-export type AuthorizeCredentialedCacheRead = (agent: Agent) => Promise<CredentialedCacheReadDecision>
+/** A repository beside the primary, by the identity its root was placed under. */
+export interface AdditionalCacheRepository {
+  provider: CodeHostProvider
+  externalId: string
+  /** `owner/repo` as the host names it. */
+  path: string
+  cloneUrl: string
+  branch: string
+}
+
+/** Authorizes a cred read of the agent's primary workspace with that workspace's credential, or of `additional` with a token for that repository alone. */
+export type AuthorizeCredentialedCacheRead = (
+  agent: Agent,
+  additional?: AdditionalCacheRepository
+) => Promise<CredentialedCacheReadDecision>
 
 export interface CredentialedCacheReadAuthorizerDeps {
   resolver: Pick<CodeHostRefResolver, 'resolveRef'>
@@ -50,7 +63,43 @@ export function createCredentialedCacheReadAuthorizer(
   deps: CredentialedCacheReadAuthorizerDeps
 ): AuthorizeCredentialedCacheRead {
   const modules = deps.modules ?? codeHostRepository
-  return async function authorizeCredentialedCacheRead(agent) {
+  const authorizeAdditional = async (
+    agent: Agent,
+    additional: AdditionalCacheRepository
+  ): Promise<CredentialedCacheReadDecision> => {
+    const { provider, externalId, cloneUrl, branch } = additional
+    const module = modules(provider)
+    const credentials = codeHostCredentials(provider)
+    if (!module || module.workspaceCache === false || !credentials) return refuse('unavailable', 'unsupported_provider')
+    const spec = specHostsOf(agent)
+    if (!originOnManagedHost(cloneUrl, credentials.managedHost(spec))) return refuse('unavailable', 'identity_unknown')
+    const ref = `refs/heads/${branch}`
+    try {
+      assertBranchRef(ref)
+    } catch {
+      return refuse('unavailable', 'invalid_ref')
+    }
+    // The CP mints a repository-scoped token only for an agent holding that repository; the host then confirms its id.
+    const result = await deps.resolver.resolveRef({
+      agentId: agent.id,
+      repository: { provider, externalId, cloneUrl, path: additional.path.toLowerCase() },
+      ref,
+      hosts: spec,
+      tokenScope: 'repository'
+    })
+    if (!result.ok) return refuse(result.reason, result.detail)
+    return {
+      ok: true,
+      repository: { provider, externalId },
+      credRepoId: credRepoId(provider, externalId),
+      ref,
+      commit: result.commit,
+      checkedAt: result.checkedAt
+    }
+  }
+
+  return async function authorizeCredentialedCacheRead(agent, additional) {
+    if (additional !== undefined) return await authorizeAdditional(agent, additional)
     const workspace = agent.workspace
     // An anonymous workspace reads only `anon`, which needs no resolution (§7).
     const provider = workspace.mode === 'git-repo' ? credentialProviderOf(workspace.gitCredential) : undefined

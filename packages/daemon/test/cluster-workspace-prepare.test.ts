@@ -2371,9 +2371,11 @@ describe('workspace clones read the Source Cache (source-cache.md §7)', () => {
     expect(clones()).toHaveLength(1)
   })
 
-  it('never asks the reader for a secondary root’s session clone', async () => {
+  it('asks for a secondary root’s session clone under its own identity, and writes it back from its own path', async () => {
     remoteDefaultBranch = { 'acme/infra': 'trunk' }
-    const cache = reader(false)
+    const cache = reader(false, TARGET)
+    const w = writer()
+    workspaces.setSourceCacheWriter(w)
     workspaces.setSourceCacheReader(cache)
     const agent = clusterAgent({ additionalRepos: [{ repoFullName: 'acme/infra', repoId: '42' }] } as Partial<
       Agent['workspace']
@@ -2381,6 +2383,16 @@ describe('workspace clones read the Source Cache (source-cache.md §7)', () => {
     await workspaces.prepareClusterWorkspace(agent, POD_ROOT, SESSION)
 
     expect(clones().some((call) => call.args[1] === 'https://github.com/acme/infra')).toBe(true)
-    expect(cache.asked.map((request) => request.cloneUrl)).toEqual(['https://github.com/acme/private.git'])
+    const asked = Object.fromEntries(cache.asked.map((request) => [request.cloneUrl, request]))
+    expect(Object.keys(asked).sort()).toEqual(['https://github.com/acme/infra', 'https://github.com/acme/private.git'])
+    expect(asked['https://github.com/acme/infra']).toMatchObject({
+      branch: 'trunk',
+      shape: 'blobless',
+      additional: { provider: 'github', externalId: '42', path: 'acme/infra' }
+    })
+    expect(asked['https://github.com/acme/private.git']!.additional).toBeUndefined()
+    await settle()
+    expect(w.requests.map((request) => request.checkout)).toContain(sessionCloneOf('sess-1', 'acme/infra'))
+    expect(w.requests.every((request) => request.credentialed)).toBe(true)
   })
 })

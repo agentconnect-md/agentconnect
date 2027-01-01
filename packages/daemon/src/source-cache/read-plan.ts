@@ -6,7 +6,7 @@ import { resolveBoundedGitSkillSource } from '../skills/skill-git-source.js'
 import { credentialProviderOf } from '../codehost/credentials.js'
 import type { LocalStore, SourceCacheObjectRow } from '../store/local-store.js'
 import type { BundleFallbackReason } from '../workspace/bundled-clone.js'
-import type { AuthorizeCredentialedCacheRead } from './authorize-read.js'
+import type { AdditionalCacheRepository, AuthorizeCredentialedCacheRead } from './authorize-read.js'
 import {
   anonRepoId,
   credRepoId,
@@ -27,6 +27,8 @@ export interface WorkspaceBundleRequest {
   cloneUrl: string
   branch: string
   shape: SourceCacheShape
+  /** Set for a repository beside the primary, which is always credentialed and authorized on its own. */
+  additional?: Pick<AdditionalCacheRepository, 'provider' | 'externalId' | 'path'>
 }
 
 export interface WorkspaceBundlePlan {
@@ -201,7 +203,16 @@ export function createSourceCacheReadPlanner(deps: SourceCacheReadPlannerDeps): 
   const repositoryOf = async (
     request: WorkspaceBundleRequest
   ): Promise<{ repoClass: SourceCacheClass; repo: string }> => {
-    const { agent } = request
+    const { agent, additional } = request
+    if (additional !== undefined) {
+      const decision = await deps.authorize(agent, {
+        ...additional,
+        cloneUrl: request.cloneUrl,
+        branch: request.branch
+      })
+      if (!decision.ok) return miss('unauthorized', `${decision.reason}/${decision.detail}`)
+      return { repoClass: 'cred', repo: decision.credRepoId }
+    }
     const credential = agent.workspace.mode === 'git-repo' ? agent.workspace.gitCredential : undefined
     if (credential === undefined) return { repoClass: 'anon', repo: anonRepoId(request.cloneUrl) }
     if (credentialProviderOf(credential) === undefined) miss('unsupported-credential', credential)

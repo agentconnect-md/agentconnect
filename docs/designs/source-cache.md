@@ -474,7 +474,7 @@ its shape: a session root stays blobless, the agent pod's primary stays full.
 4. The clone is a write-back candidate when it missed the cache, when the
    bundled attempt fell back, when the origin delta after the bundle exceeded a
    threshold (default: 5,000 objects or 50 MiB; the checkout's lazy blob fetch
-   is not counted), or when the bundle is older than 7 days (section 9).
+   is not counted), or when the bundle is older than a day (section 9).
    Only a fallback that shows the bundle bad or unusable (`clone-failed`,
    `no-bundle-refs`, `inspect-failed`, `connectivity`, `cleanup-failed`) is a
    candidate; `download-warning` and `stderr-unavailable` may be transient
@@ -495,9 +495,11 @@ Daemon implementation (P1, CP1.5):
   unclaimed pointer and bundle of the same class, repository, ref and shape. Any
   planning failure (store, signer, refused resolution) is a miss and an origin
   clone. A GET issuance stamps `lastReadAt` on both rows.
-- Only the primary root reads the cache. Secondary roots and on-demand clones
-  never do, because they are always credentialed and the read gate covers only
-  the primary workspace.
+- The primary root and a session's own clone of a secondary root read the cache.
+  A secondary root is planned under its provider and numeric repository id, and
+  authorized by a `resolveRef` whose token is scoped to that repository alone,
+  never by the primary's credential. The agent pod's checkout of a secondary
+  root and the clones an agent makes itself never use the cache.
 - Transport loss, a shim request timeout, an abort or shutdown is not a cache
   fallback and propagates without the bundle-less retry, because the pod-side
   clone may still be running. Every in-band failure is a fallback, including an
@@ -756,6 +758,11 @@ finishes, and a failure is a log line and a metric.
    bundle names `refs/heads/<branch>`, the only kind of ref `--bundle-uri`
    applies; shape correctness comes from bundling only the shape the clone has,
    and `GIT_NO_LAZY_FETCH=1` only guards against a lazy fetch.
+   A workspace's blobless bundle also names every file of the commit's tree, so
+   it holds the whole history and the files of its tip, and a clone seeded from
+   it downloads only the files changed since. The header still declares
+   `blob:none`. If the checkout lacks a file, or the result is over the size
+   cap, the bundle is made without files; a skill's bundle never has them.
 2. **Reserve before signing.** In one transaction the daemon checks the
    per-bundle cap and inserts a `pending` row for a fresh
    `bundles/<uuid>.bundle` under the access class of the clone the daemon itself
@@ -793,7 +800,7 @@ drives steps 2 to 5 unchanged by the shim-minted handle.
 - The daemon asks only a shim granted `skills-git-writeback` (section 13),
   only with a bucket configured, and only for a Source with a write target
   whose ref is a branch: a plan entry then carries `writeBack` (the bundle cap,
-  and `stale` when its GET URL names a bundle older than the 7-day write-back
+  and `stale` when its GET URL names a bundle older than the one-day write-back
   age). A pinned SHA, a tag, a `keepInstalled` entry, and an anonymous Source
   whose ref the tracker could not name (section 5) never carry it.
   `createSkillCachePlanner` (`source-cache/skill-write-back.ts`) builds it from
