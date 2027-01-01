@@ -1,4 +1,5 @@
 import { K8sHttp, loadInClusterConfig } from '@agentconnect.md/k8s-client'
+import { K8S_AGENT_WARM_POOLS_ENV, parseDedicatedWarmPools, type DedicatedWarmPools } from './agent-warm-pools.js'
 import { K8sDriver } from './driver.js'
 import type { LaunchGenerations } from '../remote/launch-registry.js'
 import {
@@ -72,6 +73,8 @@ export interface K8sRuntimePlaneOptions {
   servesAgent?: (agentId: string) => boolean
   /** Warm pool the claims reference. v1beta1 requires one; a cold pool is `replicas: 0`. */
   warmPoolName?: string
+  /** Warm pools reserved for named agents; every other agent claims from `warmPoolName`. */
+  dedicatedWarmPools?: DedicatedWarmPools
   /** Namespace shared by agent sandboxes, separate from the daemon pool namespace. */
   sandboxNamespace?: string
   /** Deployment-unique identity for this member, normally the Pod UID from the Downward API. */
@@ -114,6 +117,7 @@ export interface K8sRuntimePlaneOptions {
 
 export interface K8sPlaneSettings {
   warmPoolName: string
+  dedicatedWarmPools?: DedicatedWarmPools
   sandboxNamespace: string
   memberId: string
   shimPort: number
@@ -141,7 +145,14 @@ export function resolveK8sPlaneSettings(options: Partial<K8sRuntimePlaneOptions>
   if (!Number.isInteger(shimPort) || shimPort < 1 || shimPort > 65_535) {
     throw new Error(`${K8S_SHIM_PORT_ENV} is not a valid port: ${rawPort}`)
   }
-  return { warmPoolName, sandboxNamespace, memberId, shimPort }
+  const dedicatedWarmPools = options.dedicatedWarmPools ?? parseDedicatedWarmPools(env[K8S_AGENT_WARM_POOLS_ENV])
+  return {
+    warmPoolName,
+    ...(dedicatedWarmPools ? { dedicatedWarmPools } : {}),
+    sandboxNamespace,
+    memberId,
+    shimPort
+  }
 }
 
 /** The env contract on its own, which is what a deployment has to satisfy. */
@@ -406,6 +417,7 @@ export async function startK8sRuntimePlane(options: K8sRuntimePlaneOptions): Pro
     orgForAgent: (agentId) => (agentId === runtimeProbeAgentId ? 'install' : options.orgForAgent?.(agentId)),
     servesAgent: (agentId) => agentId === runtimeProbeAgentId || (options.servesAgent?.(agentId) ?? true),
     warmPoolName: settings.warmPoolName,
+    ...(settings.dedicatedWarmPools ? { dedicatedWarmPools: settings.dedicatedWarmPools } : {}),
     generations: options.generations,
     // The probe runs an ACP runtime through this same driver, whose `launch` binds a channel of its
     // own — without this it would bind that pod with the full agent grant set.

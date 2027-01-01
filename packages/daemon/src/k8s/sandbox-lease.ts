@@ -16,8 +16,8 @@ const MAX_MODE_ATTEMPTS = 5
 export interface SandboxLeaseDeps {
   api: SandboxApi
   isCurrent: (launch: SandboxLaunch) => boolean
-  /** Pool whose template names the runtime image a resume must converge onto. */
-  warmPoolName: string
+  /** Pool whose template names the runtime image this launch's resume must converge onto. */
+  warmPoolFor: (launch: SandboxLaunch) => string
   log: { info: (m: string) => void; warn: (m: string) => void; debug?: (m: string) => void }
   metrics: ClusterMetrics
 }
@@ -137,7 +137,7 @@ export class SandboxLease {
       first ??= observed
       try {
         if (desired === 'Running' && observed === 'Suspended') {
-          const image = await this.resolveResumeImage(sandboxName, sandbox)
+          const image = await this.resolveResumeImage(launch, sandbox)
           this.assertCurrent(launch)
           await this.deps.api.resumeWithRuntimeImage(sandboxName, image, launch)
           const changes = [
@@ -180,8 +180,9 @@ export class SandboxLease {
     )
   }
 
-  private async resolveResumeImage(sandboxName: string, sandbox: Sandbox): Promise<ResumeImage> {
-    const target = await poolRuntimeTarget(this.deps.api, this.deps.warmPoolName)
+  private async resolveResumeImage(launch: SandboxLaunch, sandbox: Sandbox): Promise<ResumeImage> {
+    const { sandboxName } = launch
+    const target = await poolRuntimeTarget(this.deps.api, this.deps.warmPoolFor(launch))
     const resume: ResumeImage = { ...sandboxContainerImage(sandboxName, sandbox, 'runtime'), targetImage: target.image }
     // The runtime class follows the template both ways, so clearing the value rolls agents back on their next wake.
     const observed = sandboxRuntimeClass(sandbox)
