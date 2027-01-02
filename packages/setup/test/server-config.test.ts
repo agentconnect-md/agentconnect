@@ -37,6 +37,14 @@ describe('setup-server process config', () => {
     ).toMatchObject({ VAULT_ADDR: 'http://vault.example.test' })
   })
 
+  it('requires a Cloud KMS key name without a version for gcp-kms', () => {
+    const key = 'projects/p/locations/l/keyRings/r/cryptoKeys/k'
+    const env = { DATABASE_URL, SECRET_CIPHER: 'gcp-kms' }
+    expect(loadSetupServerProcessConfig({ ...env, GCP_KMS_KEY: key })).toMatchObject({ GCP_KMS_KEY: key })
+    expect(() => loadSetupServerProcessConfig(env)).toThrow(/GCP_KMS_KEY/)
+    expect(() => loadSetupServerProcessConfig({ ...env, GCP_KMS_KEY: `${key}/cryptoKeyVersions/1` })).toThrow()
+  })
+
   it('requires HTTPS for a non-loopback Setup Server URL', () => {
     expect(() => loadSetupServerProcessConfig({ DATABASE_URL, SETUP_SERVER_URL: 'http://setup.example.test' })).toThrow(
       /HTTPS/

@@ -66,7 +66,7 @@ spec:
                   name: {{ .Values.secrets.existingSecret }}
                   key: {{ .Values.secrets.databaseUrlKey }}
             {{- $cpConfig := .Values.controlPlane.config }}
-            {{- range $key := list "SECRET_CIPHER" "VAULT_ADDR" "VAULT_TRANSIT_KEY" "VAULT_TRANSIT_MOUNT" "VAULT_NAMESPACE" "VAULT_JWT_ROLE" "VAULT_JWT_PATH" "VAULT_AUTH_MOUNT" }}
+            {{- range $key := list "SECRET_CIPHER" "GCP_KMS_KEY" "VAULT_ADDR" "VAULT_TRANSIT_KEY" "VAULT_TRANSIT_MOUNT" "VAULT_NAMESPACE" "VAULT_JWT_ROLE" "VAULT_JWT_PATH" "VAULT_AUTH_MOUNT" }}
             {{- if hasKey $cpConfig $key }}
             - name: {{ $key }}
               value: {{ index $cpConfig $key | quote }}

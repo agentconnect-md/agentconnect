@@ -30,6 +30,26 @@ export const orgScope = (orgId: OrgId): SecretScope => ({ kind: 'org', orgId })
  */
 export const SECRET_ENVELOPE_PREFIX = 'acv1:'
 
+// A bare Transit ciphertext, from before scoping existed.
+const LEGACY_CIPHERTEXT_RE = /^vault:v\d+:/
+// Any version of our own envelope, including ones this build predates.
+const ENVELOPE_RE = /^acv\d+:/
+
+/** Refuses a sealed value this build cannot read, which the plaintext pass-through would otherwise ship as a credential. */
+export function assertNotUnreadableCiphertext(stored: string): void {
+  if (LEGACY_CIPHERTEXT_RE.test(stored)) {
+    // Reading it under the deployment key would ignore the asserted scope (docs/designs/per-org-secret-encryption.md §7).
+    throw new Error('secret cipher: unscoped legacy ciphertext — run the rewrap sweep on a pre-scoping build first')
+  }
+  if (ENVELOPE_RE.test(stored)) {
+    // Happens on a rolling update where a new replica writes and an old one reads.
+    throw new Error('secret cipher: stored value uses a newer envelope version than this build supports')
+  }
+}
+
+/** A CryptoKey resource name; a key version is refused because decryption must name the key. */
+export const GCP_KMS_KEY_RE = /^projects\/[^/\s]+\/locations\/[^/\s]+\/keyRings\/[^/\s]+\/cryptoKeys\/[^/\s:]+$/
+
 /**
  * Org key names default to `<deployment key>-org-`, so they inherit whatever
  * namespace the deployment key already occupies. Deployments commonly share one

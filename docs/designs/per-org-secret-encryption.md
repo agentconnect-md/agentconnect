@@ -405,6 +405,12 @@ Consequences worth stating plainly:
   `<orgKeyPrefix><tombstone.orgId>`, asserted against a stubbed Vault, and no
   list call is ever issued.
 
+### Cloud KMS
+
+`SECRET_CIPHER=gcp-kms` keeps the scope fence but not crypto-shredding: every
+organization shares one key, so there is no per-organization key to destroy. See
+[`secret-store-seams.md`](./secret-store-seams.md) §6.
+
 ## 9. Open questions
 
 1. **Eager or lazy key creation.** Lazy (first encrypt) is proposed. Eager
