@@ -335,6 +335,25 @@ describe('CpClient dispatch', () => {
     await client.stop()
   })
 
+  it('asks for provider credentials again when the control plane is slow to answer', async () => {
+    const orgId = 'example-org'
+    const { client, t, clock } = await readyClient(
+      { orgForAgent: () => orgId },
+      [PROVIDER_CREDENTIALS_V1_FEATURE],
+      'frame'
+    )
+    const read = client.requestProviderCredentials({ agentId: CRON_AGENT_ID, provider: 'typesafe' })
+    read.catch(() => undefined)
+    const request = t.lastSent()
+    const sent = t.sent.length
+    clock.advance(5_000)
+    expect(t.sent).toHaveLength(sent + 1)
+    expect(t.lastSent()).toEqual(request)
+    t.pushInbound(frame('provider-credentials/reply', { credentials: null }, { corr: request.id, orgId }))
+    await expect(read).resolves.toEqual({ credentials: null })
+    await client.stop()
+  })
+
   it('asks the Control Plane every time for a request that names its purpose, and keeps its answer out of the cache', async () => {
     const orgId = 'example-org'
     const { client, t } = await readyClient({ orgForAgent: () => orgId }, [PROVIDER_CREDENTIALS_V1_FEATURE], 'frame')
