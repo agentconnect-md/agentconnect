@@ -415,6 +415,52 @@ describe('a confined session gets its own clone of every root (git-workspace-mod
     expect(clones()).toBe(cloned)
   })
 
+  /** Fail the checkout of the first `times` attempts after it has written part of the tree; `clones` counts the session's own. */
+  function failCheckouts(times: number, error: Error): { clones: () => number } {
+    const raw = SeamRunner.prototype.raw
+    let failed = 0
+    vi.spyOn(SeamRunner.prototype, 'raw').mockImplementation(function (this: SeamRunner, args: string[]) {
+      if (args[0] !== 'reset' || failed >= times) return raw.call(this, args)
+      failed += 1
+      writeFileSync(join(this.cwd!, 'partial.md'), 'half written\n')
+      return Promise.reject(error)
+    })
+    return { clones: () => gitRuns.filter(({ args }) => args[0] === 'clone' && args[2]?.includes('.clone-')).length }
+  }
+  const lost = () => new GitTransportError('git reset lost its sandbox channel: shim channel renewed')
+
+  it('starts a review clone over when the sandbox channel renews during its checkout', async () => {
+    const agent = agentFixture()
+    const { primary } = serveAll(agent)
+    const revision = publishPullRequest(primary!.seed, 'reviewed\n')
+    const { clones } = failCheckouts(1, lost())
+
+    const cwd = await workspaces.prepareSessionWorkspace(
+      agent,
+      confined({ review: { pullNumber: 7, baseSha: revision.base, headSha: revision.head } })
+    )
+
+    expect(clones()).toBe(2)
+    expect(git(cwd, ['rev-parse', 'HEAD'])).toBe(revision.head)
+    expect(readFileSync(join(cwd, 'feature.md'), 'utf8')).toBe('reviewed\n')
+    expect(git(cwd, ['status', '--porcelain'])).toBe('')
+    expect(readdirSync(dirname(cwd)).filter((name) => name.includes('.clone-'))).toEqual([])
+  })
+
+  it.each([
+    ['the channel is lost again', lost(), 2],
+    ['Git itself fails', new Error('fatal: unable to write file'), 1]
+  ])('gives up and leaves nothing behind when %s', async (_case, error, attempts) => {
+    const agent = agentFixture()
+    serveAll(agent)
+    const { clones } = failCheckouts(9, error)
+
+    await expect(workspaces.prepareSessionWorkspace(agent, confined())).rejects.toThrow(error.message)
+
+    expect(clones()).toBe(attempts)
+    expect(existsSync(leafOf(agent))).toBe(false)
+  })
+
   it.each(['shared', 'worktree', 'clone'] as const)(
     'prepares skills once and refreshes shared roots only when needed by the %s tier',
     async (tier) => {

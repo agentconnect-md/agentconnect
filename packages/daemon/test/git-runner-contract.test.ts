@@ -97,6 +97,14 @@ function runners(root: string): {
 }
 
 describe('git runner contract, local and shim-backed', () => {
+  it('gives a checkout that downloads its files as long as a clone', async () => {
+    const root = repository()
+    const { remote, requester } = runners(root)
+    await remote.raw(['reset', '--hard'])
+    await remote.raw(['rev-parse', 'HEAD'])
+    expect(requester.seen).toMatchObject([{ timeoutMs: 600_000 }, { timeoutMs: 120_000 }])
+  })
+
   it('reports the same status summary from both sides', async () => {
     const root = repository()
     const { local, remote } = runners(root)

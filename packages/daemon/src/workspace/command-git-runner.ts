@@ -183,7 +183,8 @@ export class CommandGitRunner implements GitRunner {
   }
 
   private async exec(args: string[]): Promise<GitExecResult> {
-    const timeoutMs = ['clone', 'fetch', 'pull', 'push'].includes(args[0] ?? '') ? 600_000 : 120_000
+    // `reset` materializes a blobless session clone's whole tree, downloading every file it writes.
+    const timeoutMs = ['clone', 'fetch', 'pull', 'push', 'reset'].includes(args[0] ?? '') ? 600_000 : 120_000
     const result = GitExecResultSchema.parse(
       await this.execute({
         tool: 'git',
