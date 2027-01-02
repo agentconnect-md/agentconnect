@@ -458,9 +458,12 @@ describe('DingTalk member names', () => {
         return conn
       })
       const scopes = new Map<ChannelInfoSource, string>(apps.map((conn, i) => [conn, `dingtalk:scope-${i + 1}`]))
-      const resolver = new ChannelNameResolver((id, name, scope) => store.setDisplayName(id, name, 1, scope), {
-        transportScope: (src) => scopes.get(src)
-      })
+      const resolver = new ChannelNameResolver(
+        async (id, name, scope) => void (await store.setDisplayName(id, name, 1, scope)),
+        {
+          transportScope: (src) => scopes.get(src)
+        }
+      )
       // Both organizations have a member whose staff ID is admin, each writing in their own group and DM.
       for (const [i, conn] of apps.entries()) {
         const from = { robotCode: conn.botUserId, senderStaffId: 'admin', senderNick: `Org ${i + 1} admin` }
