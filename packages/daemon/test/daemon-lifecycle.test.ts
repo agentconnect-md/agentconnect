@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { CRON_RUN_SKIPPED_FEATURE, MAX_TASK_LIST_TASKS, type SessionPurged } from '@agentconnect.md/protocol'
 import { agentHostKey, sessionHostKey, sessionKeyDirName } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
+import { WorkspacePreparationStalledError } from '../src/workspace/agent-workspace-scheduler.js'
 import { LONG_IDLE_SKIP_AFTER_TTLS, LONG_IDLE_SKIP_REPORT_INTERVAL_MS } from '../src/daemon/constants.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
 import { executeTool } from '../src/mcp/ops.js'
@@ -4242,6 +4243,128 @@ describe('Daemon session retention GC (#485)', () => {
     expect(judge).not.toHaveBeenCalled()
 
     await daemon.stop()
+  })
+
+  it.each([
+    ['session', 'shared'],
+    ['shared', 'exclusive']
+  ])(
+    'reports the removal of a %s-isolated workspace as failed while a stalled preparation may still write there',
+    async (workspaceIsolation, admission) => {
+      const daemon = new Daemon({
+        slackAppFactory: fakeSlackAppFactory(),
+        root: scaffold({}, { retention: '7d' }),
+        hostFactory: () => quietHost() as any,
+        clock: new FakeClock()
+      })
+      await daemon.start()
+      const rec = { key: 'iso-1', agentId: 'bot-a', platform: 'slack', workspaceIsolation } as any
+      vi.spyOn(daemon as any, 'sessionRetentionActive').mockResolvedValue(false)
+      vi.spyOn(daemon as any, 'sessionMayOwnDirectories').mockReturnValue(true)
+      const judge = vi.spyOn(daemon as any, 'judgeSessionDirectories')
+      vi.spyOn((daemon as any).workspacePreparations, admission).mockRejectedValue(
+        new WorkspacePreparationStalledError('iso-1', 180_000)
+      )
+
+      await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'failed' })
+      expect(judge).not.toHaveBeenCalled()
+      vi.restoreAllMocks()
+      await daemon.stop()
+    }
+  )
+
+  it("removes a session-isolated workspace as that session's own work, without fencing the agent's host starts", async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    const rec = { key: 'iso-1', agentId: 'bot-a', platform: 'slack', workspaceIsolation: 'session' } as any
+    vi.spyOn(daemon as any, 'sessionRetentionActive').mockResolvedValue(false)
+    vi.spyOn(daemon as any, 'sessionMayOwnDirectories').mockReturnValue(true)
+    vi.spyOn(daemon as any, 'stopSessionHost').mockResolvedValue(undefined)
+    vi.spyOn(daemon as any, 'retireSessionFiles').mockResolvedValue(undefined)
+    const seen: Array<{ fenced: boolean; busy: boolean }> = []
+    let admitted = false
+    let own: Promise<void> | undefined
+    vi.spyOn(daemon as any, 'judgeSessionDirectories').mockImplementation(async () => {
+      if (!own) {
+        // A turn of this session waits until its directory is gone; another session's turn does not.
+        own = (daemon as any).admitActiveDispatch('bot-a', 'iso-1').then((release: () => void) => {
+          admitted = true
+          release()
+        })
+        ;(await (daemon as any).admitActiveDispatch('bot-a', 'iso-2'))()
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(admitted).toBe(false)
+      }
+      seen.push({
+        fenced: (daemon as any).workspaceDispatchFences.has('bot-a'),
+        busy: (daemon as any).workspacePreparations.busy('bot-a')
+      })
+      return { outcome: 'removed' }
+    })
+
+    await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'removed' })
+    expect(seen).toEqual([{ fenced: false, busy: true }])
+    await own
+    expect(admitted).toBe(true)
+
+    seen.length = 0
+    await (daemon as any).cleanupSessionWorktree({ ...rec, key: 'shared-1', workspaceIsolation: 'shared' })
+    expect(seen).toEqual([{ fenced: true, busy: true }])
+
+    await daemon.stop()
+  })
+
+  it("holds a session's turns until its stalled workspace removal has really ended, whatever is queued behind it", async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    const rec = { key: 'iso-1', agentId: 'bot-a', platform: 'slack', workspaceIsolation: 'session' } as any
+    vi.spyOn(daemon as any, 'sessionRetentionActive').mockResolvedValue(false)
+    vi.spyOn(daemon as any, 'sessionMayOwnDirectories').mockReturnValue(true)
+    vi.spyOn(daemon as any, 'stopSessionHost').mockResolvedValue(undefined)
+    vi.spyOn(daemon as any, 'retireSessionFiles').mockResolvedValue(undefined)
+    let finishRemoval!: () => void
+    const judge = vi
+      .spyOn(daemon as any, 'judgeSessionDirectories')
+      .mockImplementation(() => new Promise((resolve) => (finishRemoval = () => resolve({ outcome: 'removed' }))))
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve))
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const removal = (daemon as any).cleanupSessionWorktree(rec)
+      await settle()
+      expect(judge).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(3 * 60_000)
+      await expect(removal).resolves.toMatchObject({ outcome: 'failed' })
+      await expect((daemon as any).cleanupSessionWorktree(rec)).resolves.toMatchObject({ outcome: 'failed' })
+
+      let admitted = false
+      const turn = (daemon as any).admitActiveDispatch('bot-a', 'iso-1').then((release: () => void) => {
+        admitted = true
+        release()
+      })
+      await settle()
+      expect(admitted).toBe(false)
+
+      finishRemoval()
+      await turn
+      expect(judge).toHaveBeenCalledTimes(1)
+      expect((daemon as any).workspaceDispatchFences.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      finishRemoval?.()
+      await daemon.stop()
+    }
   })
 
   it('keeps the session row until VM destruction succeeds, retries the next sweep, then collects images', async () => {

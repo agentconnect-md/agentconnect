@@ -3191,21 +3191,17 @@ describe('Daemon rd/msg hook fires', () => {
       )
 
       expect(ack).toEqual({ msgId: `${HOOK_ID}:d-1`, accepted: true })
-      await vi.waitFor(() => expect((daemon as any).workspaceDispatchFences.has(AGENT_ID)).toBe(true), WAIT)
-      let admitted = false
-      const admission = (daemon as any).admitActiveDispatch(AGENT_ID, key).then((release: () => void) => {
-        admitted = true
-        return release
-      })
-      await Promise.resolve()
-      expect(admitted).toBe(false)
+      // The removal is this session's own work: it waits for the agent's checkout, and fences nobody else's turns.
+      await vi.waitFor(
+        () => expect((daemon as any).workspacePreparations.lanes.get(AGENT_ID).queue).toHaveLength(1),
+        WAIT
+      )
+      expect((daemon as any).workspaceDispatchFences.has(AGENT_ID)).toBe(false)
       expect(existsSync(worktree)).toBe(true)
 
       releaseWorkspaceMutation()
       await blockingMutation
       await vi.waitFor(() => expect(cp.hookReports).toHaveLength(1), WAIT)
-      const releaseDispatch = await admission
-      releaseDispatch()
       expect(cp.hookReports[0]).toMatchObject({ status: 'success', event })
       expect(existsSync(worktree)).toBe(false)
       const session = await (daemon as any).store.getSession(key)

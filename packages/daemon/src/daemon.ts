@@ -319,7 +319,7 @@ import { recordedImageModels, type MicrosandboxManager, type MicrosandboxEnviron
 import { probeImageModels } from './microsandbox/model-probe.js'
 import { localShimGitRunner } from './execution/local-git.js'
 import type { GitRunner } from './workspace/git-runner.js'
-import { AgentWorkspaceScheduler } from './workspace/agent-workspace-scheduler.js'
+import { AgentWorkspaceScheduler, WorkspacePreparationStalledError } from './workspace/agent-workspace-scheduler.js'
 import { openTaskDiff, TaskDiffIneligible, TaskDiffUnavailable, type TaskDiff } from './workspace/task-diff.js'
 import {
   localMicrosandboxEnvironment,
@@ -2003,7 +2003,10 @@ type HostRetirement = {
  *  try is logged with the stage it sat in, so a silent stall names its step. */
 const RELAY_ACK_SLOW_MS = 4000
 /** Sessions of one agent with their own isolation that may prepare at once; work on the agent's own roots stays one at a time. */
-const PARALLEL_SESSION_PREPARATIONS = 4
+// Wide enough that preparations slowed by a lost sandbox channel (each request waits out its timeout) do not hold every other session.
+const PARALLEL_SESSION_PREPARATIONS = 12
+// A session preparation still running after this gives its shared slot back and fails its turn; ordinary ones take seconds.
+const SESSION_PREPARATION_STALL_MS = 3 * 60_000
 /** An agent config watcher that stayed armed this long resets its out-of-watch-capacity backoff. */
 const WATCHER_STABLE_MS = 60 * 60_000
 
@@ -3356,9 +3359,13 @@ export class Daemon {
   // Agent detach waits these leases before archiving/closing the last connection.
   private activeDispatchesByAgent = new Map<string, Set<Promise<void>>>()
   private activeDispatchDoneByKey = new Map<string, Promise<void>>()
+  /** Turn and host-start admission held during a workspace mutation: by agent id, or by session key when only that session's directory goes. */
   private workspaceDispatchFences = new Map<string, Promise<void>>()
   /** Per-agent workspace work: mutations of the agent's roots run alone, isolated sessions prepare side by side, and admitted I/O stays registered until it settles. */
-  private readonly workspacePreparations = new AgentWorkspaceScheduler(PARALLEL_SESSION_PREPARATIONS)
+  private readonly workspacePreparations = new AgentWorkspaceScheduler(
+    PARALLEL_SESSION_PREPARATIONS,
+    SESSION_PREPARATION_STALL_MS
+  )
   // Connection-specific half of the same lease. Unlike `pending[].conn`, this is
   // acquired immediately when dispatchOne captures replyConn, before its first
   // await, so ordinary config reconciliation cannot close that pre-pending use.
@@ -10454,7 +10461,7 @@ export class Daemon {
     }
     return ownSessionKey !== undefined
       ? this.workspacePreparations.shared(agent.id, ownSessionKey, guarded)
-      : this.workspacePreparations.exclusive(agent.id, guarded)
+      : this.workspacePreparations.exclusive(agent.id, guarded, { pastStalled: true })
   }
 
   private enqueueAgentWorkspaceMutation<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
@@ -10578,9 +10585,9 @@ export class Daemon {
     await this.workspacePreparations.idle(agentId)
   }
 
-  private async waitForWorkspaceDispatchFence(agentId: string): Promise<void> {
+  private async waitForWorkspaceDispatchFence(fenced: string): Promise<void> {
     while (true) {
-      const fence = this.workspaceDispatchFences.get(agentId)
+      const fence = this.workspaceDispatchFences.get(fenced)
       if (!fence) return
       await fence
     }
@@ -10589,9 +10596,11 @@ export class Daemon {
   // A canonical rename converges the primary and every session clone in place, keeping warm hosts; a session clone that would not follow gets its host evicted (its next turn re-prepares and refuses an untrusted origin), and a primary that would not follow means the ordinary cold workspace path. Answers whether the warm hosts may stay.
   private async convergeWorkspaceRename(agent: LoadedAgent): Promise<boolean> {
     try {
-      const { unconvergedSessions } = await this.enqueueAgentWorkspacePreparation(agent, () =>
-        this.workspaces.convergeGithubAppWorkspaceRename(agent)
-      )
+      // It rewrites the session clones too, so it is a mutation: never beside a stalled preparation.
+      const { unconvergedSessions } = await this.enqueueAgentWorkspaceMutation(agent.id, async () => {
+        this.assertCurrentWorkspacePreparation(agent)
+        return await this.workspaces.convergeGithubAppWorkspaceRename(agent)
+      })
       await this.evictSessionHosts(agent.id, unconvergedSessions)
       return true
     } catch (err) {
@@ -26249,21 +26258,32 @@ export class Daemon {
   }
 
   private async admitActiveDispatch(agentId: string, key: string): Promise<() => void> {
-    while (this.workspaceDispatchFences.has(agentId)) await this.workspaceDispatchFences.get(agentId)
+    while (this.workspaceDispatchFences.has(agentId) || this.workspaceDispatchFences.has(key)) {
+      await this.waitForWorkspaceDispatchFence(agentId)
+      await this.waitForWorkspaceDispatchFence(key)
+    }
     return this.beginActiveDispatch(agentId, key)
   }
 
   /** Publish a turn-admission fence synchronously, then serialize the mutation
    * with every other operation that can prepare or rewrite this agent's roots. */
   private withWorkspaceAdmissionFence<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
-    const run = this.enqueueAgentWorkspaceMutation(agentId, operation)
-    const done = run.then(
-      () => undefined,
-      () => undefined
-    )
-    this.workspaceDispatchFences.set(agentId, done)
+    return this.fenceDispatchUntil(agentId, this.enqueueAgentWorkspaceMutation(agentId, operation))
+  }
+
+  /** Hold turns and host starts of an agent, or of one session by its key, until `run` settles and so does the `work` it may have given up on; an earlier fence still held stays part of it. */
+  private fenceDispatchUntil<T>(
+    fenced: string,
+    run: Promise<T>,
+    work?: () => Promise<unknown> | undefined
+  ): Promise<T> {
+    const held = this.workspaceDispatchFences.get(fenced)
+    const done = Promise.allSettled([run])
+      .then(() => Promise.allSettled([work?.(), held]))
+      .then(() => undefined)
+    this.workspaceDispatchFences.set(fenced, done)
     void done.then(() => {
-      if (this.workspaceDispatchFences.get(agentId) === done) this.workspaceDispatchFences.delete(agentId)
+      if (this.workspaceDispatchFences.get(fenced) === done) this.workspaceDispatchFences.delete(fenced)
     })
     return run
   }
@@ -32309,8 +32329,11 @@ export class Daemon {
     // kills an already-admitted cold turn.
     const admitStart = async (): Promise<void> => {
       assertStartAllowed()
-      while (this.workspaceDispatchFences.has(agentId)) {
-        await this.waitForWorkspaceDispatchFence(agentId)
+      const ownKey = hostKeySessionKey(key)
+      const fence = () =>
+        this.workspaceDispatchFences.get(agentId) ?? (ownKey && this.workspaceDispatchFences.get(ownKey))
+      for (let held = fence(); held; held = fence()) {
+        await held
         assertStartAllowed()
       }
     }
@@ -34845,7 +34868,7 @@ export class Daemon {
     if (!agent || (!this.sessionMayOwnDirectories(agent, rec) && !this.sessionMayOwnFiles(agent, rec))) {
       return { outcome: 'not_applicable' }
     }
-    return this.withWorkspaceAdmissionFence(rec.agentId, async () => {
+    const cleanup = async (): Promise<SessionWorktreeCleanupResult> => {
       // A turn may claim the session between the optimistic check above and this
       // queued mutation boundary. In that case it owns the worktree, so defer.
       if (await this.sessionRetentionActive(rec)) return { outcome: 'active' }
@@ -34879,6 +34902,22 @@ export class Daemon {
         }
       }
       return result
+    }
+    // A session's own clones are its alone: their removal queues as that session's work, not as an agent-wide mutation whose fence holds every host start behind the whole preparation queue. Only that session's turns wait, since a warm one would prompt in the directory going away.
+    // The scheduler gives up on a removal that stalls, but the removal itself runs on: its session stays fenced until it ends.
+    let started: Promise<SessionWorktreeCleanupResult> | undefined
+    const removal =
+      rec.workspaceIsolation === 'session' && !this.clusterConversionDue(agent)
+        ? this.fenceDispatchUntil(
+            rec.key,
+            this.workspacePreparations.shared(rec.agentId, rec.key, () => (started = cleanup())),
+            () => started
+          )
+        : this.withWorkspaceAdmissionFence(rec.agentId, cleanup)
+    return removal.catch((err: unknown): SessionWorktreeCleanupResult => {
+      // The next pass judges it again.
+      if (err instanceof WorkspacePreparationStalledError) return { outcome: 'failed', error: err.message }
+      throw err
     })
   }
 
