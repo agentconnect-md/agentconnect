@@ -40,6 +40,7 @@
     "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@opentelemetry/api": "^1.10.0",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "lint-staged": "^17.7.1",
     "oxlint": "1.99.0",
     "oxlint-plugin-eslint": "1.99.0",
