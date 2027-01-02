@@ -21,6 +21,7 @@ import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
 import { NO_RESPONSE_SENTINEL } from '../src/session/no-response.js'
 import { localWorkspaceFiles } from '../src/workspace/workspace-files.js'
 import { LocalGitRunner } from '../src/workspace/git-runner.js'
+import { agentWithRuntime } from '../src/decisions/model-selection.js'
 import { FakeClock } from './cp/fake-clock.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { inProcessShimExecutor } from './fixtures/in-process-shim.js'
@@ -4282,6 +4283,105 @@ describe('Daemon session retention GC (#485)', () => {
     } finally {
       await daemon.stop()
     }
+  })
+
+  it('runs one checkout preparation for the cold gates queued behind busy work, and a fresh one for a gate that asks after it started', async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    const agent = (daemon as any).agents.get('bot-a')
+    let runs = 0
+    const finishers: Array<() => void> = []
+    vi.spyOn(daemon as any, 'runAgentWorkspacePreparation').mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          runs++
+          const cwd = `/cwd-${runs}`
+          finishers.push(() => resolve(cwd))
+        })
+    )
+    let releaseBusy!: () => void
+    const busy = (daemon as any).workspacePreparations.exclusive(
+      'bot-a',
+      () => new Promise<void>((r) => (releaseBusy = r))
+    )
+    await vi.waitFor(() => expect(releaseBusy).toBeDefined())
+
+    const gates = [1, 2, 3].map(() => (daemon as any).prepareAgentWorkspace(agent) as Promise<string>)
+    releaseBusy()
+    await busy
+    await vi.waitFor(() => expect(runs).toBe(1))
+    const late = (daemon as any).prepareAgentWorkspace(agent) as Promise<string>
+    finishers[0]!()
+    await expect(Promise.all(gates)).resolves.toEqual(['/cwd-1', '/cwd-1', '/cwd-1'])
+    await vi.waitFor(() => expect(runs).toBe(2))
+    finishers[1]!()
+    await expect(late).resolves.toBe('/cwd-2')
+
+    await daemon.stop()
+  })
+
+  it('gives queued cold gates of sessions on different runtimes a checkout preparation each', async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    const agent = (daemon as any).agents.get('bot-a')
+    const other = agentWithRuntime(agent, { runtime: 'another-runtime', model: 'm' } as any)
+    const run = vi.spyOn(daemon as any, 'runAgentWorkspacePreparation').mockResolvedValue('/cwd')
+    let releaseBusy!: () => void
+    const busy = (daemon as any).workspacePreparations.exclusive(
+      'bot-a',
+      () => new Promise<void>((r) => (releaseBusy = r))
+    )
+    await vi.waitFor(() => expect(releaseBusy).toBeDefined())
+
+    const gates = [agent, other, other].map((a) => (daemon as any).prepareAgentWorkspace(a) as Promise<string>)
+    releaseBusy()
+    await busy
+    await Promise.all(gates)
+    expect(run.mock.calls.map(([a]) => (a as any).runtime)).toEqual([agent.runtime, 'another-runtime'])
+
+    await daemon.stop()
+  })
+
+  it('prepares anew for a cold gate whose agent changed while an older checkout preparation was queued', async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold({}, { retention: '7d' }),
+      hostFactory: () => quietHost() as any,
+      clock: new FakeClock()
+    })
+    await daemon.start()
+    vi.spyOn(daemon as any, 'runAgentWorkspacePreparation').mockResolvedValue('/cwd')
+    const agents = (daemon as any).agents as Map<string, any>
+    const agent = agents.get('bot-a')
+    let releaseBusy!: () => void
+    const busy = (daemon as any).workspacePreparations.exclusive(
+      'bot-a',
+      () => new Promise<void>((r) => (releaseBusy = r))
+    )
+    await vi.waitFor(() => expect(releaseBusy).toBeDefined())
+
+    const superseded = expect((daemon as any).prepareAgentWorkspace(agent)).rejects.toThrow(
+      'superseded agent authority'
+    )
+    const changed = { ...agent, workspace: { ...agent.workspace, path: `${agent.workspace.path}-moved` } }
+    agents.set('bot-a', changed)
+    const current = (daemon as any).prepareAgentWorkspace(changed) as Promise<string>
+    releaseBusy()
+    await busy
+    await superseded
+    await expect(current).resolves.toBe('/cwd')
+
+    await daemon.stop()
   })
 
   it('backs off a kept session instead of judging it, and waking its pod, every pass (#3281)', async () => {
