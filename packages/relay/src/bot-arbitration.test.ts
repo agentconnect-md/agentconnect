@@ -1114,6 +1114,20 @@ describe('By decision candidate routes (decisions.md §7.1)', () => {
     })
   })
 
+  it('setChannelOwner hands no channel to a gated agent without a grant there (§14)', () => {
+    const r = new BotArbitrationRouter()
+    const bob = { agentId: BOB, daemonId: D2, integrationId: 'iB' }
+    r.upsert({ ...decisionAssignment(), gatedAgentIds: [BOB] })
+    const owner = r.channelOwner('bot-1', 'C9')
+    expect(owner).not.toBe(BOB)
+    r.setChannelOwner('bot-1', 'C9', bob)
+    expect(r.channelOwner('bot-1', 'C9')).toBe(owner)
+    // The same pick of an ungated agent takes effect at once.
+    r.upsert(decisionAssignment())
+    r.setChannelOwner('bot-1', 'C9', bob)
+    expect(r.channelOwner('bot-1', 'C9')).toBe(BOB)
+  })
+
   it('drops a routed conversation whose channel has no decision route with the same Decision', () => {
     const base = decisionAssignment()
     const a = toBotAssignment({

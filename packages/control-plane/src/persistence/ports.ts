@@ -8299,6 +8299,8 @@ export interface ChannelDecisionRoutingRef {
   enabled: boolean
   needsReview: boolean
   botShared: boolean
+  /** The agents its rules can select, read only for a row the router decides; empty when the stored rules do not parse. */
+  targetAgentIds: readonly string[]
 }
 
 /** One conversation row whose By decision gate references a Decision. */

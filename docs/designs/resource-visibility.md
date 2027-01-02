@@ -996,7 +996,18 @@ gate executes depends on the transport:
   conversation those rules don't cover, so a stale relay route snapshot cannot
   activate a private agent. The in-Slack config modal (`rc/set-channel-agent`)
   is reachable by any workspace user, so assigning a channel to a gated agent
-  creates its row **Off** — only a Console editor can enable it.
+  creates its row **Off** — only a Console editor can enable it. Until then the
+  relay moves nothing for that pick: no route, no thread affinity, and no
+  `rc/thread-assign`.
+
+  Every layer reads the same **grant**: a channel-scoped route or default seat in the
+  compiled table, or a place in the routed conversation's `targetAgentIds`. A bot's
+  conversation rows repeat the owner's trigger on every install, so a sibling's
+  trigger is never read as a grant. The member's bindRules cover exactly the
+  conversations it is granted, and the CP answers `rc/thread-lookup` and stores
+  `rc/thread-assign` and `rc/thread-participant` for a gated agent only where it
+  holds one. A Stop lookup stays outside this check, so a running turn can still be
+  stopped after its conversation was turned Off.
 
 Control commands (`!stop`, `/status`, …) resolve their target outside
 `routeRules`' scope filter (latest-session fallbacks), so the daemon repeats the

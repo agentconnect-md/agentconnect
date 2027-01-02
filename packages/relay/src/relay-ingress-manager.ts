@@ -1015,6 +1015,11 @@ export class RelayIngressManager {
    *  The CP channel-owner update remains the durable/default side of the same choice;
    *  local affinity closes the gap for ordinary, un-mentioned follow-up messages. */
   private selectThreadAgent(botId: string, channelId: string, threadTs: string, agentId: string): void {
+    // Only a Console editor enables a gated agent (§14.3): the pick reaches the CP, which records the row Off, and moves nothing here.
+    if (this.router.lacksGrant(botId, agentId, channelId)) {
+      this.deps.setChannelAgent(botId, channelId, agentId)
+      return
+    }
     const route = this.router.targetForAgentId(botId, agentId)
     if (!route) {
       this.deps.log.warn(`relay-ingress(${botId}): ignored stale thread-agent selection for agent ${agentId}`)

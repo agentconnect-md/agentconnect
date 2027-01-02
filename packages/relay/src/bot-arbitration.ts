@@ -530,12 +530,20 @@ export class BotArbitrationRouter {
     return undefined
   }
 
-  /** Apply a channel-owner pick to the current routing snapshot immediately.
-   *  The CP remains authoritative and will replace this optimistic update via
-   *  `rc/routes`; preserving the existing match keeps the channel trigger stable. */
+  /** True iff `agentId` is conversation-gated (§14) and holds neither a channel-scoped route here nor a place in this routed conversation's targets. */
+  lacksGrant(botId: string, agentId: string, channelId: string): boolean {
+    const a = this.bots.get(botId)
+    if (!a?.gatedAgentIds?.includes(agentId)) return false
+    return !(
+      a.routes.some((r) => r.agentId === agentId && r.scope?.channel === channelId) ||
+      a.routedConversations?.find((c) => c.channel === channelId)?.targetAgentIds?.includes(agentId)
+    )
+  }
+
+  /** Apply a channel-owner pick until the CP's `rc/routes` replaces it, keeping the trigger; a gated agent without a grant here is refused, since these routes ARE its grant. */
   setChannelOwner(botId: string, channelId: string, tgt: RouteTarget): void {
     const a = this.bots.get(botId)
-    if (!a) return
+    if (!a || this.lacksGrant(botId, tgt.agentId, channelId)) return
     for (const route of a.routes) {
       if (route.scope?.channel !== channelId) continue
       route.agentId = tgt.agentId
@@ -724,16 +732,8 @@ export class BotArbitrationRouter {
     const route = a.routes.find((r) => r.agentId === agentId)
     const daemonId = member?.daemonId ?? route?.daemonId ?? a.agents.find((x) => x.agentId === agentId)?.daemonId
     if (!daemonId) return null
-    // A conversation-GATED agent (§14) is reachable only while it still holds a
-    // channel-scoped route here — a binding made before the gate was applied must not keep
-    // routing a private agent into a now-Off conversation — or is a target of this routed
-    // conversation's routing, which only an editor of that agent could have saved.
-    if (a.gatedAgentIds?.includes(agentId)) {
-      const scoped =
-        a.routes.some((r) => r.agentId === agentId && r.scope?.channel === channelId) ||
-        !!a.routedConversations?.find((c) => c.channel === channelId)?.targetAgentIds?.includes(agentId)
-      if (!scoped) return null
-    }
+    // §14: a binding made before the gate was applied must not keep routing a gated agent into a conversation it holds no grant in.
+    if (this.lacksGrant(botId, agentId, channelId)) return null
     const integrationId = route?.integrationId ?? a.agents.find((x) => x.agentId === agentId)?.integrationId
     if (!integrationId) return null
     return { agentId, daemonId, integrationId }

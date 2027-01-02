@@ -12,11 +12,13 @@
 import {
   ChannelDecisionBinding,
   decisionChainIds,
+  decisionRoutingAgentIds,
   DecisionBundleDefinition,
   gateUsageRules,
   mergePlaceExternalReason,
   PlaceExternalReason,
   placeExternalReasonSticky,
+  SharedBotDecisionRouting,
   type Platform,
   type FeishuRegion
 } from '@agentconnect.md/protocol'
@@ -980,7 +982,7 @@ const CHANNEL_INCLUDE = {
         select: {
           transport: true,
           shareable: true,
-          decisionRouting: { select: { decisionId: true, enabled: true, needsReview: true } }
+          decisionRouting: { select: { decisionId: true, enabled: true, needsReview: true, rules: true, steps: true } }
         }
       }
     }
@@ -992,7 +994,13 @@ type ChannelRouterJoin = {
     bot: {
       transport: string
       shareable: boolean
-      decisionRouting: { decisionId: string; enabled: boolean; needsReview: boolean } | null
+      decisionRouting: {
+        decisionId: string
+        enabled: boolean
+        needsReview: boolean
+        rules: unknown
+        steps: unknown
+      } | null
     }
   }
 }
@@ -1003,10 +1011,27 @@ function bindingOf(value: unknown): ChannelDecisionBinding | null {
   return parsed.success ? parsed.data : null
 }
 
-function routingOf(c: ChannelRouterJoin): IntegrationChannelRecord['decisionRouting'] {
+// Fail closed: rules that no longer parse select nobody.
+function routingTargetsOf(routing: { rules: unknown; steps: unknown }): string[] {
+  const rules = SharedBotDecisionRouting.shape.rules.safeParse(routing.rules)
+  const steps = SharedBotDecisionRouting.shape.steps.safeParse(routing.steps)
+  return rules.success && steps.success ? decisionRoutingAgentIds({ rules: rules.data, steps: steps.data }) : []
+}
+
+function routingOf(
+  c: ChannelRouterJoin,
+  binding: ChannelDecisionBinding | null
+): IntegrationChannelRecord['decisionRouting'] {
   const bot = c.integration?.bot
   if (!bot?.decisionRouting) return null
-  return { ...bot.decisionRouting, botShared: bot.transport === 'http' && bot.shareable }
+  const { decisionId, enabled, needsReview } = bot.decisionRouting
+  return {
+    decisionId,
+    enabled,
+    needsReview,
+    botShared: bot.transport === 'http' && bot.shareable,
+    targetAgentIds: binding?.type === 'shared_bot_routing' ? routingTargetsOf(bot.decisionRouting) : []
+  }
 }
 
 function definitionOf(d: Decision | null | undefined): DecisionBundleDefinition | null {
@@ -1025,6 +1050,7 @@ function definitionOf(d: Decision | null | undefined): DecisionBundleDefinition 
 function toChannelRecord(
   c: IntegrationChannel & { decision?: Decision | null } & ChannelRouterJoin
 ): IntegrationChannelRecord {
+  const decisionBinding = c.decisionBinding === null ? null : bindingOf(c.decisionBinding)
   return {
     integrationId: IntegrationId(c.integrationId),
     channelId: c.channelId,
@@ -1041,10 +1067,10 @@ function toChannelRecord(
     trigger: c.trigger as ChannelTrigger,
     sessionMode: c.sessionMode as ChannelSessionMode,
     blockedBotSenders: c.blockedBotSenders,
-    decisionBinding: c.decisionBinding === null ? null : bindingOf(c.decisionBinding),
+    decisionBinding,
     decisionNeedsReview: c.decisionNeedsReview,
     decisionDefinition: c.decisionBinding === null ? null : definitionOf(c.decision),
-    decisionRouting: routingOf(c),
+    decisionRouting: routingOf(c, decisionBinding),
     dmUserId: c.dmUserId,
     triggerChosen: c.triggerChosen,
     agentId: c.agentId ? AgentId(c.agentId) : null,

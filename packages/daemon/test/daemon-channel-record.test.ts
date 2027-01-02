@@ -427,6 +427,27 @@ describe('§6: a relay-forwarded IM records like direct ingress', () => {
     await daemon.stop()
   })
 
+  // resource-visibility.md §14.3: the last-hop backstop, which a stale relay table must not get past.
+  it('admits a gated agent only where the shipped rules name the conversation', async () => {
+    const { daemon, store, host, channel } = await boot([{ id: 'bot-a', trigger: 'mention', gated: true }])
+    liveConn(daemon)
+    const scope = (daemon as any).transportScopeForIntegrationIds(['int-bot-a'])
+    const elsewhere = relayFrame({
+      sessionKey: 'C2/1720000000.000200',
+      msgId: 'slack:C2:1720000000.000200',
+      chatId: 'C2',
+      payload: human({ channel: 'C2', msgId: 'slack:C2:1720000000.000200' })
+    })
+
+    expect(await (daemon as any).handleRelayIm(elsewhere)).toMatchObject({ routeAdmission: 'rejected', reason: 'off' })
+    expect(await admissionsOf(store, transcriptChannelKey('C2', scope))).toEqual([])
+    expect(host.prompt).not.toHaveBeenCalled()
+
+    await (daemon as any).handleRelayIm(relayFrame())
+    await vi.waitFor(async () => expect(await admissionsOf(store, channel)).toHaveLength(1), WAIT)
+    await daemon.stop()
+  })
+
   it('does not record a frame for an agent this daemon does not hold', async () => {
     const { daemon, store, channel } = await boot([{ id: 'bot-a', trigger: 'auto' }])
 

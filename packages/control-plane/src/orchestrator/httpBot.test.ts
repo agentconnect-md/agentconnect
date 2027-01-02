@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { HttpBotOrchestrator } from './httpBot.js'
 import { AgentDelivery } from './agentDelivery.js'
 import type { PlacementResolver } from './placementResolver.js'
@@ -1640,6 +1640,105 @@ describe('HttpBotOrchestrator — attributed route compilation (§10)', () => {
       const res = await orch.lookupThread({ botId: BOT, sessionKey: 'C1/123.456', mode: 'stop' })
       expect(res.target).toBeNull()
     })
+
+    // On a shared bot a sibling's row repeats the owner's trigger, so only the compiled table says who is enabled.
+    describe('a gated member beside an ungated owner', () => {
+      const boundTo = (agentId: AgentId, daemonId: string, sessionKey: string) => ({
+        botId: BOT,
+        sessionKey,
+        agentId,
+        daemonId
+      })
+      const broadcasts = (type: RelayCpFrameType) => ch.sends.filter((send) => send.type === type)
+      const bobRules = () => {
+        const spec = upserts.filter((u) => u.daemonId === D2).at(-1)!.spec as unknown as IntegrationSpec
+        return spec.core.bindRules.map((rule) => rule.channel)
+      }
+
+      beforeEach(() => {
+        gatedAgents = new Set([BOB])
+        channels = [
+          channel({ integrationId: INT_A, channelId: 'C7', agentId: ALICE, trigger: 'mention' }),
+          channel({ integrationId: INT_B, channelId: 'C7', agentId: null, trigger: 'mention' }),
+          channel({ integrationId: INT_B, channelId: 'C8', agentId: BOB, trigger: 'mention' }),
+          channel({ integrationId: INT_B, channelId: 'C9', agentId: BOB, trigger: 'off' }),
+          channel({ integrationId: INT_A, channelId: 'D1', kind: 'im', agentId: ALICE, trigger: 'any' }),
+          channel({ integrationId: INT_B, channelId: 'D2', kind: 'im', agentId: BOB, trigger: 'any' })
+        ]
+      })
+
+      it('ships daemon rules for exactly the conversations the compiled table grants it', async () => {
+        const orch = makeOrch()
+        await orch.syncBot(BOT)
+        const conversations = [...new Set(channels.map((row) => row.channelId))]
+        const granted: string[] = []
+        for (const id of conversations) if (await orch.memberGranted(BOT, INT_B, id)) granted.push(id)
+        expect(granted).toEqual(['C8', 'D2'])
+        expect(bobRules().sort()).toEqual(granted)
+      })
+
+      it('answers no lookup with a binding to it where its sibling owns the channel', async () => {
+        threadBinding = { agentId: BOB, daemonId: DaemonId(D2) }
+        threadParticipants = [
+          { sessionKey: 'C7/1.1', agentId: BOB, daemonId: DaemonId(D2) },
+          { sessionKey: 'C7/1.1', agentId: ALICE, daemonId: DaemonId(D1) }
+        ]
+        const res = await makeOrch().lookupThread({ botId: BOT, sessionKey: 'C7/1.1' })
+        expect(res.target).toBeNull()
+        expect(res.participants).toEqual([{ agentId: ALICE, daemonId: D1 }])
+      })
+
+      it('compiles the table at most once for a lookup naming several gated agents', async () => {
+        gatedAgents = new Set([ALICE, BOB])
+        threadBinding = { agentId: BOB, daemonId: DaemonId(D2) }
+        threadParticipants = [
+          { sessionKey: 'C8/1.1', agentId: ALICE, daemonId: DaemonId(D1) },
+          { sessionKey: 'C8/1.1', agentId: BOB, daemonId: DaemonId(D2) }
+        ]
+        const orch = makeOrch()
+        const plan = vi.spyOn(orch as unknown as { plan: () => Promise<unknown> }, 'plan')
+        const res = await orch.lookupThread({ botId: BOT, sessionKey: 'C8/1.1' })
+        expect(res.target).toEqual({ agentId: BOB, daemonId: D2 })
+        expect(res.participants).toEqual([{ agentId: BOB, daemonId: D2 }])
+        expect(plan).toHaveBeenCalledTimes(1)
+      })
+
+      it('neither stores nor broadcasts a thread report naming it where it holds no grant', async () => {
+        const orch = makeOrch()
+        for (const sessionKey of ['C7/1.1', 'C9/1.1', 'C0NOWHERE/1.1']) {
+          await orch.recordThreadAssign(boundTo(BOB, D2, sessionKey))
+          await orch.recordThreadParticipant(boundTo(BOB, D2, sessionKey))
+        }
+        expect(threadParticipants).toEqual([])
+        expect(broadcasts('rc/assign')).toEqual([])
+        expect(broadcasts('rc/participant-assign')).toEqual([])
+      })
+
+      it('stores the reports of an ungated member anywhere, and its own where an editor enabled it', async () => {
+        const orch = makeOrch()
+        await orch.recordThreadAssign(boundTo(ALICE, D1, 'C7/1.1'))
+        await orch.recordThreadAssign(boundTo(BOB, D2, 'C8/1.1'))
+        await orch.recordThreadParticipant(boundTo(BOB, D2, 'C8/2.1'))
+        expect(threadParticipants.map((p) => [p.agentId, p.sessionKey])).toEqual([
+          [ALICE, 'C7/1.1'],
+          [BOB, 'C8/1.1'],
+          [BOB, 'C8/2.1']
+        ])
+        expect(broadcasts('rc/assign')).toHaveLength(2)
+        expect(broadcasts('rc/participant-assign')).toHaveLength(1)
+      })
+
+      it('reads a grant in a conversation whose own id contains a slash', async () => {
+        channels = [
+          channel({ integrationId: INT_B, channelId: 'spaces/AAA', agentId: BOB, trigger: 'mention' }),
+          channel({ integrationId: INT_A, channelId: 'spaces/AAAB', agentId: ALICE, trigger: 'mention' })
+        ]
+        const orch = makeOrch()
+        await orch.recordThreadAssign(boundTo(BOB, D2, 'spaces/AAA/spaces/AAA/threads/T1'))
+        await orch.recordThreadAssign(boundTo(BOB, D2, 'spaces/AAAB/spaces/AAAB/threads/T1'))
+        expect(threadParticipants.map((p) => p.sessionKey)).toEqual(['spaces/AAA/spaces/AAA/threads/T1'])
+      })
+    })
   })
 
   it('releases the bot (rc/bot-unassign) when transport is socket (no relay ingress)', async () => {
@@ -2466,7 +2565,13 @@ describe('HttpBotOrchestrator — attributed route compilation (§10)', () => {
       ],
       otherwise: { type: 'default_agent' as const }
     }
-    const join = { decisionId: DECISION, enabled: true, needsReview: false, botShared: true }
+    const join = {
+      decisionId: DECISION,
+      enabled: true,
+      needsReview: false,
+      botShared: true,
+      targetAgentIds: [ALICE, BOB]
+    }
     const routedRow = (integrationId: IntegrationId, agentId: AgentId | null) =>
       channel({
         integrationId,

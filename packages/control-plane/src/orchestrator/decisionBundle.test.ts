@@ -81,7 +81,7 @@ describe('activationOf', () => {
 
 describe('shared-bot router rows (decisions.md §6.2)', () => {
   const router = { type: 'shared_bot_routing' as const }
-  const routing = { decisionId: 'd1', enabled: true, needsReview: false, botShared: true }
+  const routing = { decisionId: 'd1', enabled: true, needsReview: false, botShared: true, targetAgentIds: [] }
   const routed = (over: Partial<IntegrationChannelRecord> = {}) =>
     row({ decisionBinding: router, decisionDefinition: null, decisionRouting: routing, ...over })
 
