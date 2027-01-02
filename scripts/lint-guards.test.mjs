@@ -128,6 +128,35 @@ test('a source file or function over its limit, or past the headroom on its reco
   ])
 })
 
+test('recording sizes lowers and drops entries, and never raises or adds one', () => {
+  const limitsPath = join(dir, 'oxlint-size-limits.json')
+  const script = join(dir, 'scripts', 'record-size-limits.mjs')
+  mkdirSync(dirname(script))
+  copyFileSync(join(root, 'scripts', 'record-size-limits.mjs'), script)
+  // With a suppressions file, Oxlint adds a summary diagnostic that has no rule or file.
+  writeFileSync(join(dir, 'oxlint-suppressions.json'), '{}')
+  writeFileSync(join(dir, '.gitignore'), 'node_modules\n')
+  const source = (name) => `packages/daemon/src/${name}.ts`
+  const limits = structuredClone(sizeLimits)
+  limits['max-lines'].recorded = {
+    [source('over-limit')]: FILE_LIMIT + 50,
+    [source('over-headroom')]: FILE_RECORD,
+    [source('at-limit')]: FILE_LIMIT + 50
+  }
+  limits['max-lines-per-function'].recorded = {}
+  writeFileSync(limitsPath, JSON.stringify(limits))
+
+  const run = spawnSync(process.execPath, [script], { cwd: dir, encoding: 'utf8' })
+
+  assert.equal(run.status, 0, run.stderr)
+  const after = JSON.parse(readFileSync(limitsPath, 'utf8'))
+  assert.deepEqual(after['max-lines'].recorded, {
+    [source('over-limit')]: FILE_LIMIT + 1,
+    [source('over-headroom')]: FILE_RECORD
+  })
+  assert.deepEqual(after['max-lines-per-function'].recorded, {})
+})
+
 test('the suppression baseline holds only known import cycles and never grows', () => {
   const baseline = JSON.parse(readFileSync(join(root, 'oxlint-suppressions.json'), 'utf8'))
   const entries = Object.entries(baseline).flatMap(([file, rules]) =>

@@ -19,11 +19,11 @@ function findOversized() {
   const { diagnostics } = JSON.parse(stdout)
 
   // A file that does not parse gets no size report, so it would look as if it had shrunk.
-  const syntaxError = diagnostics.find(({ code }) => !code)
+  const syntaxError = diagnostics.find(({ code, filename }) => !code && filename)
   if (syntaxError) throw new Error(`${syntaxError.filename}: ${syntaxError.message}`)
 
   return diagnostics
-    .filter(({ code }) => code.startsWith('eslint(max-lines'))
+    .filter(({ code }) => code?.startsWith('eslint(max-lines'))
     .map(({ code, filename, message }) => ({
       rule: code.slice('eslint('.length, -1),
       file: filename.replaceAll('\\', '/'),
