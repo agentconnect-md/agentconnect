@@ -712,6 +712,47 @@ describe('session visibility — external conversation audiences', () => {
   // …and the fence that removes the window itself: two rows of one lineage can BOTH be
   // uncommitted, which no row lock can serialize. Ingest takes the lineage's advisory lock ahead
   // of every row lock, so a child's classification cannot run beside an uncommitted parent.
+  it('ingests a session while another ingest holds the provider policy, without waiting on it', async () => {
+    const daemonId = await seedDaemon(prisma, randomUUID())
+    const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
+    const repo = new PgSessionRepo(prisma)
+    const pending = (name: string) =>
+      repo.recordMilestone({
+        sessionId: SessionId(`${name}-${randomUUID()}`),
+        agentId,
+        phase: 'start',
+        platform: 'slack',
+        channel: 'C0POLICY',
+        at: new Date(),
+        externalCandidate: { provider: 'slack', resolution: 'pending' }
+      })
+    const policyState = async () =>
+      (
+        await prisma.sessionExternalAccessPolicy.findUniqueOrThrow({
+          where: { orgId_provider: { orgId: DEFAULT_ORG_ID, provider: 'slack' } }
+        })
+      ).state
+    await repo.setExternalAccessEnabled(OrgId(DEFAULT_ORG_ID), 'slack', true)
+    expect(await policyState()).toBe('enabled')
+
+    await prisma.$transaction(
+      async (other) => {
+        await other.$queryRaw`SELECT 1 FROM "session_external_access_policy" WHERE "provider" = 'slack' FOR SHARE`
+        const outcome = await Promise.race([
+          Promise.all([pending('s-a'), pending('s-b'), pending('s-c')]),
+          new Promise<'waited'>((resolve) => setTimeout(() => resolve('waited'), 5_000))
+        ])
+        expect(outcome).not.toBe('waited')
+        // The row is not theirs alone, so its state waits for the next event.
+        expect(await policyState()).toBe('enabled')
+      },
+      { timeout: 20_000 }
+    )
+
+    await pending('s-d')
+    expect(await policyState()).toBe('degraded')
+  })
+
   it('fences a child ingest behind a concurrent writer of the same lineage', async () => {
     const daemonId = await seedDaemon(prisma, randomUUID())
     const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
