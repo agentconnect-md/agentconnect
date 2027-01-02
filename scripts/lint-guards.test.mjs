@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -10,6 +19,10 @@ const root = resolve(import.meta.dirname, '..')
 const RULE = 'eslint-js(no-restricted-syntax)'
 const CP = 'packages/control-plane/src'
 const WEB = 'packages/web/src'
+// The import cycles recorded when the rule landed; lower it as cycles are fixed, never raise it.
+const MAX_CYCLES = 54
+const SUPPRESSION_HELP =
+  'Do not run `oxlint --suppress-all`, even though Oxlint suggests it: restore oxlint-suppressions.json, then fix the violation or exempt it in the code with `// oxlint-disable-next-line <rule> -- <reason>`.'
 
 const read = `declare const repo: { getUnscoped(id: string): unknown; get(id: string): unknown }
 export const direct = repo.getUnscoped('a')
@@ -72,4 +85,18 @@ test('hardcoded JSX copy is reported outside the allowlisted trees', () => {
   for (const file of ['components/Probe.test.tsx', 'components/console/Probe.tsx', 'app/Probe.tsx']) {
     assert.equal(reports[`${WEB}/${file}`], undefined, file)
   }
+})
+
+test('the suppression baseline holds only known import cycles and never grows', () => {
+  const baseline = JSON.parse(readFileSync(join(root, 'oxlint-suppressions.json'), 'utf8'))
+  const entries = Object.entries(baseline).flatMap(([file, rules]) =>
+    Object.entries(rules).map(([rule, { count }]) => ({ file, rule, count }))
+  )
+  const foreign = entries.filter(({ rule }) => rule !== 'import/no-cycle').map(({ file, rule }) => `${file}: ${rule}`)
+  assert.deepEqual(foreign, [], `oxlint-suppressions.json may only hold import/no-cycle. ${SUPPRESSION_HELP}`)
+  const cycles = entries.reduce((sum, { count }) => sum + count, 0)
+  assert.ok(
+    cycles <= MAX_CYCLES,
+    `oxlint-suppressions.json records ${cycles} import cycles, over the limit of ${MAX_CYCLES}. ${SUPPRESSION_HELP}`
+  )
 })
