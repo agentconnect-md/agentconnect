@@ -234,7 +234,7 @@ export interface SkillBudgetCharge {
   totalBytes: number
 }
 
-// The daemon path's order (daemon.ts reconcileSandboxSkills): Git Sources first, then managed, then Dream.
+// The daemon path's order (sandbox-skill-preparation.ts reconcileSandboxSkills): Git Sources first, then managed, then Dream.
 const budgetRank = (kind: ClusterSkillSource['sourceKind']): number =>
   kind === 'git' || kind === 'agent' ? 0 : kind === 'managed' ? 1 : 2
 

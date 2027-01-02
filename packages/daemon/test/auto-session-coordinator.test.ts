@@ -1741,7 +1741,7 @@ describe('auto conversations route to the coordinator', () => {
     const thread = sessionKey('slack', 'C1', '1.1', 'bot-a')
     const agent = d.agents.get('bot-a')
     const steps: string[] = []
-    const saved = { plane: d.k8sPlane, workspaces: d.workspaces, skills: d.reconcileClusterSkills }
+    const saved = { plane: d.k8sPlane, workspaces: d.workspaces, skills: d.sandboxSkills.reconcileClusterSkills }
     const fs = { mkdir: vi.fn(async (path: string) => void steps.push(`mkdir ${path}`)) }
     const prepareClusterWorkspace = vi.fn(async () => '/agent/repo')
     try {
@@ -1750,7 +1750,7 @@ describe('auto conversations route to the coordinator', () => {
         ensureChannel: async (subject: string) => void steps.push(`bind ${subject}`),
         workspaceRootFor: () => '/agent'
       }
-      d.reconcileClusterSkills = async () => void steps.push('skills')
+      d.sandboxSkills.reconcileClusterSkills = async () => void steps.push('skills')
       d.workspaces = {
         ...saved.workspaces,
         offDiskFsFor: () => fs,
@@ -1772,7 +1772,7 @@ describe('auto conversations route to the coordinator', () => {
     } finally {
       d.k8sPlane = saved.plane
       d.workspaces = saved.workspaces
-      d.reconcileClusterSkills = saved.skills
+      d.sandboxSkills.reconcileClusterSkills = saved.skills
     }
     await daemon.stop()
   })

@@ -1851,7 +1851,7 @@ describe("a host start in a session's own pod leaves the agent's checkout alone 
     inner.cfg.limits.agentStartBackoffMs = 0
     const preparation = vi.spyOn(inner, 'runAgentWorkspacePreparation')
     const checkout = vi.spyOn(inner.workspaces, 'prepareClusterWorkspace').mockResolvedValue('/agent/checkout')
-    const skills = vi.spyOn(inner, 'reconcileClusterSkills').mockResolvedValue(undefined)
+    const skills = vi.spyOn(inner.sandboxSkills, 'reconcileClusterSkills').mockResolvedValue(undefined)
     vi.spyOn(inner, 'ensureRuntimeInstalled').mockResolvedValue(undefined)
     const gitListing = vi.spyOn(inner.workspaces, 'offDiskSessionGitDirs').mockResolvedValue([])
     const launches: { hostKey: string; cwd: string }[] = []
@@ -2142,7 +2142,7 @@ describe('an isolated session reaches the agent pod only for work due there (#18
     const agent = { ...poolAgent('session'), dir: mkdtempSync(join(tmpdir(), 'ac-k8s-agent-')) }
     inner.agents.set('bot-a', agent)
     const checkout = vi.spyOn(inner.workspaces, 'prepareClusterWorkspace').mockResolvedValue('/agent/checkout')
-    vi.spyOn(inner, 'reconcileClusterSkills').mockResolvedValue(undefined)
+    vi.spyOn(inner.sandboxSkills, 'reconcileClusterSkills').mockResolvedValue(undefined)
     return { instance, inner, agent, bound, held, released, checkout }
   }
 

@@ -331,8 +331,6 @@ import { ShimWorkspaceFiles } from './shim/workspace-files-channel.js'
 import { ClusterSkillClient } from './shim/skill-client.js'
 import { MAX_CODEHOST_ROUTES, type TunnelListenOptions, type TunnelName } from './shim/tunnel.js'
 import { ShimChannelLostError, type ShimRequester } from './shim/channels.js'
-import type { ClusterSkillLedger } from './store/cluster-skill-ledger.js'
-import { legacySandboxSkillLedger } from './skills/sandbox-skill-ledger.js'
 import { microsandboxSkillTarget } from './microsandbox/shim.js'
 import { MicrosandboxWorkspaceFs } from './microsandbox/workspace-fs.js'
 import { microsandboxSupportMounts } from './microsandbox/support.js'
@@ -940,8 +938,7 @@ import { platformReflinkerFor } from './workspace/session-derive.js'
 import { sessionInitiatedBy } from './workspace/session-branch.js'
 import { ManagedSkillCache } from './skills/managed-skill-cache.js'
 import { GitSkillSourceCache } from './skills/git-skill-source-cache.js'
-import { acceptedDreamSkillSources } from './skills/dream-skills.js'
-import { acquireGitSkillSource, gitSkillRepositoryPath } from './skills/skill-git-source.js'
+import { gitSkillRepositoryPath } from './skills/skill-git-source.js'
 import { GitSkillRefTracker } from './skills/git-skill-ref-tracker.js'
 import {
   createSkillRefPlanResolution,
@@ -952,10 +949,7 @@ import {
   type SkillRefPlan
 } from './skills/skill-ref-resolution.js'
 import { configureInstanceSkillReads } from './skills/instance-skill-source.js'
-import { reconcileSandboxSkillSources, type InPodSkillDeps } from './skills/sandbox-skill-reconcile.js'
-import { resolveSkillRefInPod } from './skills/pod-skill-ref.js'
-import { cwdWorkspaceIncarnation } from './skills/workspace-incarnation.js'
-import { ClusterSkillCoordinator, clusterSkillSupportRequired } from './skills/cluster-skill-coordinator.js'
+import { SandboxSkillPreparation, type SandboxSkillHost } from './skills/sandbox-skill-preparation.js'
 import type { SkillSourceFailureEntry } from './skills/skill-source-failure.js'
 import {
   OutputConverger,
@@ -1756,18 +1750,11 @@ import {
 } from './webchat/shared-image.js'
 import { prepareSharedImagePreview } from './images/index.js'
 import {
-  BUILTIN_SKILL_KEY_PREFIX,
-  isBuiltinMcpSkillName,
-  isMigratedBuiltinGitSkillSource,
-  reserveBuiltinSkills
-} from './skills/builtin-skills.js'
-import {
   buildReadSkillTool,
   replaceReadSkillTool,
   resolveSessionBuiltinSkills,
   systemSkillsInstructions
 } from './mcp/ops/skill-guide.js'
-import type { LocalSkillSource } from './skills/install-skills.js'
 import {
   activationKey,
   assertExclusiveAgentWorkspaces,
@@ -1919,12 +1906,6 @@ function postlessCall(callMeta: CallMeta | undefined): boolean {
   )
 }
 
-/** A root an older daemon installed for a skill readSkill now serves: a `builtin:` source, or a Git source's leaf of a built-in name. */
-function isLegacyBuiltinRoot(root: { path: string; sourceId: string; sourceKind: string }): boolean {
-  if (root.sourceId.startsWith(BUILTIN_SKILL_KEY_PREFIX)) return true
-  return root.sourceKind === 'agent' && isBuiltinMcpSkillName(root.path.slice(root.path.lastIndexOf('/') + 1))
-}
-
 /** The store row one of a dream's passes executes under; the memory pass's is the dream's own. */
 function dreamExecutionKey(agentId: string, dreamId: string, channel: DreamPassChannel = 'memory'): string {
   return sessionKey('dream', channel, dreamId, agentId)
@@ -2016,8 +1997,6 @@ const ROOM_GRANT_POLL_MS = 50
 const ROOM_GRANT_GRACE_MS = 3_000
 /** One artifact file's PUT or GET, up to the 200 MB revision limit at about 0.4 MB/s. */
 const ARTIFACT_TRANSFER_TIMEOUT_MS = 480_000
-// One pod-local skill ref listing, the same bound the daemon's own ref naming has.
-const POD_SKILL_REF_TIMEOUT_MS = 10_000
 // A preparation faster than this is a warm no-op, and logging each one would bury the slow starts the line exists for.
 const WORKSPACE_TIMINGS_LOG_FLOOR_MS = 500
 /** How many answered messages the §14.3 notice latch remembers before dropping the oldest. */
@@ -2616,6 +2595,8 @@ export class Daemon {
   // Grant admission, install, and the platform convergence a duty change needs — the timing-critical
   // half of the lease path, with its own in-flight state (cp/duty-coordinator.ts).
   private readonly dutyCoordinator = new DutyCoordinator(this.dutyHost())
+  // Skills installed in pods, placed sessions and VMs, with the write authority of a daemon that holds no duty (skills/sandbox-skill-preparation.ts).
+  private readonly sandboxSkills = new SandboxSkillPreparation(this.sandboxSkillHost())
   // Chat members' editor verdicts on synced integrations, asked of the CP and cached briefly (agents/chat-actor.ts).
   private readonly chatActors = new ChatActors({
     ask: async (agentId, integrationId, userId) => await this.askChatActor(agentId, integrationId, userId),
@@ -2871,10 +2852,6 @@ export class Daemon {
   private vmModelProbe?: AbortController
   // Why `sandbox.mounts` cannot be honored by a strategy, which makes that strategy unavailable rather than the daemon.
   private mountFailures: Partial<Record<'srt' | 'microsandbox', string>> = {}
-  private readonly localSkillAuthorities = new Map<
-    string,
-    Promise<{ groupId: string; term: string; daemonId: string }>
-  >()
   private microsandboxCatalog?: ResolvedRuntimeCatalog
   // What each runtime advertised in this machine's VM; a recorded list, whichever image wrote it, is `cached` until this run's probe or a session replaces it (§5).
   private microsandboxModels = new Map<string, { models: string[]; source: 'cached' | 'probed' }>()
@@ -9894,7 +9871,7 @@ export class Daemon {
           confined: true
         })
         // Into the checkout, where the runtime scans for project skills, and kept out of its `git status` like a local install.
-        const ledger = await this.reconcileClusterSkills(agent, placed.subject, plane, cwd)
+        const ledger = await this.sandboxSkills.reconcileClusterSkills(agent, placed.subject, plane, cwd)
         await this.workspaces.excludePlacedSessionSkills(agent, cwd, [
           ...(ledger?.roots.map((root) => root.path) ?? []),
           '.agentconnect/cluster-skill-state'
@@ -9909,7 +9886,7 @@ export class Daemon {
       if (!request || !this.confinedSession(agent, request.sessionKey)) {
         return await this.withSandboxVolume(agentPod, async () => {
           const cwd = await this.workspaces.prepareClusterWorkspace(agent, plane.workspaceRootFor(agentPod), request)
-          await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, agentPod))
+          await timeStartupStep('skills', () => this.sandboxSkills.reconcileClusterSkills(agent, agentPod))
           return cwd
         })
       }
@@ -9922,7 +9899,7 @@ export class Daemon {
           { ...request, confined: true },
           (work) => this.withSandboxVolume(agentPod, work)
         )
-        await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, pod))
+        await timeStartupStep('skills', () => this.sandboxSkills.reconcileClusterSkills(agent, pod))
         return cwd
       })
     }
@@ -9936,12 +9913,12 @@ export class Daemon {
     }
     const opts = {
       ...(this.usesMicrosandbox(agent)
-        ? { installSkills: (value: Agent, cwd: string) => this.reconcileMicrosandboxSkills(value, cwd) }
+        ? { installSkills: (value: Agent, cwd: string) => this.sandboxSkills.reconcileMicrosandboxSkills(value, cwd) }
         : {}),
       managedSkills: async (value: Agent) => (await this.managedSkillCache?.resolve(value)) ?? [],
       skillsStateDir: join(this.root, 'skill-installs'),
       skillsAgentId: this.runtimeCatalog.entries[agent.runtime]?.skillsAgentId ?? null,
-      resolveGitSkillRef: (entry: AgentSkillEntrySchema, value: Agent) => this.trackedGitSkillCommit(entry, value),
+      resolveGitSkillRef: (entry: AgentSkillEntrySchema, value: Agent) => this.trackedGitSkillCommit(entry, value.id),
       reportSkillSourceFailures: (value: Agent, failures: SkillSourceFailureEntry[]) =>
         this.reportSkillSourceFailures(value.id, failures)
     }
@@ -10062,314 +10039,8 @@ export class Daemon {
   }
 
   /** The commit a tracking Git skill ref points at now, or null when unknown (the installed commit then stands). */
-  private trackedGitSkillCommit(entry: AgentSkillEntrySchema, agent: Agent): Promise<string | null> {
-    return this.gitSkillRefs?.(entry, agent.id) ?? Promise.resolve(null)
-  }
-
-  /** Skills through a shim, whichever plane holds the environment: a pod of the pool, or a session's on an executor. */
-  private async reconcileClusterSkills(
-    agent: Agent,
-    pod: SandboxSubject,
-    plane:
-      | (Pick<K8sRuntimePlane, 'skillClientFor' | 'workspaceIncarnationFor' | 'shimGenerationFor'> &
-          Partial<Pick<K8sRuntimePlane, 'servesTunnel' | 'deviceWorkspaceIncarnationFor'>>)
-      | undefined = this.k8sPlane,
-    cwd?: string
-  ): Promise<ClusterSkillLedger | undefined> {
-    const reported = plane?.workspaceIncarnationFor?.(pod)
-    const shimGeneration = plane?.shimGenerationFor?.(pod)
-    const isLaunchCurrent = () =>
-      plane?.workspaceIncarnationFor?.(pod) === reported && plane?.shimGenerationFor?.(pod) === shimGeneration
-    // Receipts are relative to the directory installed into, so installs into a cwd keep a ledger of their own.
-    const keyFor = (incarnation: string | undefined) =>
-      incarnation && cwd ? cwdWorkspaceIncarnation(incarnation, cwd) : incarnation
-    const workspaceIncarnation = keyFor(reported)
-    const deviceIncarnation = keyFor(plane?.deviceWorkspaceIncarnationFor?.(pod))
-    const initialLedger =
-      workspaceIncarnation &&
-      deviceIncarnation &&
-      !(await this.store.clusterSkillLedger(agent.id, workspaceIncarnation))
-        ? (await this.store.clusterSkillLedger(agent.id, deviceIncarnation))?.ledger
-        : undefined
-    const ledger = await this.reconcileSandboxSkills(agent, {
-      client: plane?.skillClientFor?.(pod, cwd),
-      workspaceIncarnation,
-      ...(initialLedger ? { initialLedger } : {}),
-      shimGeneration,
-      isLaunchCurrent,
-      // Only the pool's plane serves tunnels per pod; an executor's client is never granted `skills-git`.
-      ...(plane?.servesTunnel ? { pod: { subject: pod } } : {})
-    })
-    if (cwd !== undefined && reported && shimGeneration !== undefined) {
-      await this.retireShimRootSkills(agent, plane?.skillClientFor?.(pod), reported, shimGeneration, isLaunchCurrent)
-    }
-    return ledger
-  }
-
-  /** Remove the bundles an older daemon installed at a placed session's directory, above its checkout: no runtime scans there, and no other ledger owns them. */
-  private async retireShimRootSkills(
-    agent: Agent,
-    client: ClusterSkillClient | undefined,
-    workspaceIncarnation: string,
-    shimGeneration: number,
-    isLaunchCurrent: () => boolean
-  ): Promise<void> {
-    const prior = await this.store.clusterSkillLedger(agent.id, workspaceIncarnation)
-    if (!prior?.ledger.roots.length) return
-    const duty = this.duties.dutyForAgent(agent.id)
-    const skillsAgentId = this.runtimeCatalog.entries[agent.runtime]?.skillsAgentId
-    if (!client || !duty || !skillsAgentId || !this.cfg.daemonId) return
-    try {
-      await new ClusterSkillCoordinator(this.store).reconcile({
-        authority: {
-          groupId: duty.groupId,
-          term: duty.term,
-          daemonId: this.cfg.daemonId,
-          agentId: agent.id,
-          workspaceIncarnation
-        },
-        skillsAgentId,
-        shimGeneration,
-        sources: [],
-        client,
-        isLaunchCurrent
-      })
-    } catch (error) {
-      // Retried at the next preparation: the ledger still holds them.
-      this.log.warn(
-        `skills: could not remove ${agent.id}'s bundles at its session directory (${(error as Error).message})`
-      )
-    }
-  }
-
-  private async reconcileMicrosandboxSkills(agent: Agent, cwd: string): Promise<string[]> {
-    const loaded = this.agents.get(agent.id)
-    if (!loaded) throw new Error('skill preparation agent is unavailable')
-    const { environment } = this.microsandboxContext(loaded, cwd)
-    return this.localVms().withEnvironment(environment, async (session) => {
-      const authority = this.duties.dutyForAgent(agent.id)
-      let localAuthority: { groupId: string; term: string; daemonId: string } | undefined
-      if (!authority && !this.dutyCoordinator.dutyEnforced()) {
-        let pending = this.localSkillAuthorities.get(agent.id)
-        if (!pending) {
-          pending = (async () => {
-            const groupId = `local:${createHash('sha256').update(agent.id).digest('hex')}`
-            const localFence = {
-              groupId,
-              term: String(await this.store.nextSandboxGeneration(groupId)),
-              daemonId: randomUUID()
-            }
-            if (!(await this.store.projectDutyWriteFence(localFence)))
-              throw new Error('local skill publication authority was lost')
-            return localFence
-          })()
-          this.localSkillAuthorities.set(agent.id, pending)
-          void pending.catch(() => {
-            if (this.localSkillAuthorities.get(agent.id) === pending) this.localSkillAuthorities.delete(agent.id)
-          })
-        }
-        localAuthority = await pending
-      }
-      const { client, workspaceIncarnation, deviceIncarnation } = await microsandboxSkillTarget(session, cwd)
-      const initialLedger = (await this.store.clusterSkillLedger(agent.id, workspaceIncarnation))
-        ? undefined
-        : ((await this.store.clusterSkillLedger(agent.id, deviceIncarnation))?.ledger ??
-          (await legacySandboxSkillLedger(agent.id, cwd, join(this.root, 'skill-installs'))))
-      const ledger = await this.reconcileSandboxSkills(agent, {
-        client,
-        workspaceIncarnation,
-        initialLedger,
-        shimGeneration: session.generation,
-        // One bound session is one launch of the VM: a restarted one binds another.
-        isLaunchCurrent: () => this.localExecutor?.sessionFor(environment.id) === session,
-        localAuthority
-      })
-      return [...(ledger?.roots.map((root) => root.path) ?? []), '.agentconnect/cluster-skill-state']
-    })
-  }
-
-  private async reconcileSandboxSkills(
-    agent: Agent,
-    peer: {
-      client?: ClusterSkillClient
-      workspaceIncarnation?: string
-      shimGeneration?: number
-      isLaunchCurrent: () => boolean
-      localAuthority?: { groupId: string; term: string; daemonId: string }
-      initialLedger?: ClusterSkillLedger
-      /** A Kubernetes runtime pod: a client granted `skills-git` there installs Git skills in the pod. */
-      pod?: { subject: string }
-    }
-  ): Promise<ClusterSkillLedger | undefined> {
-    const { client, workspaceIncarnation, shimGeneration } = peer
-    const agentDir = (agent as { dir?: string }).dir
-    const dreamed = agentDir
-      ? await acceptedDreamSkillSources({ dir: agentDir }).catch((error: unknown) => {
-          this.log.warn(`skills: accepted Dream sources unavailable for ${agent.id} (${(error as Error).message})`)
-          return []
-        })
-      : []
-    const duty = this.duties.dutyForAgent(agent.id) ?? peer.localAuthority
-    const daemonId = peer.localAuthority?.daemonId ?? this.cfg.daemonId
-    const skillsAgentId = this.runtimeCatalog.entries[agent.runtime]?.skillsAgentId
-    // The preset Git source's skills are served by readSkill (skill-over-mcp.md §6.2), so it is never installed.
-    const effectiveGitSkills = agent.skills.filter((entry) => !isMigratedBuiltinGitSkillSource(entry))
-    const desiredSources = effectiveGitSkills.length + agent.managedSkills.length + dreamed.length
-    if (!workspaceIncarnation) {
-      if (!client && desiredSources === 0) return
-      throw new Error('cluster skill preparation authority is unavailable')
-    }
-    const prior = await this.store.clusterSkillLedger(agent.id, workspaceIncarnation)
-    const priorLedger = prior?.ledger ?? peer.initialLedger
-    // Nothing to install and nothing to retire: no shim round trip (skill-over-mcp.md §6.4.2).
-    if (desiredSources === 0 && (priorLedger?.roots.length ?? 0) === 0) return priorLedger
-    const supportRequired = clusterSkillSupportRequired({
-      configuredSources: effectiveGitSkills.length,
-      managedBindings: agent.managedSkills.length,
-      acceptedDreamSources: dreamed.length,
-      // A legacy builtin root alone never makes skill support mandatory.
-      priorRoots: priorLedger?.roots.filter((root) => !isLegacyBuiltinRoot(root)).length ?? 0
-    })
-    if (!client) {
-      if (supportRequired) throw new Error('cluster runtime lacks skill installation support')
-      return
-    }
-    if (!skillsAgentId) {
-      if (supportRequired) throw new Error('cluster runtime lacks skill installation support')
-      return
-    }
-    if (shimGeneration === undefined || !duty || !daemonId) {
-      throw new Error('cluster skill preparation authority is unavailable')
-    }
-    const managed = this.managedSkillCache
-      ? await this.managedSkillCache.resolve(agent).catch((error: unknown) => {
-          this.log.warn(`skills: managed sources unavailable for ${agent.id} (${(error as Error).message})`)
-          return []
-        })
-      : []
-    const acquireOptions = { agentId: agent.id, useGitCredential: this.workspaces.skillGitCredentialEnabled(agent) }
-    const sources = reserveBuiltinSkills([...managed, ...dreamed], (msg) => this.log.warn(msg))
-    return await this.reconcileSandboxSkillSet(agent, peer, client, {
-      managed: sources.filter((source) => source.kind === 'managed'),
-      dreamed: sources.filter((source) => source.kind === 'dream'),
-      acquireOptions,
-      priorLedger,
-      duty,
-      daemonId,
-      workspaceIncarnation,
-      skillsAgentId,
-      shimGeneration
-    })
-  }
-
-  /** One sandbox skill reconcile over a fixed source set. */
-  private async reconcileSandboxSkillSet(
-    agent: Agent,
-    peer: Parameters<Daemon['reconcileSandboxSkills']>[1],
-    client: ClusterSkillClient,
-    set: {
-      managed: LocalSkillSource[]
-      dreamed: LocalSkillSource[]
-      acquireOptions: { agentId: string; useGitCredential: boolean }
-      priorLedger: ClusterSkillLedger | undefined
-      duty: { groupId: string; term: string }
-      daemonId: string
-      workspaceIncarnation: string
-      skillsAgentId: string
-      shimGeneration: number
-    }
-  ): Promise<ClusterSkillLedger | undefined> {
-    const {
-      managed,
-      dreamed,
-      acquireOptions,
-      priorLedger,
-      duty,
-      daemonId,
-      workspaceIncarnation,
-      skillsAgentId,
-      shimGeneration
-    } = set
-    return await reconcileSandboxSkillSources(
-      {
-        store: this.store,
-        log: this.log,
-        trackedCommit: (entry) => this.trackedGitSkillCommit(entry, agent),
-        acquire: (entry, plannedCommit, destination) =>
-          this.gitSkillSources
-            ? this.gitSkillSources.resolve(entry, plannedCommit, acquireOptions)
-            : acquireGitSkillSource(plannedCommit ? { ...entry, ref: plannedCommit } : entry, {
-                ...acquireOptions,
-                destination
-              }),
-        ...(client.gitInPod && peer.pod ? { inPod: this.inPodSkillDeps(agent, peer.pod) } : {}),
-        reportSourceFailures: (failures) => this.reportSkillSourceFailures(agent.id, failures)
-      },
-      {
-        agentId: agent.id,
-        skills: agent.skills,
-        managed,
-        dreamed,
-        ...(priorLedger ? { priorLedger } : {}),
-        target: {
-          authority: { groupId: duty.groupId, term: duty.term, daemonId, agentId: agent.id, workspaceIncarnation },
-          skillsAgentId,
-          shimGeneration,
-          client,
-          ...(peer.initialLedger ? { initialLedger: peer.initialLedger } : {}),
-          isLaunchCurrent: peer.isLaunchCurrent
-        }
-      }
-    )
-  }
-
-  /** The in-pod Git skill path's daemon half (source-cache.md §8): trusted resolution, the pod's proxy route, its GET URLs. */
-  private inPodSkillDeps(agent: Agent, pod: { subject: string }): InPodSkillDeps {
-    const workspaceRepo =
-      agent.workspace.mode === 'git-repo' &&
-      agent.workspace.gitRepo &&
-      this.workspaces.managedCredentialProvider(agent) === IMPLICIT_CREDENTIAL_PROVIDER
-        ? gitRepoLabel(agent.workspace.gitRepo)?.toLowerCase()
-        : undefined
-    const additional = new Set(
-      (agent.workspace.additionalRepos ?? [])
-        .filter((row) => row.provider === IMPLICIT_CREDENTIAL_PROVIDER)
-        .map((row) => row.repoFullName.toLowerCase())
-    )
-    return {
-      resolve: (entry) => this.gitSkillRefPlans?.(entry, agent.id) ?? Promise.resolve({ ok: false }),
-      skillProxy: async () => {
-        const proxy = this.credentialProxy?.proxy
-        const placeholder = proxy?.skillPlaceholderFor(agent.id)
-        if (!proxy || !placeholder) return undefined
-        const listener = await this.k8sPlane?.codehostRouting?.(pod.subject, proxy.skillTunnelRoutes(agent.id))
-        return listener
-          ? { url: codehostProxyUrl(listener), trustBundle: listener.trustBundle, placeholder }
-          : undefined
-      },
-      ...(this.skillCachePlan
-        ? {
-            cachePlan: (entry, resolution, options) =>
-              this.skillCachePlan!({ agentId: agent.id, entry, resolution }, options)
-          }
-        : {}),
-      // A pod resolves an anonymous Source off GitHub itself, so the daemon never contacts that host (source-cache.md §5).
-      ...(this.k8sPlane?.podGitRunner
-        ? {
-            resolveInPod: async (entry: AgentSkillEntrySchema) => {
-              const runner = this.k8sPlane?.podGitRunner?.(pod.subject, AbortSignal.timeout(POD_SKILL_REF_TIMEOUT_MS))
-              return runner ? await resolveSkillRefInPod(entry, runner) : { ok: false as const }
-            }
-          }
-        : {}),
-      hosts: specHostsOf(agent),
-      // A public entry naming a repository the agent capability grants keeps that grant on the daemon path.
-      daemonOnly: (entry) => {
-        if (isCredentialedSkillSource(entry)) return false
-        const repo = gitSkillRepositoryPath(entry)?.toLowerCase()
-        return repo !== undefined && (repo === workspaceRepo || additional.has(repo))
-      }
-    }
+  private trackedGitSkillCommit(entry: AgentSkillEntrySchema, agentId: string): Promise<string | null> {
+    return this.gitSkillRefs?.(entry, agentId) ?? Promise.resolve(null)
   }
 
   /**
@@ -10532,7 +10203,7 @@ export class Daemon {
           () => (
             admitted(),
             this.withSandboxVolume(pod, async () => {
-              await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, pod))
+              await timeStartupStep('skills', () => this.sandboxSkills.reconcileClusterSkills(agent, pod))
               return this.workspaces.clusterWorkspaceCwd(agent, plane.workspaceRootFor(pod), {
                 sessionKey,
                 isolation: 'session'
@@ -10563,7 +10234,7 @@ export class Daemon {
           () => (
             admitted(),
             this.withSandboxVolume(pod, async () => {
-              await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, pod))
+              await timeStartupStep('skills', () => this.sandboxSkills.reconcileClusterSkills(agent, pod))
               return await this.coordinatorDir(agent.id, sessionKey, true)
             })
           ),
@@ -24511,6 +24182,34 @@ export class Daemon {
         if (!int || this.sessionModeFor(agentId, int, { channel }) !== 'append') return undefined
         return await this.store.resolveAppendCoordinate(agentId, channel, transportScope)
       }
+    }
+  }
+
+  private sandboxSkillHost(): SandboxSkillHost {
+    return {
+      log: () => this.log,
+      store: () => this.store,
+      daemonId: () => this.cfg.daemonId,
+      skillInstallsDir: () => join(this.root, 'skill-installs'),
+      workspaces: () => this.workspaces,
+      skillsAgentIdFor: (runtime) => this.runtimeCatalog.entries[runtime]?.skillsAgentId,
+      dutyForAgent: (agentId) => this.duties.dutyForAgent(agentId),
+      dutyEnforced: () => this.dutyCoordinator.dutyEnforced(),
+      vmEnvironmentFor: (agentId, cwd) => {
+        const loaded = this.agents.get(agentId)
+        if (!loaded) throw new Error('skill preparation agent is unavailable')
+        return this.microsandboxContext(loaded, cwd).environment
+      },
+      localVms: () => this.localVms(),
+      vmSessionFor: (environmentId) => this.localExecutor?.sessionFor(environmentId),
+      managedSkills: async (agent) => (await this.managedSkillCache?.resolve(agent)) ?? [],
+      gitSkillSources: () => this.gitSkillSources,
+      trackedGitSkillCommit: (entry, agentId) => this.trackedGitSkillCommit(entry, agentId),
+      reportSkillSourceFailures: (agentId, failed) => this.reportSkillSourceFailures(agentId, failed),
+      k8sPlane: () => this.k8sPlane,
+      credentialProxy: () => this.credentialProxy?.proxy,
+      gitSkillRefPlans: () => this.gitSkillRefPlans,
+      skillCachePlan: () => this.skillCachePlan
     }
   }
 

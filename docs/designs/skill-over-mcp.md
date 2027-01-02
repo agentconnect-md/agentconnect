@@ -704,7 +704,7 @@ Consistent with §4.1 (`builtinSkillSources()` returning `[]`), two call sites c
    // After (remove builtinSkillSources()):
    managedSkills: async (value: Agent) => (await this.managedSkillCache?.resolve(value)) ?? [],
    ```
-2. **`reconcileSandboxSkills` (`packages/daemon/src/daemon.ts:9499-9524`, K8s Sandbox Pod / VM path)**:
+2. **`reconcileSandboxSkills` (`packages/daemon/src/skills/sandbox-skill-preparation.ts`, K8s Sandbox Pod / VM path)**:
    Remove `const builtins = await builtinSkillSources()` and the `withBuiltins` retry wrapper, running a single reconcile over `reserveBuiltinSkills([...managed, ...dreamed], ...)`.
 3. **Accepted behavior on bridge-less runtimes (`sessionMcpServers: 'unsupported'`)**:
    - As recorded in §3.3.1, runtimes with `sessionMcpServers: 'unsupported'` (`openclaw`) do not attach the daemon MCP bridge (`daemon.ts:6327`) and therefore cannot use `shareFile`, `agentconnect-admin`, or `readSkill`. We do not maintain a separate disk-installation path for the four built-in system skills on `openclaw`.
@@ -767,7 +767,7 @@ export function isMigratedBuiltinGitSkillSource(entry: {
 
 - **Filter injection points**:
   1. `packages/daemon/src/skills/install-skills.ts:203` (inside `installSkillsLocked` when iterating `wireGitSources`): if `isMigratedBuiltinGitSkillSource(parsed.data)` is `true`, `continue` immediately (excluding it from `gitSources`, making zero GitHub API calls, and reporting no `sourceFailures`).
-  2. `packages/daemon/src/skills/sandbox-skill-reconcile.ts:120` (filtering `input.skills` in `reconcileSandboxSkillSources`) and `packages/daemon/src/daemon.ts:9466` (computing `effectiveGitSkills` in `reconcileSandboxSkills`): filter with `!isMigratedBuiltinGitSkillSource(entry)`.
+  2. `packages/daemon/src/skills/sandbox-skill-reconcile.ts:120` (filtering `input.skills` in `reconcileSandboxSkillSources`) and `packages/daemon/src/skills/sandbox-skill-preparation.ts` (computing `gitSkills` in `reconcileSandboxSkills`): filter with `!isMigratedBuiltinGitSkillSource(entry)`.
 
 ### 6.3 `reserveBuiltinSkills` name-collision protection and custom fork semantics
 
@@ -804,14 +804,14 @@ Auditing `packages/daemon/src/skills/skill-install-ledger.ts` and `packages/daem
 
 #### 2. K8s Sandbox Pods and Microsandbox VMs: `reconcileSandboxSkills` zero-RPC short-circuit
 
-Auditing `packages/daemon/src/daemon.ts:9466-9525`:
+Auditing `packages/daemon/src/skills/sandbox-skill-preparation.ts`:
 
-- **Current redundant RPC:** In `reconcileSandboxSkills`, `clusterSkillSupportRequired` only guards whether to throw when `!client` or `!skillsAgentId`. On normal pods where both `client` and `skillsAgentId` exist (such as `claude-acp` or `codex-acp`), even when there are no desired skills (`desiredSources === 0`) and `priorLedger` is empty, execution still calls `reconcileSandboxSkillSet` -> `ClusterSkillCoordinator.reconcile`, performing an empty network `begin -> reconcile` RPC round trip.
+- **Current redundant RPC:** In `reconcileSandboxSkills`, `clusterSkillSupportRequired` only guards whether to throw when `!client` or `!skillsAgentId`. On normal pods where both `client` and `skillsAgentId` exist (such as `claude-acp` or `codex-acp`), even when there are no desired skills (`desiredSources === 0`) and `priorLedger` is empty, execution still calls `reconcileSandboxSkillSources` -> `ClusterSkillCoordinator.reconcile`, performing an empty network `begin -> reconcile` RPC round trip.
 - **Short-circuit and legacy volume cleanup**:
-  At `daemon.ts:9466`, filter out migrated preset Git sources first and short-circuit when both desired sources and prior ledger roots are empty:
+  In `reconcileSandboxSkills`, filter out migrated preset Git sources first and short-circuit when both desired sources and prior ledger roots are empty:
   ```typescript
-  const effectiveGitSkills = agent.skills.filter((entry) => !isMigratedBuiltinGitSkillSource(entry))
-  const desiredSources = effectiveGitSkills.length + agent.managedSkills.length + dreamed.length
+  const gitSkills = agent.skills.filter((entry) => !isMigratedBuiltinGitSkillSource(entry))
+  const desiredSources = gitSkills.length + agent.managedSkills.length + dreamed.length
   const priorRootsCount = priorLedger?.roots.length ?? 0
 
   // ★ Fast path: when there are no custom filesystem skills to install and no prior ledger roots to uninstall, return immediately.
@@ -822,7 +822,7 @@ Auditing `packages/daemon/src/daemon.ts:9466-9525`:
   - **Fresh pods / sessions without custom skills**: `desiredSources === 0 && priorRootsCount === 0` is `true`, so `reconcileSandboxSkills` returns immediately (**0 shim RPCs and 0 in-pod `skills` CLI invocations**).
   - **Persistent pod volumes or VMs that previously installed `builtin:agentconnect-images` or `agentconnect-skill`**:
     - On the first preparation after upgrade, `priorLedger.roots` is non-empty (`priorRootsCount > 0`), so it does **not** short-circuit;
-    - When `client` and `skillsAgentId` are available, it runs `reconcileSandboxSkillSet` once with `effectiveGitSkills: []`, `managed: []`, and `dreamed: []`, instructing the shim's `ClusterSkillHandler` to uninstall the old built-in roots recorded in `priorLedger.roots` and update `cluster_skill_ledger` to `roots: []`;
+    - When `client` and `skillsAgentId` are available, it runs `reconcileSandboxSkillSources` once with `gitSkills: []`, `managed: []`, and `dreamed: []`, instructing the shim's `ClusterSkillHandler` to uninstall the old built-in roots recorded in `priorLedger.roots` and update `cluster_skill_ledger` to `roots: []`;
     - If the agent switched to a runtime with `skillsAgentId: null` (such as `antigravity-acp`), `supportRequired` already excludes `builtin:` and migrated roots from `priorRoots`, so startup proceeds without error;
     - From the second preparation onward, `priorRootsCount === 0`, entering the zero-RPC fast path permanently.
 
