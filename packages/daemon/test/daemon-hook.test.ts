@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { agentHostKey, sessionHostKey } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
 import {
   AZURE_DEVOPS_HOOKS_V1_FEATURE,
@@ -4193,6 +4194,73 @@ describe('Daemon rd/msg hook fires', () => {
       externalResourceKind: 'repository',
       externalResourceKey: '1001'
     })
+    await daemon.stop()
+  })
+
+  // One review whose runtime never came up held its own PR and every later push to the agent's other PRs until a restart.
+  it('reviews the new pushes of every PR after one review hung in its runtime start', async () => {
+    const { factory, host } = streamingHost()
+    host.start.mockImplementationOnce(() => new Promise<void>(() => {}))
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+    await daemon.start()
+    ;(daemon as any).cfg.limits.cancelBackstopMs = 50
+    const cp = fakeCpClient()
+    ;(daemon as never as { cpClient: unknown }).cpClient = cp
+    ;(daemon as any).githubReviews.makeCodeHostReply = vi.fn(() => ({
+      poster: { publish: vi.fn(async () => {}) },
+      collector: new GithubReplyCollector()
+    }))
+    // Every review on a host of its own, as an isolated workspace gets.
+    vi.spyOn(daemon as any, 'hostKeyFor').mockImplementation((agentId: unknown, key: unknown) =>
+      key === undefined ? agentHostKey(agentId as string) : sessionHostKey(agentId as string, key as string)
+    )
+    const push = async (pullNumber: number, action: 'opened' | 'synchronize', head: string): Promise<void> => {
+      const deliveryKey = `${pullNumber}-${action}`
+      await (daemon as any).handleRelayMsg(
+        fire({
+          sessionKey: `example-org/example-repo#${pullNumber}`,
+          msgId: `${HOOK_ID}:${deliveryKey}`,
+          deliveryKey,
+          event: `pull_request:${action}`,
+          github: {
+            repoId: '1001',
+            repoFullName: 'example-org/example-repo',
+            sourceInstallationId: '2002',
+            subjectKind: 'pull_request',
+            pullNumber,
+            headSha: head.repeat(40),
+            baseSha: '0'.repeat(40),
+            reportSha: head.repeat(40)
+          },
+          context: {
+            source: 'github',
+            event: 'pull_request',
+            action,
+            repo: 'example-org/example-repo',
+            number: pullNumber,
+            title: 'Review me',
+            senderLogin: 'alice',
+            truncated: false
+          }
+        }),
+        () => {}
+      )
+    }
+    // PR 8's first review waits before its prompt, so its next push has a running review to supersede.
+    const localNow = vi.spyOn((daemon as any).sessions, 'localNow').mockImplementationOnce(() => new Promise(() => {}))
+
+    await push(7, 'opened', 'a')
+    await vi.waitFor(() => expect(host.start).toHaveBeenCalledOnce(), WAIT)
+    await push(8, 'opened', 'b')
+    await vi.waitFor(() => expect(localNow).toHaveBeenCalledOnce(), WAIT)
+    await push(7, 'synchronize', 'c')
+    await push(8, 'synchronize', 'd')
+
+    await vi.waitFor(() => {
+      for (const deliveryKey of ['7-synchronize', '8-synchronize'])
+        expect(cp.hookReports).toContainEqual(expect.objectContaining({ deliveryKey, status: 'success' }))
+    }, WAIT)
+    await vi.waitFor(() => expect((daemon as any).safetyDrainingAgents.has(AGENT_ID)).toBe(false), WAIT)
     await daemon.stop()
   })
 
