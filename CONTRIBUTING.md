@@ -40,6 +40,11 @@ Pull request titles and at least one commit must follow the
 `fix: ...`, `docs: ...`); a status check enforces this. Keep changes focused,
 and run `pnpm typecheck`, `pnpm lint`, and `pnpm test` before pushing.
 
+`pnpm lint` caps source files at 1,000 lines and functions at 500. Files that were
+already larger may grow by at most 250 lines past the size recorded in
+`oxlint-size-limits.json`; after that, move code out before adding more. After
+shrinking one, run `node scripts/record-size-limits.mjs` to record its new size.
+
 The type decides the release: `feat` bumps the minor version and is listed under
 Features in the release notes, `fix`, `chore` and `refactor` bump the patch version,
 and `docs`, `test` and `ci` do not release. Choose it by who will notice the change,

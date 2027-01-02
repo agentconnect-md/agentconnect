@@ -1,9 +1,20 @@
 import { defineConfig } from 'oxlint'
 
+import sizeLimits from './oxlint-size-limits.json' with { type: 'json' }
+
 const unscopedRead = (surface: string, fix: string) => ({
   selector: 'CallExpression[callee.property.name=/Unscoped$/]',
   message: `Tenancy-unscoped reads are forbidden on the ${surface} surface — use the org-fenced method with ${fix} (docs/designs/org-scoped-data-layer.md §6).`
 })
+
+// Files already over a limit may grow by the headroom past their recorded size, and no further.
+const recordedSizes = Object.entries(sizeLimits).flatMap(([rule, { headroom, recorded }]) =>
+  Object.entries(recorded).map(([file, lines]) => ({
+    // Route folders such as `[slug]` would otherwise read as glob patterns.
+    files: [file.replace(/[[\]{}]/g, '\\$&')],
+    rules: { [rule]: ['error', lines + headroom] as ['error', number] }
+  }))
+)
 
 export default defineConfig({
   plugins: ['typescript', 'import'],
@@ -21,6 +32,9 @@ export default defineConfig({
     'packages/control-plane/prisma/migrations/**'
   ],
   rules: {
+    // Size caps: after shrinking a recorded file run `node scripts/record-size-limits.mjs`; never raise a recorded size.
+    'max-lines': ['error', sizeLimits['max-lines'].limit],
+    'max-lines-per-function': ['error', sizeLimits['max-lines-per-function'].limit],
     'no-array-constructor': 'error',
     'no-unused-expressions': 'error',
     'no-unused-vars': ['error', { fix: { imports: 'safe-fix', variables: 'off' } }],
@@ -47,6 +61,13 @@ export default defineConfig({
     'typescript/triple-slash-reference': 'error'
   },
   overrides: [
+    // `scripts/record-size-limits.mjs` sets this to see real sizes.
+    ...(process.env.IGNORE_RECORDED_SIZES ? [] : recordedSizes),
+    {
+      // Size caps cover source only.
+      files: ['**/*.{test,spec}.*', '**/{test,fixtures,testing,__mocks__}/**'],
+      rules: { 'max-lines': 'off', 'max-lines-per-function': 'off' }
+    },
     {
       files: ['**/*.{js,mjs}'],
       rules: { 'typescript/no-require-imports': 'off' }
