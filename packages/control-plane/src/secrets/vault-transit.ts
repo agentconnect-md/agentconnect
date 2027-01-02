@@ -38,7 +38,7 @@
  * design.
  */
 import type { SecretCipher } from './cipher.js'
-import { SECRET_ENVELOPE_PREFIX, type SecretScope } from './scope.js'
+import { assertNotUnreadableCiphertext, SECRET_ENVELOPE_PREFIX, type SecretScope } from './scope.js'
 import { describeVaultError, VaultHttp, type FetchLike, type VaultAuth } from './vault-http.js'
 
 export interface VaultTransitOpts {
@@ -59,11 +59,6 @@ export interface VaultTransitOpts {
   /** Max cached `open` results (default 5000 — far above the fleet's secret count). */
   openCacheMax?: number
 }
-
-/** A bare Transit ciphertext — what this cipher produced BEFORE scoping existed. */
-const LEGACY_CIPHERTEXT_RE = /^vault:v\d+:/
-/** Any version of our own envelope, including ones this build predates. */
-const ENVELOPE_RE = /^acv\d+:/
 
 export class VaultTransitSecretCipher implements SecretCipher {
   private readonly http: VaultHttp
@@ -147,29 +142,5 @@ export class VaultTransitSecretCipher implements SecretCipher {
     if (!res.ok) throw new Error(`vault transit ${op} failed: ${await describeVaultError(res)}`)
     const json = (await res.json()) as { data?: { ciphertext?: string; plaintext?: string } }
     return json.data ?? {}
-  }
-}
-
-/**
- * The pass-through arm exists for values that were never sealed (plaintext rows
- * under `SECRET_CIPHER=none`). It must never swallow a value that IS sealed but
- * unreadable by this build — returning ciphertext as if it were plaintext is
- * silent corruption: the caller ships it to a daemon or a platform API as a
- * credential. Both cases below are loud instead.
- */
-function assertNotUnreadableCiphertext(stored: string): void {
-  if (LEGACY_CIPHERTEXT_RE.test(stored)) {
-    // Sealed before scoping (docs/designs/per-org-secret-encryption.md §7). The
-    // deployment-key fallback that used to read these is gone — it ignored the
-    // asserted scope, which was a hole in the cross-tenant fence it only earned
-    // by being temporary. Recovering such a value needs a pre-scoping build to
-    // run the rewrap sweep first.
-    throw new Error('secret cipher: unscoped legacy ciphertext — run the rewrap sweep on a pre-scoping build first')
-  }
-  if (ENVELOPE_RE.test(stored)) {
-    // A NEWER envelope version than this build knows. Happens on a rolling
-    // update where a new replica writes and an old one reads; failing here is
-    // what keeps that window loud rather than silently wrong.
-    throw new Error('secret cipher: stored value uses a newer envelope version than this build supports')
   }
 }

@@ -46,7 +46,11 @@ export const SetupServerProcessConfigSchema = z
 
     // Keep this startup-only slice aligned with the CP's SecretCipher. The
     // cipher key/address cannot be stored beside the ciphertext it unlocks.
-    SECRET_CIPHER: z.enum(['none', 'vault-transit']).default('none'),
+    SECRET_CIPHER: z.enum(['none', 'vault-transit', 'gcp-kms']).default('none'),
+    GCP_KMS_KEY: z
+      .string()
+      .regex(/^projects\/[^/\s]+\/locations\/[^/\s]+\/keyRings\/[^/\s]+\/cryptoKeys\/[^/\s:]+$/)
+      .optional(),
     VAULT_ADDR: HttpOriginSchema.optional(),
     VAULT_TRANSIT_KEY: z.string().default('agentconnect-cp'),
     VAULT_TRANSIT_MOUNT: z.string().default('transit'),
@@ -57,6 +61,9 @@ export const SetupServerProcessConfigSchema = z
     VAULT_AUTH_MOUNT: z.string().default('kubernetes')
   })
   .superRefine((config, ctx) => {
+    if (config.SECRET_CIPHER === 'gcp-kms' && !config.GCP_KMS_KEY) {
+      ctx.addIssue({ code: 'custom', path: ['GCP_KMS_KEY'], message: 'SECRET_CIPHER=gcp-kms requires GCP_KMS_KEY' })
+    }
     if (config.SECRET_CIPHER !== 'vault-transit') return
     if (!config.VAULT_ADDR) {
       ctx.addIssue({

@@ -75,7 +75,7 @@ This shape also supports the variant in which values move to Vault KV and the co
 
 - `VaultTransitSecretCipher`: calls `transit/encrypt|decrypt/<key>`. `open()` passes through values without a `vault:vN:` prefix. Decrypted results are cached in process by ciphertext, in a bounded insertion-order-evicted cache: reconciliation opens values in batches on every register, and the cache amortizes that to one network request per distinct value. `seal` is not cached because Transit returns fresh ciphertext on every call.
 - Two authentication modes: static `VAULT_TOKEN`, or **exchange a JWT file for a token** (`VAULT_JWT_ROLE` + `VAULT_JWT_PATH` + `VAULT_AUTH_MOUNT`; single-flight re-login after 80% of the lease, and re-login plus one retry after a 403). Vault's `kubernetes` and generic `jwt`/OIDC auth methods share the same login wire shape (`{role, jwt}`), so **the code is not bound to Kubernetes**. The defaults—the service-account token path and `mount=kubernetes`—merely make Kubernetes deployment zero-configuration; other platforms can change the path and mount.
-- Configuration: `SECRET_CIPHER=none|vault-transit` plus `VAULT_ADDR`, `VAULT_TRANSIT_KEY`, `VAULT_TRANSIT_MOUNT`, `VAULT_NAMESPACE`, and exactly one of `VAULT_TOKEN` or `VAULT_JWT_ROLE`, validated fail-fast at boot.
+- Configuration: `SECRET_CIPHER=vault-transit` plus `VAULT_ADDR`, `VAULT_TRANSIT_KEY`, `VAULT_TRANSIT_MOUNT`, `VAULT_NAMESPACE`, and exactly one of `VAULT_TOKEN` or `VAULT_JWT_ROLE`, validated fail-fast at boot.
 - Error discipline: errors include only the HTTP status and Vault `errors[]`; plaintext and ciphertext are never echoed.
 
 **Rewrap convergence script:** sweep logic lives in `secrets/rewrap.ts`, with
@@ -88,3 +88,22 @@ Provider provisioning, workload identity, secret injection, activation order,
 and execution of convergence jobs are operator-managed. The application
 contract requires the cipher to have only the minimum encrypt/decrypt
 capability and forbids logging secret values.
+
+## 6. Google Cloud KMS Implementation
+
+**Implemented** (`secrets/gcp-kms.ts` + `config/env.ts`), selected with
+`SECRET_CIPHER=gcp-kms` and `GCP_KMS_KEY`, the resource name of one symmetric
+CryptoKey:
+
+- **Envelope:** `acv1:gcp-kms:<base64 ciphertext>`. Unsealed values pass through, so enabling it is online. A value sealed by Vault Transit is refused, not migrated; there is no direct switch between the two providers.
+- **Scope:** the deployment or organization id is sent as additional authenticated data, so Cloud KMS itself refuses a value presented under another scope. The key separates deployments, so each deployment needs its own.
+- **Identity:** the workload's Google service account, through the metadata server. It needs `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that key only. No credential is configured in AgentConnect.
+- **Integrity and retries:** requests and responses carry CRC32C checksums. A mismatch, HTTP 401, 429 or 5xx, or a network failure is tried up to three times.
+- **Rotation:** old key versions keep decrypting. Run the rewrap sweep before disabling or destroying one.
+- **Size:** a value is limited to 64 KiB, or 8 KiB including its scope for an HSM key.
+- **Error discipline:** errors carry the HTTP status and Google's status word, never its message, which can quote the request.
+
+**No crypto-shredding.** Deleting an organization deletes its rows, but copies in
+older database backups stay decryptable until those backups expire. The
+tombstones in `pending_key_shred` name Vault keys that never existed, so the
+shred job must stay off under this provider.

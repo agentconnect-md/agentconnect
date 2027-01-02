@@ -84,7 +84,7 @@
       "packages/relay/src/relay-cp-client.ts": 1075,
       "packages/relay/src/relay-ingress-manager.ts": 1702,
       "packages/setup/src/server/html.ts": 3133,
-      "packages/setup/src/server/index.ts": 2980,
+      "packages/setup/src/server/index.ts": 2981,
       "packages/setup/src/server/logto-management.ts": 1438,
       "packages/web/src/components/console/GoogleMeetingIntegration.tsx": 1212,
       "packages/web/src/components/console/IntegrationChannelList.tsx": 1131,

@@ -2942,6 +2942,7 @@ export async function serveSetupServer(env: NodeJS.ProcessEnv = process.env): Pr
     VAULT_TRANSIT_MOUNT: config.VAULT_TRANSIT_MOUNT,
     VAULT_JWT_PATH: config.VAULT_JWT_PATH,
     VAULT_AUTH_MOUNT: config.VAULT_AUTH_MOUNT,
+    ...(config.GCP_KMS_KEY ? { GCP_KMS_KEY: config.GCP_KMS_KEY } : {}),
     ...(config.VAULT_ADDR ? { VAULT_ADDR: config.VAULT_ADDR } : {}),
     ...(config.VAULT_NAMESPACE ? { VAULT_NAMESPACE: config.VAULT_NAMESPACE } : {}),
     ...(config.VAULT_TOKEN ? { VAULT_TOKEN: config.VAULT_TOKEN } : {}),

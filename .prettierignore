@@ -7,6 +7,7 @@ charts/*/crds
 **/coverage
 packages/control-plane/prisma/migrations
 pnpm-lock.yaml
+oxlint-suppressions.json
 LICENSE
 packages/control-plane/src/generated
 packages/meeting-service/src/generated

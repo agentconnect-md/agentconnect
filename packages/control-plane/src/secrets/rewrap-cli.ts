@@ -25,7 +25,7 @@ import { rewrapAllSecrets } from './rewrap.js'
 async function main(): Promise<void> {
   const config = loadConfig()
   if (config.SECRET_CIPHER === 'none') {
-    console.error('secrets:rewrap: SECRET_CIPHER=none — nothing to rewrap. Configure vault-transit first.')
+    console.error('secrets:rewrap: SECRET_CIPHER=none — nothing to rewrap. Configure vault-transit or gcp-kms first.')
     process.exitCode = 2
     return
   }

@@ -210,6 +210,11 @@ pnpm --filter @agentconnect.md/web dev           # next dev
 includes `src` + `test` and resolves workspace siblings from source (no build needed),
 so a test calling a stale signature fails at the gate instead of mid-run.
 
+Known import cycles are recorded in `oxlint-suppressions.json`. Never run `oxlint --suppress-all`,
+even though Oxlint suggests it on any error: it also hides violations of other rules. After fixing a cycle, run
+`pnpm exec oxlint --prune-suppressions .`. After renaming a file that is in a cycle, edit its path in
+the JSON by hand. To see the full path of a reported cycle, run `pnpm exec oxlint -f default <file>`.
+
 ### Control-plane tests (two Vitest projects)
 
 ```bash

@@ -83,6 +83,7 @@ services:
       - PORT=8091
       - DATABASE_URL=postgresql://agentconnect:${AGENTCONNECT_POSTGRES_PASSWORD:-agentconnect-local-only}@postgres:5432/agentconnect?schema=public
       - SECRET_CIPHER
+      - GCP_KMS_KEY
       - VAULT_ADDR
       - VAULT_TRANSIT_KEY
       - VAULT_TRANSIT_MOUNT
@@ -157,6 +158,7 @@ services:
       # Bootstrap root for DB-backed deployment secrets. These values cannot be
       # stored beside the ciphertext they unlock and therefore remain startup env.
       - SECRET_CIPHER
+      - GCP_KMS_KEY
       - VAULT_ADDR
       - VAULT_TRANSIT_KEY
       - VAULT_TRANSIT_MOUNT

@@ -38,6 +38,8 @@ export default defineConfig({
     'no-array-constructor': 'error',
     'no-unused-expressions': 'error',
     'no-unused-vars': ['error', { fix: { imports: 'safe-fix', variables: 'off' } }],
+    // Known cycles sit in `oxlint-suppressions.json`: after fixing one run `oxlint --prune-suppressions .`, never `--suppress-all` to admit a new one.
+    'import/no-cycle': 'error',
     'import/no-duplicates': 'warn',
     'import/no-self-import': 'warn',
     'typescript/ban-ts-comment': 'error',

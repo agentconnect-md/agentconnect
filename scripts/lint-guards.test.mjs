@@ -19,6 +19,10 @@ const root = resolve(import.meta.dirname, '..')
 const RULE = 'eslint-js(no-restricted-syntax)'
 const CP = 'packages/control-plane/src'
 const WEB = 'packages/web/src'
+// The import cycles recorded when the rule landed; lower it as cycles are fixed, never raise it.
+const MAX_CYCLES = 54
+const SUPPRESSION_HELP =
+  'Do not run `oxlint --suppress-all`, even though Oxlint suggests it: restore oxlint-suppressions.json, then fix the violation or exempt it in the code with `// oxlint-disable-next-line <rule> -- <reason>`.'
 
 const read = `declare const repo: { getUnscoped(id: string): unknown; get(id: string): unknown }
 export const direct = repo.getUnscoped('a')
@@ -122,4 +126,18 @@ test('a source file or function over its limit, or past the headroom on its reco
     'error eslint(max-lines-per-function) packages/daemon/src/fn-over-headroom.ts',
     'error eslint(max-lines-per-function) packages/daemon/src/fn-over-limit.ts'
   ])
+})
+
+test('the suppression baseline holds only known import cycles and never grows', () => {
+  const baseline = JSON.parse(readFileSync(join(root, 'oxlint-suppressions.json'), 'utf8'))
+  const entries = Object.entries(baseline).flatMap(([file, rules]) =>
+    Object.entries(rules).map(([rule, { count }]) => ({ file, rule, count }))
+  )
+  const foreign = entries.filter(({ rule }) => rule !== 'import/no-cycle').map(({ file, rule }) => `${file}: ${rule}`)
+  assert.deepEqual(foreign, [], `oxlint-suppressions.json may only hold import/no-cycle. ${SUPPRESSION_HELP}`)
+  const cycles = entries.reduce((sum, { count }) => sum + count, 0)
+  assert.ok(
+    cycles <= MAX_CYCLES,
+    `oxlint-suppressions.json records ${cycles} import cycles, over the limit of ${MAX_CYCLES}. ${SUPPRESSION_HELP}`
+  )
 })

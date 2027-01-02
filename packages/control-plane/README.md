@@ -43,7 +43,8 @@ Common optional knobs (with defaults): `PORT=8080`, `HOST=0.0.0.0`,
 `SECRETS_PROVIDER=memory`, `OIDC_ISSUER` (unset ⇒ devAuth stub for the WebUI),
 `SECRET_CIPHER=none` (identity storage transform; set `vault-transit` +
 `VAULT_ADDR` + one of `VAULT_TOKEN`/`VAULT_JWT_ROLE` to encrypt stored tenant
-secrets with HashiCorp Vault Transit — see
+secrets with HashiCorp Vault Transit, or `gcp-kms` + `GCP_KMS_KEY` to use
+Google Cloud KMS — see
 docs/designs/secret-store-seams.md and `.env.example` for the full variable
 list).
 
