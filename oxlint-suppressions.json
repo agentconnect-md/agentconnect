@@ -1,0 +1,217 @@
+{
+  "packages/cli/src/invocation.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/cli/src/service/discover.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/cli/src/service/instance.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/cli/src/service/systemd.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/control-plane/src/platforms/msteams/agent-bots.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/control-plane/src/platforms/msteams/provider.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/control-plane/src/platforms/msteams/session-access.ts": {
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "packages/daemon/src/azure-devops/hook-admission.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/codehost/hook-admission.ts": {
+    "import/no-cycle": {
+      "count": 4
+    }
+  },
+  "packages/daemon/src/decisions/repo-selection.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/decisions/state.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/gitea/hook-admission.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/github/hook-admission.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/gitlab/hook-admission.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/launch/prepare.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/memory/atomic-write.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/memory/store.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/microsandbox/launch.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/platforms/msteams/connection.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/platforms/msteams/graph.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/shim/bundle-client.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/shim/bundle-handler.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/shim/exec-handler.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/shim/workspace-files-channel.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/daemon/src/store/local-store.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/protocol/src/codec.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/protocol/src/index.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/DaemonApproval.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/IntegrationChannelList.tsx": {
+    "import/no-cycle": {
+      "count": 5
+    }
+  },
+  "packages/web/src/components/console/MessageText.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/ModalProvider.tsx": {
+    "import/no-cycle": {
+      "count": 3
+    }
+  },
+  "packages/web/src/components/console/OwnerChangeGuard.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/decisions/channel-gates.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/modals/AgentSetupDialog.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/modals/EditAgentModal.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/modals/GroupModal.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/modals/NativeIntegrationDialog.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/place-link.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/platforms/linear/card.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/platforms/linear/index.tsx": {
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "packages/web/src/components/console/platforms/linear/turn-facts.tsx": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/platforms/registry.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "packages/web/src/components/console/platforms/unnamed-label.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  }
+}
